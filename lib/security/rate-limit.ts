@@ -32,6 +32,10 @@ const LIMITS = {
   chat: { tokens: 10, window: '1 m' },
   /** POST /api/landing/[code]/email */
   landingEmail: { tokens: 3, window: '1 h' },
+  /** Public contact and request operations, keyed independently by IP and card. */
+  prospectAnswers: { tokens: 30, window: '1 m' },
+  /** Contact or request submissions can send an alert. */
+  prospectContact: { tokens: 5, window: '1 h' },
   /** Rep-side lookups (company site, LinkedIn candidates): each one is a paid search call. */
   lookup: { tokens: 30, window: '10 m' },
   /** Photographing a business card: its own budget, so lookups as you type never block a scan. */

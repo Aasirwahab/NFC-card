@@ -1,4 +1,5 @@
 import 'server-only';
+import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
 import { heldForReview, viewForSession, type ProspectView } from '@/lib/domain/render-state';
 import type { ContactCard } from '@/lib/domain/vcard';
@@ -98,6 +99,7 @@ export type RepProfile = {
   linkedinUrl: string | null;
   /** The rep reviews each pitch before a prospect sees it (Setup). */
   reviewBeforeLive: boolean;
+  contactForm: ContactForm;
 };
 
 export type BusinessProfile = {
@@ -321,7 +323,7 @@ async function repFace(
   const [{ data: profile }, { data: business }] = await Promise.all([
     db
       .from('profiles')
-      .select('full_name, title, photo_url, booking_url, linkedin_url, review_before_live')
+      .select('full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form')
       .eq('id', userId)
       .maybeSingle(),
     db
@@ -341,6 +343,7 @@ async function repFace(
       bookingUrl: profile.booking_url,
       linkedinUrl: profile.linkedin_url,
       reviewBeforeLive: profile.review_before_live,
+      contactForm: parseContactForm(profile.contact_form),
     },
     business: business
       ? {

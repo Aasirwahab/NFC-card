@@ -18,6 +18,8 @@ import { LinkedInConnect } from './linkedin-connect';
 import { RemoveDetails } from './remove-details';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
+import { LeaveDetails } from './leave-details';
+import { ProspectRequest } from './prospect-request';
 
 /**
  * The prospect landing page (spec §16). THIS IS THE PRODUCT — everything else
@@ -209,6 +211,11 @@ export function ProspectView({
         {business && services.length > 0 && view.state !== 'crafting' ? (
           <SolutionPoints services={services} companyName={business.companyName} />
         ) : null}
+
+        {!preview && rep.contactForm.enabled ? (
+          <LeaveDetails code={code} first={first} config={rep.contactForm} />
+        ) : null}
+        {!preview ? <ProspectRequest code={code} first={first} /> : null}
 
         <div className={styles.chatRegion}>
           <ChatWidget

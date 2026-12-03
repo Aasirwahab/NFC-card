@@ -2,9 +2,12 @@ import 'server-only';
 import { pitchUsesMock } from '@/lib/ai/models';
 import { productionEnrichDeps } from '@/lib/enrich/deps';
 import { createEnrichHandler } from '@/lib/enrich/pipeline';
+import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
 import { productionFollowupDeps } from '@/lib/followup/deps';
 import { createFollowupHandler } from '@/lib/followup/handler';
+import { createNotifyContactHandler } from '@/lib/notify/contact';
+import { productionNotifyContactDeps } from '@/lib/notify/contact-deps';
 import { createEventDigestHandler } from '@/lib/notify/digest';
 import { productionEventDigestDeps } from '@/lib/notify/digest-deps';
 import { productionNotifyTapDeps } from '@/lib/notify/deps';
@@ -55,11 +58,16 @@ const eventDigest: Handlers[string] = (context) =>
 const followup: Handlers[string] = (context) =>
   createFollowupHandler(productionFollowupDeps())(context);
 
+const notifyContact: Handlers[string] = async (context) => {
+  if (emailConfigured()) await createNotifyContactHandler(productionNotifyContactDeps())(context);
+};
+
 export const handlers: Handlers = enrichEnabled
   ? {
       enrich: (context) => createEnrichHandler(productionEnrichDeps())(context),
       notify_tap: notifyTap,
+      notify_contact: notifyContact,
       event_digest: eventDigest,
       followup,
     }
-  : { notify_tap: notifyTap, event_digest: eventDigest, followup };
+  : { notify_tap: notifyTap, notify_contact: notifyContact, event_digest: eventDigest, followup };
