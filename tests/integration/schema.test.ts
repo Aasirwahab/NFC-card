@@ -75,6 +75,108 @@ describe('migrations', () => {
     expect(rows).toEqual([]);
   });
 
+  it('grant authenticated no table or sequence privilege in public (T-017)', async () => {
+    // RLS says "a rep may write their own rows"; the app never wants that path.
+    // Every write goes through the service role, which skips the app's
+    // validation, caps, review holds and job queue if a rep could do it directly.
+    // pg_class + has_any_column_privilege also catches materialised views,
+    // column-level grants and grants inherited from PUBLIC.
+    const tables = await db.query<{ table_name: string; privilege_type: string }>(
+      `select c.relname as table_name, priv as privilege_type
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) priv
+        where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+          and (has_any_column_privilege('authenticated', c.oid, priv)
+            or has_any_column_privilege('anon', c.oid, priv))
+       union all
+       select c.relname, priv
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['DELETE', 'TRUNCATE', 'TRIGGER']) priv
+        where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+          and (has_table_privilege('authenticated', c.oid, priv)
+            or has_table_privilege('anon', c.oid, priv))`,
+    );
+    expect(tables.rows).toEqual([]);
+
+    const sequences = await db.query<{ relname: string; p: string }>(
+      `select c.relname, priv as p
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['USAGE', 'SELECT', 'UPDATE']) priv
+        where n.nspname = 'public' and c.relkind = 'S'
+          and (has_sequence_privilege('authenticated', c.oid, priv)
+            or has_sequence_privilege('anon', c.oid, priv))`,
+    );
+    expect(sequences.rows).toEqual([]);
+  });
+
+  it('refuses direct writes from a signed-in rep on the key tables (T-017)', async () => {
+    const f = await seedFixture(db, { cards: 2 });
+    const sessionId = crypto.randomUUID();
+    const reg = await db.query(`select * from public.register_card($1, $2, $3, $4, 'rep', null)`, [
+      sessionId,
+      f.codes[0],
+      f.eventId,
+      f.userId,
+    ]);
+    expect(reg.rows).toHaveLength(1);
+
+    const attempts = [
+      `insert into public.sessions (user_id) values ('${f.userId}')`,
+      `update public.sessions set prospect_name = 'x' where id = '${sessionId}'`,
+      `delete from public.sessions where id = '${sessionId}'`,
+      `insert into public.cards (user_id, code) values ('${f.userId}', 'ZZZZZZZZ')`,
+      `update public.cards set status = status where code = '${f.codes[1]}'`,
+      `delete from public.cards where code = '${f.codes[1]}'`,
+      `update public.profiles set full_name = 'x' where id = '${f.userId}'`,
+      `delete from public.profiles where id = '${f.userId}'`,
+      `insert into public.bookings (session_id) values ('${sessionId}')`,
+      `update public.bookings set status = status`,
+      `delete from public.bookings`,
+      `insert into public.chat_messages (session_id) values ('${sessionId}')`,
+      `update public.chat_messages set role = role`,
+      `delete from public.chat_messages`,
+      `truncate public.chat_messages`,
+    ];
+
+    await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [f.userId]);
+    await db.query(`set role authenticated`);
+    try {
+      for (const sql of attempts) {
+        await expect(db.query(sql), sql).rejects.toThrow(/permission denied/i);
+      }
+      // Reads are refused too: the app reads nothing as the user.
+      await expect(db.query(`select * from public.sessions`)).rejects.toThrow(/permission denied/i);
+    } finally {
+      await db.query(`reset role`);
+      await db.query(`select set_config('request.jwt.claim.sub', '', false)`);
+    }
+  });
+
+  it('keeps the service role able to read, write and call RPCs (T-017)', async () => {
+    const f = await seedFixture(db, { cards: 2 });
+    await db.query(`set role service_role`);
+    try {
+      await db.query(`update public.profiles set full_name = 'Service' where id = $1`, [f.userId]);
+      await db.query(`insert into public.cards (user_id, code) values ($1, 'SVCROLE1')`, [
+        f.userId,
+      ]);
+      const read = await db.query<{ full_name: string }>(
+        `select full_name from public.profiles where id = $1`,
+        [f.userId],
+      );
+      expect(read.rows[0]!.full_name).toBe('Service');
+      // An RPC the routes call, end to end, as the service role.
+      const reg = await db.query(
+        `select * from public.register_card($1, $2, $3, $4, 'rep', null)`,
+        [crypto.randomUUID(), f.codes[0], f.eventId, f.userId],
+      );
+      expect(reg.rows).toHaveLength(1);
+      await db.query(`delete from public.cards where code = 'SVCROLE1'`);
+    } finally {
+      await db.query(`reset role`);
+    }
+  });
+
   it('let no API role execute any function in public (§9.2)', async () => {
     // Every function here is reachable at /rest/v1/rpc/<name> by any role that
     // can execute it. Five of them are SECURITY DEFINER and take a p_user_id
@@ -108,7 +210,7 @@ describe('migrations', () => {
       create function public.future_helper() returns int
       language sql security definer set search_path = public, pg_temp
       as $fn$ select 1 $fn$;
-      create table public.future_table (id int primary key);
+      create table public.future_table (id bigserial primary key);
     `);
 
     const fn = await db.query<{ anon: boolean; authenticated: boolean }>(
@@ -120,9 +222,16 @@ describe('migrations', () => {
 
     const table = await db.query<{ n: number }>(
       `select count(*)::int as n from information_schema.role_table_grants
-        where grantee = 'anon' and table_name = 'future_table'`,
+        where grantee in ('anon', 'authenticated') and table_name = 'future_table'`,
     );
     expect(table.rows[0]!.n).toBe(0);
+
+    const seq = await db.query<{ anon: boolean; authenticated: boolean }>(
+      `select has_sequence_privilege('anon', 'public.future_table_id_seq', 'USAGE') as anon,
+              has_sequence_privilege('authenticated', 'public.future_table_id_seq', 'USAGE')
+                as authenticated`,
+    );
+    expect(seq.rows[0]).toEqual({ anon: false, authenticated: false });
 
     await db.exec(`drop function public.future_helper(); drop table public.future_table;`);
   });

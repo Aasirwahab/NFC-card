@@ -59,7 +59,7 @@ end $shim$;
 
 do $shim$
 begin
-  create role service_role;
+  create role service_role bypassrls;
 exception when duplicate_object then null;
 end $shim$;
 

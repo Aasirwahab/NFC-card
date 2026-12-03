@@ -145,9 +145,22 @@ describe('void a card from ops', () => {
 });
 
 describe('programming columns are server only', () => {
-  it('a rep session cannot set them, the service role can', async () => {
+  it('a rep session cannot write cards at all, and the trigger still guards the columns', async () => {
     const f = await seedFixture(db, { cards: 1 });
     await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [f.userId]);
+
+    // T-017: the table grant is gone, so the write is refused before any trigger.
+    await db.query(`set role authenticated`);
+    try {
+      await expect(
+        db.query(`update public.cards set verified_at = now() where code = $1`, [f.codes[0]]),
+      ).rejects.toThrow(/permission denied/i);
+    } finally {
+      await db.query(`reset role`);
+    }
+
+    // Defence in depth: if the grant were ever restored, the trigger still holds.
+    await db.query(`grant select, update on public.cards to authenticated`);
     await db.query(`set role authenticated`);
     try {
       await expect(
@@ -157,6 +170,7 @@ describe('programming columns are server only', () => {
       await db.query(`update public.cards set status = status where code = $1`, [f.codes[0]]);
     } finally {
       await db.query(`reset role`);
+      await db.query(`revoke all on public.cards from authenticated`);
     }
     await db.query(`update public.cards set verified_at = now() where code = $1`, [f.codes[0]]);
   });
@@ -176,6 +190,8 @@ describe('tag serial numbers', () => {
     ).rejects.toThrow();
 
     await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [f.userId]);
+    // T-017 removed the table grant; restore it briefly so the trigger is still proven.
+    await db.query(`grant select, update on public.cards to authenticated`);
     await db.query(`set role authenticated`);
     try {
       await expect(
@@ -183,6 +199,7 @@ describe('tag serial numbers', () => {
       ).rejects.toThrow(/programming_columns_are_server_only/);
     } finally {
       await db.query(`reset role`);
+      await db.query(`revoke all on public.cards from authenticated`);
     }
   });
 });
