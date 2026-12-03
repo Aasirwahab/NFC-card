@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import nextConfig from '../../next.config';
+
+async function allHeaders() {
+  const rules = await nextConfig.headers!();
+  const rule = rules.find((r) => r.source === '/:path*');
+  expect(rule).toBeDefined();
+  return Object.fromEntries(rule!.headers.map((h) => [h.key, h.value]));
+}
+
+describe('next.config security headers', () => {
+  it('sets the required headers on every path', async () => {
+    const h = await allHeaders();
+    expect(h['X-Content-Type-Options']).toBe('nosniff');
+    expect(h['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    expect(h['X-Frame-Options']).toBe('DENY');
+    expect(h['Content-Security-Policy']).toContain("frame-ancestors 'none'");
+    expect(h['Strict-Transport-Security']).toBe('max-age=63072000; includeSubDomains');
+    expect(h['Permissions-Policy']).toBe('camera=(self), microphone=(), geolocation=()');
+  });
+
+  it('keeps the full CSP report-only and lets the Cal.com embed frame load', async () => {
+    const h = await allHeaders();
+    const report = h['Content-Security-Policy-Report-Only'];
+    expect(report).toContain("script-src 'self'");
+    expect(report).toContain('https://cal.com');
+    expect(report).toMatch(/frame-src [^;]*https:\/\/cal\.com/);
+    expect(report).toMatch(/script-src [^;]*https:\/\/app\.cal\.com/);
+    expect(report).toMatch(/frame-src [^;]*https:\/\/app\.cal\.com/);
+    // The enforced policy is only frame-ancestors; nothing else can block the page yet.
+    expect(h['Content-Security-Policy']).toBe("frame-ancestors 'none'");
+  });
+});

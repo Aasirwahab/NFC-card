@@ -68,9 +68,8 @@ export function Booking({
     );
   }
 
-  // Cal.com's cloud serves its embed from app.cal.com; a self-hosted Cal serves its own.
-  const cloud = link.calOrigin === 'https://cal.com';
-
+  // parseBookingUrl only admits Cal.com's cloud origins, so the embed script is
+  // always the library's own default (app.cal.com), never a rep-typed origin.
   return (
     <div
       ref={calendar}
@@ -80,8 +79,6 @@ export function Booking({
     >
       <Cal
         calLink={link.calLink}
-        calOrigin={cloud ? undefined : link.calOrigin}
-        embedJsUrl={cloud ? undefined : `${link.calOrigin}/embed/embed.js`}
         config={{
           [`metadata[${SESSION_METADATA_KEY}]`]: sessionId,
           ...(prospectName ? { name: prospectName } : {}),

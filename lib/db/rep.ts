@@ -1,4 +1,5 @@
 import 'server-only';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { serviceClient } from './service';
 import type { Row } from './types';
 
@@ -249,7 +250,7 @@ export async function getSetupProgress(userId: string): Promise<SetupProgress> {
   return {
     photo: Boolean(profile?.photo_url),
     business: Boolean(business && business.services.length > 0),
-    booking: Boolean(profile?.booking_url),
+    booking: Boolean(parseBookingUrl(profile?.booking_url)),
     playbook: (playbook ?? 0) > 0,
     tapTested: (tapped ?? 0) > 0,
   };
