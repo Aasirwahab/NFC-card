@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { modelFor, pitchUsesMock } from '@/lib/ai/models';
 import { serviceClient } from '@/lib/db/service';
 import { draftPlaybook } from '@/lib/playbook/draft';
@@ -15,6 +16,9 @@ export const POST = withRep(async (rep, request) => {
 
   const limit = await checkRateLimit('lookup', rep.userId);
   if (!limit.allowed) return fail('rate_limited', 429);
+
+  const over = await spendDailyBudget(rep.userId, 'playbookDraft');
+  if (over) return over;
 
   const db = serviceClient();
   const [{ data: business }, { data: knowledge }] = await Promise.all([

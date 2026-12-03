@@ -25,6 +25,7 @@ import { availableActions } from '@/lib/landing/actions';
 import { emailConfigured } from '@/lib/email/mailer';
 import { snapshotSchema } from '@/lib/enrich/snapshot';
 import { env } from '@/lib/env';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
 
 /**
@@ -146,6 +147,14 @@ export async function POST(request: Request) {
       remaining,
       ...(intent ? { outcome: intent.outcome, actionId: intent.action ?? undefined } : {}),
     });
+  }
+
+  // T-018: model answers across all of this rep's pages are capped per day, so
+  // many issued cards cannot drive unbounded model spend. Checked before the
+  // per-page claim, so a refusal does not use up one of the prospect's five.
+  const overBudget = await spendDailyBudget(session.user_id, 'chatAnswers');
+  if (overBudget) {
+    return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
   }
 
   // §18.1: claim BEFORE the model call, so a burst cannot exceed the cap.

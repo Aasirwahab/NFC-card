@@ -1,4 +1,5 @@
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { serviceClient } from '@/lib/db/service';
 import { listEvents } from '@/lib/db/rep';
 import { eventSchema } from '@/lib/schemas/sessions';
@@ -23,6 +24,9 @@ export const POST = withRep(async (rep, request) => {
       issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
     });
   }
+
+  const over = await spendDailyBudget(rep.userId, 'eventCreate');
+  if (over) return over;
 
   const { name, event_date, location, target_cards, niches } = parsed.data;
 

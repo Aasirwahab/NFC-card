@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/field';
-import { apiSend } from '@/lib/http/client';
+import { apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { cn } from '@/lib/cn';
 
 /**
@@ -297,8 +297,10 @@ function TryAgain({ sessionId, edited }: { sessionId: string; edited: boolean })
       setChips([]);
       setExtra('');
       router.refresh();
-    } catch {
-      setMessage('Could not start the rewrite. Try again in a moment.');
+    } catch (caught) {
+      setMessage(
+        dailyLimitMessage(caught) ?? 'Could not start the rewrite. Try again in a moment.',
+      );
     } finally {
       setBusy(false);
     }
@@ -361,6 +363,11 @@ function TryAgain({ sessionId, edited }: { sessionId: string; edited: boolean })
           Cancel
         </Button>
       </div>
+      {message ? (
+        <p className="text-ink-2 mt-2 text-[13px]" role="status">
+          {message}
+        </p>
+      ) : null}
     </div>
   );
 }

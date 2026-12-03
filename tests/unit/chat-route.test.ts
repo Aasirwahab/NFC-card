@@ -32,7 +32,9 @@ vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
   peekRateLimit: async () => true,
+  checkDailyBudget: async () => ({ allowed: true, degraded: false, remaining: 299, retryAfter: 0 }),
 }));
+vi.mock('@/lib/alert', () => ({ alert: () => {} }));
 
 const sessionId = '11111111-1111-4111-8111-111111111111';
 const userId = '22222222-2222-4222-8222-222222222222';

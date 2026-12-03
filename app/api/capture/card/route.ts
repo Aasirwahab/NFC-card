@@ -1,4 +1,5 @@
 import { fail, json, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { readBytesCapped } from '@/lib/http/body';
 import { visionModel } from '@/lib/ai/models';
 import { CardReaderUnavailableError, readCard } from '@/lib/capture/card';
@@ -24,6 +25,10 @@ export const POST = withRep(async (rep, request) => {
   if (bytes === null) return fail('too_large', 413);
   if (bytes.length === 0) return fail('empty', 400);
   if (!isJpeg(bytes)) return fail('not_jpeg', 400);
+
+  // Spent only once the photo is a real JPEG, so a bad upload costs nothing.
+  const over = await spendDailyBudget(rep.userId, 'cardScan');
+  if (over) return over;
 
   try {
     return json(await readCard({ model: vision.model, jpeg: bytes }));

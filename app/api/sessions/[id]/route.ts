@@ -1,5 +1,7 @@
 import { after } from 'next/server';
+import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { serviceClient } from '@/lib/db/service';
 import { sessionDetailsSchema } from '@/lib/schemas/sessions';
@@ -23,6 +25,12 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
       issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
     });
   }
+
+  // A malformed id must not spend the budget.
+  if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
+
+  const over = await spendDailyBudget(rep.userId, 'enrichment');
+  if (over) return over;
 
   const { data: session, error } = await serviceClient().rpc('save_session_details', {
     p_session_id: id,

@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { Button } from '@/components/ui/button';
-import { apiSend } from '@/lib/http/client';
+import { apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { PhotoUpload } from './photo-upload';
 import {
@@ -610,8 +610,8 @@ function PlaybookEntry({ entry, draftEnabled }: { entry: PlaybookRow; draftEnabl
         setChecks([result.checks[0] ?? '', result.checks[1] ?? '', result.checks[2] ?? '']);
         setNote('A first draft from your own notes. Check every line, then save.');
       }
-    } catch {
-      setNote('Could not draft that. Write it in your own words.');
+    } catch (caught) {
+      setNote(dailyLimitMessage(caught) ?? 'Could not draft that. Write it in your own words.');
     } finally {
       setDrafting(false);
     }
