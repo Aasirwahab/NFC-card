@@ -7,6 +7,7 @@ import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
 import { ShowQr } from '@/components/show-qr';
 import { CardCodeLookup } from '@/components/card-code-lookup';
+import { EmailAlertsNotice } from '@/components/email-alerts-notice';
 import { FirstRunChecklist } from '@/components/first-run-checklist';
 import { TapGuide } from '@/components/tap-guide';
 import { SessionRow } from '@/components/session-row';
@@ -85,6 +86,8 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         <CardCodeLookup className={styles.cardLookup} />
       </section>
 
+      <EmailAlertsNotice />
+
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
 
       <SharedDetailsList initial={sharedDetails} />
@@ -112,7 +115,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       {events.length > 1 ? <EventFilter events={events} selected={eventId} /> : null}
 
       {sessions.length === 0 ? (
-        <EmptyState />
+        requests.length === 0 && sharedDetails.length === 0 ? (
+          <EmptyState />
+        ) : null
       ) : (
         <div className="mt-5 flex flex-col gap-6">
           <Group

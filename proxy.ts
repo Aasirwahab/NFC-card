@@ -50,8 +50,14 @@ const isPublicPage = (pathname: string) =>
   pathname === '/' ||
   PUBLIC_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
 
+/** Routes that authenticate themselves (health, cron and worker secrets): no session lookup. */
+const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/'];
+
 export async function proxy(request: NextRequest) {
-  if (isPublicPage(request.nextUrl.pathname)) return NextResponse.next();
+  const { pathname: path } = request.nextUrl;
+  if (isPublicPage(path) || SELF_AUTH_API.some((p) => path === p || path.startsWith(p))) {
+    return NextResponse.next();
+  }
 
   let response = NextResponse.next({ request });
 
