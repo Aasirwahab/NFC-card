@@ -6,8 +6,12 @@ import type { CardFields } from '@/lib/capture/card';
  * question ("The card says X, you typed Y"). PURE.
  */
 
-export type ReconciledField = 'name' | 'company' | 'email' | 'phone' | 'website';
-export type FormValues = Record<ReconciledField, string>;
+export type ReconciledField = 'name' | 'company' | 'email' | 'phone' | 'website' | 'linkedin';
+/** What a scan can fill: the card's fields, plus a LinkedIn link when a QR code gave one. */
+export type ScanFields = CardFields & { linkedin?: string | null };
+export type FormValues = Record<Exclude<ReconciledField, 'linkedin'>, string> & {
+  linkedin?: string;
+};
 export type CardConflict = { field: ReconciledField; typed: string; card: string };
 export type Reconciled = {
   fill: Partial<FormValues>;
@@ -15,7 +19,7 @@ export type Reconciled = {
   conflicts: CardConflict[];
 };
 
-const FIELDS: ReconciledField[] = ['name', 'company', 'email', 'phone', 'website'];
+const FIELDS: ReconciledField[] = ['name', 'company', 'email', 'phone', 'website', 'linkedin'];
 
 const fold = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -31,6 +35,14 @@ export function comparable(field: ReconciledField, value: string): string {
       const digits = v.replace(/\D/g, '');
       return digits.slice(-10); // 07… and +44 7… are the same number; 020… and 030… are not
     }
+    case 'linkedin':
+      return v
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/^[a-z]{2,3}\.(?=linkedin\.com)/, 'www.')
+        .replace(/^linkedin\.com/, 'www.linkedin.com')
+        .replace(/[?#].*$/, '')
+        .replace(/\/+$/, '');
     case 'website':
       return v
         .toLowerCase()
@@ -51,12 +63,12 @@ export function comparable(field: ReconciledField, value: string): string {
   }
 }
 
-export function reconcileCard(current: FormValues, card: CardFields): Reconciled {
+export function reconcileCard(current: FormValues, card: ScanFields): Reconciled {
   const out: Reconciled = { fill: {}, matched: [], conflicts: [] };
   for (const field of FIELDS) {
     const fromCard = card[field]?.trim();
     if (!fromCard) continue;
-    const typed = current[field].trim();
+    const typed = (current[field] ?? '').trim();
     if (!typed) out.fill[field] = fromCard;
     else if (
       comparable(field, typed) !== '' &&
