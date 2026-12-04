@@ -27,11 +27,9 @@ import {
 } from '@/lib/capture/reconcile';
 import {
   draftAction,
-  draftExpired,
-  draftValues,
   sameDraft,
   serializeCaptureDraft,
-  shouldRestoreDraft,
+  restorableDraft,
   type CaptureDraft,
 } from '@/lib/capture/draft';
 import {
@@ -208,15 +206,20 @@ export function DetailsForm({
     try {
       const raw = window.localStorage.getItem(draftKey);
       if (!raw) return;
-      const d = JSON.parse(raw) as Record<string, unknown>;
-      // A draft older than 12 hours is dropped: it holds a prospect's details.
-      if (draftExpired(d, Date.now())) {
+      let d: Record<string, unknown>;
+      try {
+        d = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
         window.localStorage.removeItem(draftKey);
         return;
       }
-      // Only a draft that differs from what the form shows and is newer than the last save.
-      if (!shouldRestoreDraft(d, baseline, session.updated_at, Date.now())) return;
-      const v = draftValues(d, baseline);
+      // Brought back field by field, only where the server still holds what the rep started
+      // from. Anything else is deleted at once: it holds a prospect's details.
+      const v = restorableDraft(d, baseline, Date.now());
+      if (!v) {
+        window.localStorage.removeItem(draftKey);
+        return;
+      }
       startTransition(() => {
         setName(v.name);
         setCompany(v.company);
@@ -224,10 +227,11 @@ export function DetailsForm({
         setEmail(v.email);
         setPhone(v.phone);
         setLinkedin(v.linkedin);
-        if (d.niche) setSelectedNiches(parseNicheList(v.niche, niches));
+        if (v.niche !== baseline.niche) setSelectedNiches(parseNicheList(v.niche, niches));
         setProblems(v.problems);
         setCustomProblems(v.customProblems);
-        if (d.niche || v.customProblems.trim() || v.problems.length > 0) setMoreOpen(true);
+        if (v.niche !== baseline.niche || v.customProblems.trim() || v.problems.length > 0)
+          setMoreOpen(true);
         if (v.email || v.phone || v.website || v.linkedin) setContactsOpen(true);
         setRestored(true);
       });
@@ -261,13 +265,17 @@ export function DetailsForm({
       if ((window as { insignarClosing?: boolean }).insignarClosing) return;
       try {
         if (action === 'clear') window.localStorage.removeItem(draftKey);
-        else window.localStorage.setItem(draftKey, serializeCaptureDraft(JSON.parse(draftJson)));
+        else
+          window.localStorage.setItem(
+            draftKey,
+            serializeCaptureDraft(JSON.parse(draftJson), baseline),
+          );
       } catch {
         /* storage unavailable: the draft is a convenience */
       }
     }, 400);
     return () => clearTimeout(timer);
-  }, [draftKey, action, draftJson]);
+  }, [draftKey, action, draftJson, baseline]);
   const clearDraft = () => {
     try {
       window.localStorage.removeItem(draftKey);

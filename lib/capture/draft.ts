@@ -10,20 +10,39 @@ export type CaptureDraft = {
   customProblems: string;
 };
 
-/** Only these fields may be kept on the phone; never the private note. */
-export function serializeCaptureDraft(draft: CaptureDraft): string {
-  return JSON.stringify({
-    savedAt: Date.now(),
-    name: draft.name,
-    company: draft.company,
-    website: draft.website,
-    email: draft.email,
-    phone: draft.phone,
-    linkedin: draft.linkedin,
-    niche: draft.niche,
-    problems: draft.problems,
-    customProblems: draft.customProblems,
-  });
+const FIELD_KEYS = [
+  'name',
+  'company',
+  'website',
+  'email',
+  'phone',
+  'linkedin',
+  'niche',
+  'problems',
+  'customProblems',
+] as const;
+type FieldKey = (typeof FIELD_KEYS)[number];
+
+const sameField = (a: unknown, b: unknown) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((x, i) => x === b[i])
+    : a === b;
+
+/**
+ * Only these fields may be kept on the phone; never the private note. Only the fields the rep
+ * changed are kept, each with the value it had before (`base`): a draft is "these edits on top
+ * of that", so it can later be checked against the server field by field, with no clocks.
+ */
+export function serializeCaptureDraft(draft: CaptureDraft, baseline: CaptureDraft): string {
+  const fields: Record<string, unknown> = {};
+  const base: Record<string, unknown> = {};
+  for (const k of FIELD_KEYS) {
+    if (!sameField(draft[k], baseline[k])) {
+      fields[k] = draft[k];
+      base[k] = baseline[k];
+    }
+  }
+  return JSON.stringify({ savedAt: Date.now(), fields, base });
 }
 
 /** A draft is dropped after this long: it holds a prospect's details. */
@@ -70,27 +89,56 @@ export function draftValues(d: Record<string, unknown>, base: CaptureDraft): Cap
     problems: Array.isArray(d.problems)
       ? d.problems.filter((p): p is string => typeof p === 'string')
       : base.problems,
-    customProblems: kept.length > 0 ? kept.join('\n') : base.customProblems,
+    // A note the rep cleared to nothing stays cleared.
+    customProblems:
+      kept.length > 0
+        ? kept.join('\n')
+        : typeof d.customProblems === 'string'
+          ? d.customProblems
+          : base.customProblems,
   };
 }
 
 /**
- * Bring a stored draft back only when it is recent, holds something the form does not already
- * show, and is newer than the last save of the lead on the server (so an old draft never
- * overwrites a later save). Works for a saved lead too. PURE.
+ * What to bring back from a stored draft, or null for nothing (the caller then deletes it).
+ * Recent drafts only. A new-style draft is applied field by field and only where the server
+ * still holds the value the rep started from (a three-way check, so a real change on the server
+ * wins and a write that touched no details, such as a page rewrite, costs nothing). An older
+ * flat draft is applied wherever it differs from the form. No clock is compared. PURE.
  */
-export function shouldRestoreDraft(
+export function restorableDraft(
   stored: Record<string, unknown>,
-  base: CaptureDraft,
-  serverUpdatedAt: string | null,
+  baseline: CaptureDraft,
   now: number,
-): boolean {
-  const at = stored.savedAt;
-  if (typeof at !== 'number' || now - at > DRAFT_MAX_AGE_MS) return false;
-  const saved = serverUpdatedAt ? Date.parse(serverUpdatedAt) : NaN;
-  if (Number.isFinite(saved) && at <= saved) return false;
-  return !sameDraft(draftValues(stored, base), base);
+): CaptureDraft | null {
+  if (draftExpired(stored, now)) return null;
+  const out: CaptureDraft = { ...baseline, problems: [...baseline.problems] };
+  const target = out as Record<FieldKey, unknown>;
+  let changed = false;
+  const fields = stored.fields as Record<string, unknown> | undefined;
+  const base = stored.base as Record<string, unknown> | undefined;
+  if (fields && typeof fields === 'object') {
+    for (const k of FIELD_KEYS) {
+      if (!(k in fields) || !base || !(k in base)) continue;
+      const wanted = k === 'problems' ? asStrings(fields[k]) : asString(fields[k]);
+      const started = k === 'problems' ? asStrings(base[k]) : asString(base[k]);
+      if (wanted === null || started === null) continue;
+      if (!sameField(baseline[k], started)) continue; // the server moved on: its value wins
+      if (sameField(wanted, baseline[k])) continue;
+      target[k] = wanted;
+      changed = true;
+    }
+  } else {
+    const v = draftValues(stored, baseline);
+    changed = !sameDraft(v, baseline);
+    if (changed) return v;
+  }
+  return changed ? out : null;
 }
+
+const asString = (v: unknown) => (typeof v === 'string' ? v : null);
+const asStrings = (v: unknown) =>
+  Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : null;
 
 /** True when a stored draft is too old to keep. */
 export function draftExpired(stored: Record<string, unknown>, now: number): boolean {
