@@ -70,7 +70,12 @@ export function LookupPicker({
 }) {
   const [busy, setBusy] = useState(false);
   // The answer, with the question it answers: it stays on screen while a new search runs.
-  const [result, setResult] = useState<{ query: string; items: PickerItem[] } | null>(null);
+  const [result, setResult] = useState<{
+    query: string;
+    items: PickerItem[];
+    /** Was the field already filled when this search began? */
+    filledAtStart: boolean;
+  } | null>(null);
   const [failure, setFailure] = useState<LookupFailure | null>(null);
   const [showOthers, setShowOthers] = useState(false);
   // What the shown answer (or failure) was asked for. Typing something else makes it stale.
@@ -120,7 +125,7 @@ export function LookupPicker({
       // The rep filled the field while this ran: their answer stands, so no candidates.
       setResult(
         resultsStillWanted(filledAtStart, live.current.filled)
-          ? { query, items: toItems(response) }
+          ? { query, items: toItems(response), filledAtStart }
           : null,
       );
     } catch (caught) {
@@ -156,7 +161,11 @@ export function LookupPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onReady]);
 
-  const shownItems = result && result.query === currentQuery ? result.items : null;
+  // Suggestions from a search that began on an empty field go away once the rep types in it.
+  const shownItems =
+    result && result.query === currentQuery && resultsStillWanted(result.filledAtStart, filled)
+      ? result.items
+      : null;
   const clearResult = () => setResult(null);
 
   return (
@@ -195,7 +204,10 @@ export function LookupPicker({
               <button
                 type="button"
                 onClick={() => {
-                  onPick(item.value);
+                  // The rep may have typed since the list appeared: never overwrite that.
+                  if (resultsStillWanted(result?.filledAtStart ?? false, live.current.filled)) {
+                    onPick(item.value);
+                  }
                   clearResult();
                 }}
                 className={`w-full rounded-xl border px-3.5 py-3 text-left ${

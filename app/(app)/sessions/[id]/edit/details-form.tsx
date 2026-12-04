@@ -192,7 +192,7 @@ export function DetailsForm({
   // private note, and cleared once the lead is saved.
   const draftKey = `insignar:draft:${session.id}`;
   // What the form held when the lead was last saved (or opened): the draft is the difference.
-  const baseline = useRef<CaptureDraft>({
+  const [baseline, setBaseline] = useState<CaptureDraft>({
     name,
     company,
     website,
@@ -215,8 +215,8 @@ export function DetailsForm({
         return;
       }
       // Only a draft that differs from what the form shows and is newer than the last save.
-      if (!shouldRestoreDraft(d, baseline.current, session.updated_at, Date.now())) return;
-      const v = draftValues(d, baseline.current);
+      if (!shouldRestoreDraft(d, baseline, session.updated_at, Date.now())) return;
+      const v = draftValues(d, baseline);
       startTransition(() => {
         setName(v.name);
         setCompany(v.company);
@@ -253,7 +253,7 @@ export function DetailsForm({
     customProblems,
   };
   const draftJson = JSON.stringify(draftNow);
-  const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline.current) });
+  const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline) });
   useEffect(() => {
     if (action === 'skip') return;
     const timer = setTimeout(() => {
@@ -442,7 +442,7 @@ export function DetailsForm({
         return;
       }
       clearDraft();
-      baseline.current = sentDraft;
+      setBaseline(sentDraft);
       setSavedJson(sent);
       router.refresh();
     } catch (caught) {
@@ -628,7 +628,11 @@ export function DetailsForm({
               siteLookup.current?.run({ name: companyName });
             }
             // A QR code already gave us the link, so there is nothing to search for.
-            if (!card.linkedin && profileSearchable(fullName, companyName)) {
+            if (
+              !card.linkedin &&
+              !now.linkedin.trim() &&
+              profileSearchable(fullName, companyName)
+            ) {
               profileLookup.current?.run({
                 name: fullName,
                 altName: card.name_latin && scanned ? card.name_latin : undefined,
