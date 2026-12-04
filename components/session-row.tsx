@@ -34,7 +34,9 @@ export function SessionRow({ session }: { session: SessionListItem }) {
           Card {session.event_sequence_number} · {session.colour_tag}
           {session.cards ? ` · ${printedCode(session.cards.code)}` : ''}
         </p>
-        {sharedContact ? <p className="text-ink-2 mt-1 text-sm wrap-anywhere">Shared {sharedContact}</p> : null}
+        {sharedContact ? (
+          <p className="text-ink-2 mt-1 text-sm wrap-anywhere">Shared {sharedContact}</p>
+        ) : null}
       </div>
 
       <div className="flex max-w-[30%] shrink-0 flex-col items-end gap-1">

@@ -1,4 +1,6 @@
 import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
+import { SharedDetailsList } from '@/components/shared-details';
+import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
 import { z } from 'zod';
 import Link from 'next/link';
@@ -41,16 +43,19 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress, requests] = await Promise.all([
+  const [events, sessions, allFollowups, progress, requests, sharedDetails] = await Promise.all([
     listEvents(rep.userId),
     listSessions(rep.userId, { eventId }),
     listFollowups(rep.userId),
     getSetupProgress(rep.userId),
     listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
+    listCardLeads(rep.userId).catch(() => []),
   ]);
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
-  const followups = allFollowups.filter((f) => shown.has(f.sessionId) && !requested.has(f.sessionId));
+  const followups = allFollowups.filter(
+    (f) => shown.has(f.sessionId) && !requested.has(f.sessionId),
+  );
 
   const needsDetails = sessions.filter((s) => !s.details_completed_at);
   const hasContact = (s: SessionListItem) =>
@@ -70,6 +75,8 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       </div>
 
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
+
+      <SharedDetailsList initial={sharedDetails} />
 
       {needsDetails.length > 0 ? (
         <>

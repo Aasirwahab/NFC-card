@@ -1,5 +1,9 @@
 import { answerLine, type ContactFormAnswer } from '@/lib/domain/contact-form';
-import { channelLabels, type RequestChannel, type RequestKind } from '@/lib/domain/prospect-requests-view';
+import {
+  channelLabels,
+  type RequestChannel,
+  type RequestKind,
+} from '@/lib/domain/prospect-requests-view';
 import type { Email } from './tap-alert';
 
 export type ContactAlertInput = {
@@ -23,17 +27,18 @@ function escapeHtml(value: string): string {
 /** Only the shared contact and saved answer snapshots leave the app. */
 export function contactAlertEmail(input: ContactAlertInput): Email {
   const first = input.prospectName?.trim().split(/\s+/)[0] || 'Someone';
-  const subject = input.request?.kind === 'call'
-    ? `${first} asked for a call`
-    : input.request ? `${first} asked for the details` : `${first} shared their details`;
+  const subject =
+    input.request?.kind === 'call'
+      ? `${first} asked for a call`
+      : input.request
+        ? `${first} asked for the details`
+        : `${first} shared their details`;
   const details = [
     ...(input.request ? [`Requested channel: ${channelLabels[input.request.channel]}`] : []),
     input.email,
     input.phone,
     ...input.answers.map(answerLine),
-  ].filter(
-    (line): line is string => Boolean(line),
-  );
+  ].filter((line): line is string => Boolean(line));
   return {
     subject,
     text: [

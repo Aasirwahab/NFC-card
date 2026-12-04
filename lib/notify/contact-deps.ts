@@ -27,7 +27,8 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
       ] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', session.user_id).maybeSingle(),
         db.auth.admin.getUserById(session.user_id),
-        db.from('prospect_requests')
+        db
+          .from('prospect_requests')
           .select('kind, channel, contact_value, consent_at, status')
           .eq('session_id', sessionId)
           .order('created_at', { ascending: false })
@@ -36,10 +37,10 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
           .maybeSingle(),
       ]);
       if (profileError || userError || requestError) throw new Error('contact alert lookup failed');
-      const requestIsLatest = request && (
-        !session.prospect_consent_at ||
-        Date.parse(request.consent_at) >= Date.parse(session.prospect_consent_at)
-      );
+      const requestIsLatest =
+        request &&
+        (!session.prospect_consent_at ||
+          Date.parse(request.consent_at) >= Date.parse(session.prospect_consent_at));
       // A withdrawn or completed request no longer needs an alert.
       if (requestIsLatest && request.status !== 'open') return null;
       const openRequest = requestIsLatest ? request : null;
@@ -52,17 +53,23 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
         prospectName:
           answers.find((answer) => answer.label === 'Name')?.value || session.prospect_name,
         email: openRequest
-          ? openRequest.channel === 'email' ? openRequest.contact_value : null
+          ? openRequest.channel === 'email'
+            ? openRequest.contact_value
+            : null
           : session.prospect_submitted_email,
         phone: openRequest
-          ? openRequest.channel !== 'email' ? openRequest.contact_value : null
+          ? openRequest.channel !== 'email'
+            ? openRequest.contact_value
+            : null
           : session.prospect_submitted_phone,
         answers: openRequest ? [] : answers,
         consentAt: openRequest?.consent_at ?? session.prospect_consent_at,
-        request: openRequest ? {
-          kind: openRequest.kind as RequestKind,
-          channel: openRequest.channel as RequestChannel,
-        } : undefined,
+        request: openRequest
+          ? {
+              kind: openRequest.kind as RequestKind,
+              channel: openRequest.channel as RequestChannel,
+            }
+          : undefined,
       };
     },
     async lastAlertAt(sessionId) {

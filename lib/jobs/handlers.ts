@@ -6,6 +6,8 @@ import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
 import { productionFollowupDeps } from '@/lib/followup/deps';
 import { createFollowupHandler } from '@/lib/followup/handler';
+import { createNotifyCardLeadHandler } from '@/lib/notify/card-lead';
+import { productionNotifyCardLeadDeps } from '@/lib/notify/card-lead-deps';
 import { createNotifyContactHandler } from '@/lib/notify/contact';
 import { productionNotifyContactDeps } from '@/lib/notify/contact-deps';
 import { createEventDigestHandler } from '@/lib/notify/digest';
@@ -62,12 +64,23 @@ const notifyContact: Handlers[string] = async (context) => {
   if (emailConfigured()) await createNotifyContactHandler(productionNotifyContactDeps())(context);
 };
 
+const notifyCardLead: Handlers[string] = async (context) => {
+  if (emailConfigured()) await createNotifyCardLeadHandler(productionNotifyCardLeadDeps())(context);
+};
+
 export const handlers: Handlers = enrichEnabled
   ? {
       enrich: (context) => createEnrichHandler(productionEnrichDeps())(context),
       notify_tap: notifyTap,
       notify_contact: notifyContact,
+      notify_card_lead: notifyCardLead,
       event_digest: eventDigest,
       followup,
     }
-  : { notify_tap: notifyTap, notify_contact: notifyContact, event_digest: eventDigest, followup };
+  : {
+      notify_tap: notifyTap,
+      notify_contact: notifyContact,
+      notify_card_lead: notifyCardLead,
+      event_digest: eventDigest,
+      followup,
+    };

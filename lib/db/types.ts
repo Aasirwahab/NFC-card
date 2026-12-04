@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 22 tables by scripts/gen-types.ts.
+ * Generated from 23 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -128,6 +128,69 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: 'card_batches_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      card_leads: {
+        Row: {
+          id: string;
+          user_id: string;
+          card_id: string;
+          name: string;
+          email: string;
+          phone: string | null;
+          company: string | null;
+          note: string | null;
+          card_unverified: boolean;
+          consent_version: string;
+          consent_at: string;
+          notified_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          card_id: string;
+          name: string;
+          email: string;
+          phone?: string | null;
+          company?: string | null;
+          note?: string | null;
+          card_unverified?: boolean;
+          consent_version: string;
+          consent_at?: string;
+          notified_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          card_id?: string;
+          name?: string;
+          email?: string;
+          phone?: string | null;
+          company?: string | null;
+          note?: string | null;
+          card_unverified?: boolean;
+          consent_version?: string;
+          consent_at?: string;
+          notified_at?: string | null;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'card_leads_card_id_fkey';
+            columns: ['card_id'];
+            isOneToOne: false;
+            referencedRelation: 'cards';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'card_leads_user_id_fkey';
             columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'users';

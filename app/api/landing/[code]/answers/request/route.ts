@@ -50,17 +50,19 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     });
     if (error?.code === 'P0001' || error?.code === 'P0002') {
       const code = ['request_given', 'request_not_ready', 'request_closed'].includes(error.message)
-        ? error.message : 'request_changed';
+        ? error.message
+        : 'request_changed';
       return fail(code, 409);
     }
     if (error || !saved) return fail('unavailable', 503);
-    if (token) cookieStore.set('prospect_requests', token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'lax',
-      path: `/api/landing/${code}/answers/request`,
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    if (token)
+      cookieStore.set('prospect_requests', token, {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: `/api/landing/${code}/answers/request`,
+        maxAge: 60 * 60 * 24 * 30,
+      });
     await queueContactAlert(session.id, session.user_id);
     const { id, kind, channel, best_time, status } = saved;
     return json({ request: { id, kind, channel, best_time, status } }, noStore);
@@ -68,7 +70,8 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
 
   let answerOwner = false;
   if (answerHash) {
-    const { data, error } = await db.from('sessions')
+    const { data, error } = await db
+      .from('sessions')
       .select('id')
       .eq('id', session.id)
       .eq('user_id', session.user_id)
@@ -83,8 +86,10 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     let query = db.from('prospect_requests').select(requestColumns).eq('session_id', session.id);
     if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
     const { data, error } = await query
-      .order('created_at', { ascending: false }).order('id', { ascending: false })
-      .limit(1).maybeSingle();
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
     if (error) return fail('unavailable', 503);
     return json({ request: data }, noStore);
   }
@@ -92,8 +97,12 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
   const parsed = cancelSchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
   if (!answerOwner && !tokenHash) return fail('request_not_found', 404);
-  let query = db.from('prospect_requests').update({ status: 'withdrawn' })
-    .eq('session_id', session.id).eq('id', parsed.data.requestId).eq('status', 'open');
+  let query = db
+    .from('prospect_requests')
+    .update({ status: 'withdrawn' })
+    .eq('session_id', session.id)
+    .eq('id', parsed.data.requestId)
+    .eq('status', 'open');
   if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
   const { data, error } = await query.select(requestColumns).maybeSingle();
   if (error) return fail('unavailable', 503);

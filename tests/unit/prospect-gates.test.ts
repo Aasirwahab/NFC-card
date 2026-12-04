@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   inserts: [] as { table: string; row: unknown }[],
   generateText: vi.fn(),
   sendEmail: vi.fn(),
+  website: null as string | null,
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -57,7 +58,7 @@ vi.mock('@/lib/db/service', () => ({
             : table === 'profiles'
               ? state.profile
               : table === 'business_profiles'
-                ? { company_name: 'TMA', website: null }
+                ? { company_name: 'TMA', website: state.website }
                 : null;
       const q: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'order', 'limit', 'gte']) q[m] = () => q;
@@ -73,7 +74,7 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
-import { contactForCode, pageGate } from '@/lib/db/landing';
+import { contactForCode, pageGate, resolveCode } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
 import { GET as status } from '@/app/api/landing/[code]/status/route';
 import { POST as email } from '@/app/api/landing/[code]/email/route';
@@ -207,18 +208,59 @@ describe('pageGate classifies exactly as the page does', () => {
 });
 
 describe('T-008 /c/[code]/contact', () => {
-  it('refuses the vCard for a written-but-unverified card', async () => {
+  it('serves the owner’s contact for a written-but-unverified card (the portfolio offers Save contact)', async () => {
     set('unverified');
-    expect(await contactForCode(CODE)).toBeNull();
+    expect(await contactForCode(CODE)).toMatchObject({ fullName: 'Zaid H', note: null });
     const res = await contact(new Request('https://example.com'), params);
-    expect(res.status).toBe(404);
-    expect(await res.text()).not.toContain('Zaid');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('Zaid H');
   });
   it.each(['ready', 'held', 'no details'])('still serves the contact when %s', async (name) => {
     set(name);
     const res = await contact(new Request('https://example.com'), params);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Zaid H');
+  });
+});
+
+describe('T-028 resolveCode for a written-but-unverified card', () => {
+  it('shows the owner’s portfolio, flagged unverified, with no session', async () => {
+    set('unverified');
+    expect(await resolveCode(CODE, null)).toMatchObject({
+      audience: 'owner',
+      unverified: true,
+      sessionId: null,
+      ownerId: baseCard.user_id,
+      cardId: 'card-1',
+      rep: { fullName: 'Zaid H' },
+    });
+  });
+  it('writes nothing while resolving', async () => {
+    set('unverified');
+    await resolveCode(CODE, null);
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(state.inserts).toEqual([]);
+  });
+  it('keeps the neutral page for the signed-in owner, and when the owner has no profile', async () => {
+    set('unverified');
+    expect(await resolveCode(CODE, baseCard.user_id)).toEqual({ audience: 'unavailable' });
+    state.profile = null;
+    expect(await resolveCode(CODE, null)).toEqual({ audience: 'unavailable' });
+  });
+  it('still gates chat, status and clicks with pageGate', async () => {
+    set('unverified');
+    expect((await pageGate(CODE)).kind).toBe('unverified');
+  });
+});
+
+describe('the vCard website', () => {
+  it('is a full https link for a schemeless site, and absent for an unsafe one', async () => {
+    set('ready');
+    state.website = 'buildrite.co.uk';
+    expect((await contactForCode(CODE))?.website).toBe('https://buildrite.co.uk/');
+    state.website = 'javascript:alert(1)';
+    expect((await contactForCode(CODE))?.website).toBeNull();
+    state.website = null;
   });
 });
 

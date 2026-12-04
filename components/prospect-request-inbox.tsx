@@ -25,7 +25,9 @@ export function ProspectRequestInbox({
   const lastIds = useRef(initial.map((r) => r.id).join(','));
   const path = sessionId
     ? `/api/requests?contact=${encodeURIComponent(sessionId)}`
-    : eventId ? `/api/requests?event=${encodeURIComponent(eventId)}` : '/api/requests';
+    : eventId
+      ? `/api/requests?event=${encodeURIComponent(eventId)}`
+      : '/api/requests';
   useEffect(
     () =>
       pollRequests<{ requests: RepRequest[] }>(path, (value) => {

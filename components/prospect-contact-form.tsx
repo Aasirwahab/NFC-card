@@ -35,9 +35,7 @@ export function ProspectContactForm({
   const prefix = preview ? 'preview' : 'prospect';
   return (
     <>
-      <h2 className={`${styles.label} wrap-anywhere`}>
-        {contactFormText(config.title, first)}
-      </h2>
+      <h2 className={`${styles.label} wrap-anywhere`}>{contactFormText(config.title, first)}</h2>
       {config.intro ? (
         <p id={`${prefix}-contact-help`} className={`${styles.hint} wrap-anywhere`}>
           {contactFormText(config.intro, first)}
@@ -123,16 +121,18 @@ export function ProspectContactForm({
           );
         })}
         <p id={`${prefix}-consent`} className={`${styles.hint} wrap-anywhere`}>
-          Sharing gives {first} permission to get back to you. Use “Remove my details” to delete what you shared.{' '}
-          {preview ? <span>Privacy</span> : <Link href="/privacy">Privacy</Link>}
+          By tapping the button you agree {first} may contact you using these details. They are kept
+          only to follow up with you and handled under UK GDPR; see the{' '}
+          {preview ? <span>privacy notice</span> : <Link href="/privacy">privacy notice</Link>}. Use
+          “Remove my details” at the bottom of the page to delete what you shared.
         </p>
-          <button
-            type={preview ? 'button' : 'submit'}
-            disabled={busy || preview}
-            className={styles.submit}
-          >
-            {busy ? 'Saving…' : contactFormText(config.button, first)}
-          </button>
+        <button
+          type={preview ? 'button' : 'submit'}
+          disabled={busy || preview}
+          className={styles.submit}
+        >
+          {busy ? 'Saving…' : contactFormText(config.button, first)}
+        </button>
       </fieldset>
     </>
   );

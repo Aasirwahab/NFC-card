@@ -49,31 +49,35 @@ async function answers(request: Request, context: Context, write: boolean) {
 
   const contact = normaliseProspectContact(parsed.data.contact)!;
   const token = owner ? null : contactToken();
-  let query = db.from('sessions').update({
-    prospect_answer_token_hash: token ? contactTokenHash(token) : hash,
-    prospect_submitted_email: contact.email,
-    prospect_submitted_phone: contact.phone,
-    prospect_form_answers: validated.answers.length ? validated.answers : null,
-    prospect_consent_at: new Date().toISOString(),
-  })
+  let query = db
+    .from('sessions')
+    .update({
+      prospect_answer_token_hash: token ? contactTokenHash(token) : hash,
+      prospect_submitted_email: contact.email,
+      prospect_submitted_phone: contact.phone,
+      prospect_form_answers: validated.answers.length ? validated.answers : null,
+      prospect_consent_at: new Date().toISOString(),
+    })
     .eq('id', session.id)
     .eq('user_id', session.user_id)
     .eq('status', 'active')
     .eq('details_revision', session.details_revision)
     .not('details_completed_at', 'is', null);
-  query = hash && owner
-    ? query.eq('prospect_answer_token_hash', hash)
-    : query.is('prospect_answer_token_hash', null);
+  query =
+    hash && owner
+      ? query.eq('prospect_answer_token_hash', hash)
+      : query.is('prospect_answer_token_hash', null);
   const { data: saved, error: saveError } = await query.select('id').maybeSingle();
   if (saveError) return fail('unavailable', 503);
   if (!saved) return fail('answers_changed', 409);
-  if (token) cookieStore.set('prospect_answers', token, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
-    path: `/api/landing/${code}/answers`,
-    maxAge: 86400,
-  });
+  if (token)
+    cookieStore.set('prospect_answers', token, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: `/api/landing/${code}/answers`,
+      maxAge: 86400,
+    });
   await queueContactAlert(session.id, session.user_id);
   return json({ saved: true }, noStore);
 }

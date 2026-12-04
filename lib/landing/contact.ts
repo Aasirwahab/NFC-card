@@ -52,7 +52,8 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
   if (
     cookieStore.get(REP_DEVICE_COOKIE)?.value === resolved.session.user_id ||
     (rep && (await getStaff()))
-  ) return fail('owner_preview', 403);
+  )
+    return fail('owner_preview', 403);
   if (resolved.held) return fail('not_ready', 409);
   return { resolved, cookieStore, db: serviceClient() };
 }

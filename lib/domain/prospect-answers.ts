@@ -16,7 +16,11 @@ export function normaliseProspectContact(
 
 export const prospectAnswersSchema = z
   .object({
-    contact: z.string().trim().max(254).refine((value) => normaliseProspectContact(value) !== null),
+    contact: z
+      .string()
+      .trim()
+      .max(254)
+      .refine((value) => normaliseProspectContact(value) !== null),
     consent: z.literal(true),
     answers: z.record(z.string().max(33), z.string().max(300)),
   })

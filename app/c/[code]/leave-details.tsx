@@ -2,11 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import { ProspectContactForm } from '@/components/prospect-contact-form';
-import styles from '@/components/prospect-request.module.css';
+import ui from '@/app/ui-slice.module.css';
 import type { ContactForm } from '@/lib/domain/contact-form-view';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
 
-export function LeaveDetails({ code, first, config }: {
+export function LeaveDetails({
+  code,
+  first,
+  config,
+}: {
   code: string;
   first: string;
   config: ContactForm;
@@ -20,10 +24,14 @@ export function LeaveDetails({ code, first, config }: {
 
   useEffect(() => {
     let active = true;
-    void apiGet<{ saved: boolean }>(path).then((state) => {
-      if (active) setSaved(state.saved);
-    }).catch(() => {});
-    return () => { active = false; };
+    void apiGet<{ saved: boolean }>(path)
+      .then((state) => {
+        if (active) setSaved(state.saved);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [path]);
 
   async function submit() {
@@ -39,11 +47,15 @@ export function LeaveDetails({ code, first, config }: {
       const status = caught instanceof ApiError ? caught.status : 0;
       const reason = caught instanceof ApiError ? caught.message : '';
       setError(
-        reason === 'answers_given' ? 'Details have already been shared from another browser.' :
-        status === 400 ? 'Check your answers and enter an email address or UK mobile number.' :
-        status === 409 ? 'This page has changed. Reload it and try again.' :
-        status === 429 ? 'Too many attempts. Please try again later.' :
-        'Could not save your details. Please try again.',
+        reason === 'answers_given'
+          ? 'Details have already been shared from another browser.'
+          : status === 400
+            ? 'Check your answers and enter an email address or UK mobile number.'
+            : status === 409
+              ? 'This page has changed. Reload it and try again.'
+              : status === 429
+                ? 'Too many attempts. Please try again later.'
+                : 'Could not save your details. Please try again.',
       );
     } finally {
       setBusy(false);
@@ -51,20 +63,49 @@ export function LeaveDetails({ code, first, config }: {
   }
 
   return (
-    <section className={styles.section} aria-label="Leave your details">
-      {saved && <p className={styles.label} role="status">Your details were shared with {first}.</p>}
-      <button type="button" className={styles.link} aria-expanded={open}
-        aria-controls="leave-details-form" disabled={busy} onClick={() => setOpen(!open)}>
-        {open ? 'Close contact form' : saved ? 'Update your details' : 'Leave your details'}
+    <section className={ui.shareCard} aria-label="Share your details">
+      <h2 className={ui.shareTitle}>Share your details</h2>
+      {saved ? (
+        <p className={ui.shareDone} role="status">
+          Your details were shared with {first}.
+        </p>
+      ) : (
+        <p className={ui.shareIntro}>
+          Leave your details and {first} can follow up with you. Only {first} sees them.
+        </p>
+      )}
+      <button
+        type="button"
+        className={ui.shareToggle}
+        aria-expanded={open}
+        aria-controls="leave-details-form"
+        disabled={busy}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? 'Close' : saved ? 'Update your details' : `Share your details with ${first}`}
       </button>
-      <form id="leave-details-form" hidden={!open} onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}>
-        {open ? <ProspectContactForm config={config} first={first} values={values}
-          busy={busy} onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
-        /> : null}
-        {error ? <p className="text-crit mt-2 text-sm" role="alert">{error}</p> : null}
+      <form
+        id="leave-details-form"
+        hidden={!open}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        {open ? (
+          <ProspectContactForm
+            config={config}
+            first={first}
+            values={values}
+            busy={busy}
+            onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
+          />
+        ) : null}
+        {error ? (
+          <p className="text-crit mt-2 text-sm" role="alert">
+            {error}
+          </p>
+        ) : null}
       </form>
     </section>
   );

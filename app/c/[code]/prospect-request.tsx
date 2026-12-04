@@ -44,10 +44,14 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
     if (open) return;
     if (pendingId) return pollRequests<RequestStatus>(path, (state) => setRequest(state.request));
     let active = true;
-    void apiGet<RequestStatus>(path).then((state) => {
-      if (active) setRequest(state.request);
-    }).catch(() => {});
-    return () => { active = false; };
+    void apiGet<RequestStatus>(path)
+      .then((state) => {
+        if (active) setRequest(state.request);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [path, open, pendingId]); // Keep polling until this request is answered or withdrawn.
 
   useEffect(() => {
@@ -57,7 +61,9 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
 
   function show(next: RequestKind) {
     setKind(next);
-    setChannel(next === 'call' ? 'call' : pending && pending.channel !== 'call' ? pending.channel : 'email');
+    setChannel(
+      next === 'call' ? 'call' : pending && pending.channel !== 'call' ? pending.channel : 'email',
+    );
     setContact('');
     setBestTime(pending?.best_time ?? null);
     setChecked(false);
@@ -93,9 +99,9 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
             : 'There may already be a request for this page. Close this and check again.'
           : caught instanceof ApiError && caught.status === 429
             ? 'Too many attempts. Please try again later.'
-          : caught instanceof ApiError && caught.status === 400
-            ? 'Please check your contact details and try again.'
-            : 'Could not save just now. Please try again in a moment.',
+            : caught instanceof ApiError && caught.status === 400
+              ? 'Please check your contact details and try again.'
+              : 'Could not save just now. Please try again in a moment.',
       );
     } finally {
       setBusy(false);
@@ -144,7 +150,9 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
         </>
       )}
       {request?.status === 'withdrawn' ? <p role="status">Your request was cancelled.</p> : null}
-      {request?.status === 'done' ? <p role="status">{first} marked your request complete.</p> : null}
+      {request?.status === 'done' ? (
+        <p role="status">{first} marked your request complete.</p>
+      ) : null}
       <dialog
         ref={dialog}
         className={styles.sheet}
@@ -177,22 +185,24 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
           <fieldset disabled={busy} className="mt-4">
             <legend className={styles.label}>How would you like to hear from {first}?</legend>
             <div className={styles.choices}>
-              {requestChannels.filter((option) => kind === 'call' ? option === 'call' : option !== 'call').map((option) => (
-                <button
-                  type="button"
-                  key={option}
-                  aria-pressed={channel === option}
-                  className={styles.choice}
-                  onClick={() => {
-                    setChannel(option);
-                    setChecked(false);
-                    setError('');
-                    if (option === 'email' || channel === 'email') setContact('');
-                  }}
-                >
-                  {channelLabels[option]}
-                </button>
-              ))}
+              {requestChannels
+                .filter((option) => (kind === 'call' ? option === 'call' : option !== 'call'))
+                .map((option) => (
+                  <button
+                    type="button"
+                    key={option}
+                    aria-pressed={channel === option}
+                    className={styles.choice}
+                    onClick={() => {
+                      setChannel(option);
+                      setChecked(false);
+                      setError('');
+                      if (option === 'email' || channel === 'email') setContact('');
+                    }}
+                  >
+                    {channelLabels[option]}
+                  </button>
+                ))}
             </div>
             <label htmlFor="request-contact" className={`${styles.label} mt-4 block`}>
               {channel === 'email' ? 'Email address' : 'UK mobile number'}

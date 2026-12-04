@@ -168,8 +168,23 @@ describe('prospect request storage and privacy', () => {
     const other = await contact();
     await request(own.sessionId);
     await request(other.sessionId);
+    // T-017 revoked every authenticated table grant: the app reads through the service
+    // role, so the API role is denied outright.
     await db.exec('begin');
     try {
+      await db.query("select set_config('request.jwt.claim.sub', $1, true)", [own.userId]);
+      await db.exec('set local role authenticated');
+      await expect(db.query('select session_id from public.prospect_requests')).rejects.toThrow(
+        /permission denied/,
+      );
+    } finally {
+      await db.exec('rollback');
+    }
+    // The owner policy is kept as a second layer; prove it still scopes rows if a read
+    // grant is ever restored. The grant lives inside the transaction and is rolled back.
+    await db.exec('begin');
+    try {
+      await db.exec('grant select on public.prospect_requests, public.sessions to authenticated');
       await db.query("select set_config('request.jwt.claim.sub', $1, true)", [own.userId]);
       await db.exec('set local role authenticated');
       expect((await db.query('select session_id from public.prospect_requests')).rows).toEqual([
