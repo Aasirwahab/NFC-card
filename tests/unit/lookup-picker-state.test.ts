@@ -6,6 +6,9 @@ import {
   profileSearchable,
   LookupTimeoutError,
   profileBadge,
+  LINKEDIN_LOOKUP_TIMEOUT_MS,
+  LOOKUP_TIMEOUT_MS,
+  resultsStillWanted,
   shouldSearchOnBlur,
   withTimeout,
 } from '@/lib/lookup/picker-state';
@@ -97,5 +100,22 @@ describe('daily limit', () => {
     );
     expect(classifyFailure(caught)).toBe('daily_limit');
     expect(failureText('daily_limit')).toContain('midnight UTC');
+  });
+});
+
+describe('answers that arrive after the rep has filled the field', () => {
+  it('drops them only when the field was empty at the start and is filled now', () => {
+    expect(resultsStillWanted(false, true)).toBe(false);
+    expect(resultsStillWanted(false, false)).toBe(true);
+    // A deliberate "search again" on a filled field still shows its answer.
+    expect(resultsStillWanted(true, true)).toBe(true);
+  });
+});
+
+describe('lookup timeouts', () => {
+  it('gives LinkedIn longer than its slowest server-side search (about 24 s)', () => {
+    expect(LINKEDIN_LOOKUP_TIMEOUT_MS).toBe(26_000);
+    expect(LINKEDIN_LOOKUP_TIMEOUT_MS).toBeGreaterThan(24_000);
+    expect(LOOKUP_TIMEOUT_MS).toBe(10_000);
   });
 });

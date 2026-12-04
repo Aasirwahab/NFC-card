@@ -6,6 +6,21 @@
 /** Longest the rep waits for a search before being told to type it in. */
 export const LOOKUP_TIMEOUT_MS = 10_000;
 
+/**
+ * The LinkedIn lookup runs two search waves server-side (up to about 24 s), so its client waits
+ * a little longer than that; the website lookup is quick and keeps the default.
+ */
+export const LINKEDIN_LOOKUP_TIMEOUT_MS = 26_000;
+
+/**
+ * An answer arrives for a field that was empty when the search started but the rep has since
+ * filled (typed it, or picked from the other source): showing candidates for it would only
+ * invite overwriting what they just entered. PURE.
+ */
+export function resultsStillWanted(filledAtStart: boolean, filledNow: boolean): boolean {
+  return filledAtStart || !filledNow;
+}
+
 export type LookupFailure = 'timeout' | 'rate_limited' | 'daily_limit' | 'unavailable';
 
 /** Thrown by `withTimeout` when the search is too slow. */
