@@ -35,7 +35,7 @@ const nextConfig: NextConfig = {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
 
-  // The new landing page is the front door; the previous home page stays at /legacy.
+  // The new landing page is the front door; the old home page is gone.
   async rewrites() {
     return {
       beforeFiles: [{ source: '/', destination: '/insignar' }],
