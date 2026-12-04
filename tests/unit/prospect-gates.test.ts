@@ -38,7 +38,9 @@ vi.mock('@/lib/env', () => ({
   env: { CHAT_ENABLED: true, NEXT_PUBLIC_APP_URL: 'https://app.example' },
 }));
 vi.mock('@/lib/security/once', () => ({ claimOnce: async () => true }));
+vi.mock('@/lib/alert', () => ({ alert: () => {} }));
 vi.mock('@/lib/security/rate-limit', () => ({
+  checkDailyBudget: async () => ({ allowed: true, degraded: false, remaining: 299, retryAfter: 0 }),
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
   peekRateLimit: async () => true,

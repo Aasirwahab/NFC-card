@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ daily: vi.fn(), readCard: vi.fn() }));
+// Approval (T-027) is tested in rep-approval.test.ts; here every rep is approved.
+vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/ai/models', () => ({ visionModel: () => ({ model: {} }) }));
 vi.mock('@/lib/capture/card', () => ({

@@ -21,6 +21,8 @@ vi.mock('@/lib/db/service', () => ({
     auth: { admin: { getUserById: async () => userResult } },
   }),
 }));
+// Approval (T-027) is tested in rep-approval.test.ts; here every rep is approved.
+vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'rep-1' }) }));
 vi.mock('@/lib/env', () => ({ env: { NEXT_PUBLIC_APP_URL: 'https://x.test' } }));
 vi.mock('@/lib/email/mailer', () => ({ sendEmail: async () => 'sent' }));

@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   staff: null as null | { userId: string },
   issueBatch: vi.fn(),
 }));
+// Approval (T-027) is tested in rep-approval.test.ts; here every rep is approved.
+vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({}) }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => mocks.staff }));
