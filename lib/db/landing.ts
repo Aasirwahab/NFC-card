@@ -307,7 +307,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
  * same predicates `resolveCode` does, so they cannot drift:
  *
  *   missing ...... no card (a plain miss for the caller)
- *   unverified ... written but not checked: the neutral page
+ *   unverified ... written but not checked: the owner's portfolio
  *   no_session ... a card with no live prospect: the rep's portfolio
  *   no_details ... a live session with no details yet: the portfolio
  *   unavailable .. a failed read, or the rep has no profile: never a miss
@@ -528,8 +528,8 @@ export async function previewForRep(
  *
  * Same visibility as the page: an unverified (written, not checked) sticker shows the
  * owner's portfolio, which offers Save contact, so it serves the owner's contact too
- * (never a session's, and without the event note). A verified card with no live
- * session serves the rep's contact, also without the event note.
+ * without reading a session or adding an event note. A verified card with no live
+ * session also serves the rep's contact without the event note.
  */
 export async function contactForCode(code: string): Promise<ContactCard | null> {
   const db = serviceClient();

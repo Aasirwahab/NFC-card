@@ -36,7 +36,9 @@ export function withRep<Args extends unknown[]>(
     const rep = await getRep();
     if (!rep) return fail('unauthenticated', 401);
     // Invitation-only early access: signed in is not enough.
-    if (!(await repMayUseApp(rep.confirmedEmail ?? ''))) return fail('not_approved', 403);
+    const approval = await repMayUseApp(rep.confirmedEmail ?? '');
+    if (approval === null) return fail('approval_unavailable', 503);
+    if (!approval) return fail('not_approved', 403);
 
     try {
       return await handler(rep, request, ...args);

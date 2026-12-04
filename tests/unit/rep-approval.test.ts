@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 const mocks = vi.hoisted(() => ({
   approved: new Set<string>(),
+  lookupError: null as { code: string } | null,
   lookups: [] as string[],
   staff: ['staff@insignar.com'],
   user: null as { id: string; email: string; email_confirmed_at?: string } | null,
@@ -43,7 +45,10 @@ vi.mock('@/lib/db/service', () => ({
           eq: (_c: string, email: string) => ({
             maybeSingle: async () => {
               mocks.lookups.push(email);
-              return { data: mocks.approved.has(email) ? { approved_at: 'x' } : null, error: null };
+              return {
+                data: mocks.approved.has(email) ? { approved_at: 'x' } : null,
+                error: mocks.lookupError,
+              };
             },
           }),
         }),
@@ -53,6 +58,7 @@ vi.mock('@/lib/db/service', () => ({
 }));
 
 import { signUpAction } from '@/app/(auth)/actions';
+import AwaitingApprovalPage from '@/app/(auth)/awaiting-approval/page';
 import { mayUseApp } from '@/lib/auth/approval';
 import { INVITE_ONLY_MESSAGE } from '@/lib/auth/access-copy';
 import { getRep, requireRep } from '@/lib/db/server';
@@ -68,6 +74,7 @@ function form(email: string) {
 
 beforeEach(() => {
   mocks.approved.clear();
+  mocks.lookupError = null;
   mocks.lookups.length = 0;
   mocks.user = null;
   mocks.signUp.mockReset();
@@ -126,11 +133,42 @@ describe('use-time gate', () => {
   beforeEach(() => handler.mockClear());
 
   it('returns 403 not_approved for a signed-in but unapproved user', async () => {
-    mocks.user = { id: 'u3', email: 'direct-signup@example.com' };
+    mocks.user = {
+      id: 'u3',
+      email: 'direct-signup@example.com',
+      email_confirmed_at: '2026-12-01T00:00:00Z',
+    };
     const res = await route(new Request('http://x/api/events'));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'not_approved' });
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed approval lookup, returns 503, and shows retry copy on the awaiting page', async () => {
+    mocks.user = {
+      id: 'u3',
+      email: 'rep@example.com',
+      email_confirmed_at: '2026-12-01T00:00:00Z',
+    };
+    mocks.lookupError = { code: 'XX000' };
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await route(new Request('http://x/api/events'));
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'approval_unavailable' });
+      expect(handler).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(
+        JSON.stringify({ event: 'approval_lookup_failed', code: 'XX000' }),
+      );
+      await expect(requireRep()).rejects.toThrow('REDIRECT:/awaiting-approval');
+      expect(renderToStaticMarkup(await AwaitingApprovalPage())).toMatch(/try again shortly/i);
+      expect(await signUpAction({}, form('rep@example.com'))).toEqual({
+        error: expect.stringMatching(/try again shortly/i),
+      });
+      expect(mocks.signUp).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('still returns 401 when signed out, and runs for approved and staff users', async () => {

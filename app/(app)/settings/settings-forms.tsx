@@ -136,7 +136,7 @@ export function ProfileForm({
           label="Booking link"
           hint={
             profile?.booking_url && !parseBookingUrl(profile.booking_url)
-              ? 'Your saved link is not a cal.com link, so prospects cannot book from their page. Paste a cal.com link, or clear it, before saving.'
+              ? 'To enable booking on your prospect page, replace your saved link with a Cal.com link.'
               : 'Your booking link. Prospects book straight from their page; leave it blank to hide booking.'
           }
           htmlFor="booking_url"
@@ -144,7 +144,7 @@ export function ProfileForm({
           <Input
             id="booking_url"
             name="booking_url"
-            type="url"
+            inputMode="url"
             placeholder="https://cal.com/you/15min"
             defaultValue={profile?.booking_url ?? ''}
           />

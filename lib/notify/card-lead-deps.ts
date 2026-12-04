@@ -7,14 +7,11 @@ import type { NotifyCardLeadDeps } from './card-lead';
 export function productionNotifyCardLeadDeps(): NotifyCardLeadDeps {
   const db = serviceClient();
   return {
-    async load(cardId, email) {
+    async load(leadId) {
       const { data: lead, error } = await db
         .from('card_leads')
-        .select(
-          'user_id, name, email, phone, company, note, card_unverified, consent_at, notified_at',
-        )
-        .eq('card_id', cardId)
-        .eq('email', email)
+        .select('user_id, name, email, phone, company, note, card_unverified, notified_at')
+        .eq('id', leadId)
         .maybeSingle();
       if (error) throw new Error(`card lead load failed: ${error.code}`);
       if (!lead) return null;
@@ -34,16 +31,14 @@ export function productionNotifyCardLeadDeps(): NotifyCardLeadDeps {
         company: lead.company,
         note: lead.note,
         cardUnverified: lead.card_unverified,
-        consentAt: lead.consent_at,
         notifiedAt: lead.notified_at,
       };
     },
-    async markNotified(cardId, email) {
+    async markNotified(leadId) {
       const { error } = await db
         .from('card_leads')
         .update({ notified_at: new Date().toISOString() })
-        .eq('card_id', cardId)
-        .eq('email', email);
+        .eq('id', leadId);
       if (error) throw new Error(`card lead mark failed: ${error.code}`);
     },
     send: sendEmail,

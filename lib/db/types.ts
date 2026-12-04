@@ -534,6 +534,7 @@ export type Database = {
           last_error: string | null;
           created_at: string;
           updated_at: string;
+          lead_id: string | null;
         };
         Insert: {
           id?: string;
@@ -551,6 +552,7 @@ export type Database = {
           last_error?: string | null;
           created_at?: string;
           updated_at?: string;
+          lead_id?: string | null;
         };
         Update: {
           id?: string;
@@ -568,8 +570,16 @@ export type Database = {
           last_error?: string | null;
           created_at?: string;
           updated_at?: string;
+          lead_id?: string | null;
         };
         Relationships: [
+          {
+            foreignKeyName: 'jobs_lead_id_fkey';
+            columns: ['lead_id'];
+            isOneToOne: false;
+            referencedRelation: 'card_leads';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'jobs_session_id_fkey';
             columns: ['session_id'];
@@ -1173,6 +1183,21 @@ export type Database = {
           p_first_name?: string | null;
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
+      };
+      save_card_lead: {
+        Args: {
+          p_card_id: string;
+          p_expected_owner: string;
+          p_name: string;
+          p_email: string;
+          p_phone: string | null;
+          p_company: string | null;
+          p_note: string | null;
+          p_card_unverified: boolean;
+          p_consent_version: string;
+          p_notify: boolean;
+        };
+        Returns: boolean;
       };
       save_session_details: {
         Args: { p_session_id: string; p_user_id: string; p_details: Json };

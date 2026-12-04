@@ -18,8 +18,7 @@ alter table public.early_access_requests
   add column approved_by text
     check (approved_by is null or char_length(approved_by) between 1 and 254);
 
--- Everyone who already has an account keeps access. Without this, turning the gate
--- on would lock out the reps who are using the product today.
+-- Existing reps with confirmed, active accounts keep access.
 -- distinct on: auth.users can hold two rows with the same address (SSO, soft
 -- deletes), and ON CONFLICT DO UPDATE may not touch one row twice.
 insert into public.early_access_requests (name, email, ref, approved_at, approved_by)
@@ -36,7 +35,10 @@ select distinct on (lower(u.email)) coalesce(
   left join public.profiles p on p.id = u.id
  where u.email is not null
    and char_length(u.email) between 3 and 254
- order by lower(u.email), u.created_at asc
+   and u.email_confirmed_at is not null
+   and (u.banned_until is null or u.banned_until <= now())
+   and to_jsonb(u)->>'deleted_at' is null
+ order by lower(u.email), u.created_at asc, u.id
 on conflict (email) do update
   set approved_at = coalesce(public.early_access_requests.approved_at, excluded.approved_at),
       approved_by = coalesce(public.early_access_requests.approved_by, excluded.approved_by);

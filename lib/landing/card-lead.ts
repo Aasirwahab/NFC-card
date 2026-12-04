@@ -2,7 +2,6 @@ import 'server-only';
 import { cookies, headers } from 'next/headers';
 import { after } from 'next/server';
 import { fail } from '@/lib/api';
-import { alert } from '@/lib/alert';
 import { getStaff } from '@/lib/auth/staff';
 import { resolveCode, type Resolved } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
@@ -59,42 +58,29 @@ export async function saveCardLead(
   resolved: OwnerResolved,
   lead: CardLead,
 ): Promise<'saved' | 'unavailable'> {
-  const db = serviceClient();
-  const row = {
-    user_id: resolved.ownerId,
-    card_id: resolved.cardId,
-    name: lead.name,
-    email: lead.email,
-    phone: lead.phone,
-    company: lead.company,
-    note: lead.note,
-    card_unverified: resolved.unverified,
-    consent_version: CARD_LEAD_CONSENT_VERSION,
-  };
-  const { error } = await db.from('card_leads').insert(row);
-  // The same email on the same card is already stored. Never overwrite it: anyone who
-  // knows an address could otherwise rewrite that person's details. The visitor sees
-  // success, and the owner is not alerted twice.
-  if (error?.code === '23505') return 'saved';
+  const notify = emailConfigured();
+  const { data: inserted, error } = await serviceClient().rpc('save_card_lead', {
+    p_card_id: resolved.cardId,
+    p_expected_owner: resolved.ownerId,
+    p_name: lead.name,
+    p_email: lead.email,
+    p_phone: lead.phone,
+    p_company: lead.company,
+    p_note: lead.note,
+    p_card_unverified: resolved.unverified,
+    p_consent_version: CARD_LEAD_CONSENT_VERSION,
+    p_notify: notify,
+  });
   if (error) return 'unavailable';
 
-  if (emailConfigured()) {
-    const { error: jobError } = await db.from('jobs').insert({
-      type: 'notify_card_lead',
-      user_id: resolved.ownerId,
-      payload: { card_id: resolved.cardId, email: lead.email },
+  if (inserted && notify) {
+    after(async () => {
+      try {
+        await kickWorkers();
+      } catch {
+        console.error(JSON.stringify({ event: 'kick_failed', cardId: resolved.cardId }));
+      }
     });
-    if (jobError) {
-      alert('card_lead_alert_enqueue_failed', { cardId: resolved.cardId, code: jobError.code });
-    } else {
-      after(async () => {
-        try {
-          await kickWorkers();
-        } catch {
-          console.error(JSON.stringify({ event: 'kick_failed', cardId: resolved.cardId }));
-        }
-      });
-    }
   }
   return 'saved';
 }

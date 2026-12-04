@@ -35,7 +35,7 @@ export async function listCardLeads(userId: string): Promise<SharedDetails[]> {
   }));
 }
 
-/** True when a lead owned by this rep was deleted. Another rep's lead is never touched. */
+/** Deletes a rep-owned lead and cascades to its notification job. */
 export async function deleteCardLead(userId: string, id: string): Promise<boolean> {
   const { data } = await serviceClient()
     .from('card_leads')

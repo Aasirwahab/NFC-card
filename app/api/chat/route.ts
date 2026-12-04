@@ -227,26 +227,6 @@ export async function POST(request: Request) {
     });
   }
 
-  // T-018: model answers across all of this rep's pages are capped per day, so
-  // many issued cards cannot drive unbounded model spend. Checked before the
-  // per-page claim, so a refusal does not use up one of the prospect's five.
-  const overBudget = await spendDailyBudget(session.user_id, 'chatAnswers');
-  if (overBudget) {
-    return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
-  }
-
-  // §18.1: claim BEFORE the model call, so a burst cannot exceed the cap.
-  const { data: used, error: claimError } = await db.rpc('claim_chat_response', {
-    p_session_id: session.id,
-  });
-  if (claimError) {
-    console.error(JSON.stringify({ event: 'chat_claim_failed', sessionId: session.id }));
-    return fail('chat_unavailable', 502);
-  }
-  if (used === null) {
-    return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
-  }
-
   const { data: history, error: historyError } = await db
     .from('chat_messages')
     .select('role, content')
@@ -256,9 +236,8 @@ export async function POST(request: Request) {
     .order('id', { ascending: false })
     .limit(HISTORY_TURNS * 2);
 
-  // Never answer without the conversation so far: hand the claimed question back.
+  // Never answer without the conversation so far.
   if (historyError) {
-    await db.rpc('release_chat_response', { p_session_id: session.id });
     console.error(JSON.stringify({ event: 'chat_history_failed', sessionId: session.id }));
     return fail('chat_unavailable', 502);
   }
@@ -285,14 +264,14 @@ export async function POST(request: Request) {
     strikeKeys.ip ? readStrikes(strikeKeys.ip) : Promise.resolve(0),
   ]);
   const lockedNow = sessionNow >= SESSION_STRIKE_LIMIT || ipNow >= IP_STRIKE_LIMIT;
-  if (split.hit || lockedNow) {
-    const rule = split.hit ? split.rule : 'locked';
-    await db.rpc('release_chat_response', { p_session_id: session.id });
-    if (lockedNow) {
-      return json({ reply: lockedReply(context.repFirstName), remaining: 0, locked: true });
-    }
-    await strike(`prefilter_joined:${rule}`);
-    console.warn(JSON.stringify({ event: 'chat_blocked', sessionId: session.id, rule }));
+  if (lockedNow) {
+    return json({ reply: lockedReply(context.repFirstName), remaining: 0, locked: true });
+  }
+  if (split.hit) {
+    await strike(`prefilter_joined:${split.rule}`);
+    console.warn(
+      JSON.stringify({ event: 'chat_blocked', sessionId: session.id, rule: split.rule }),
+    );
     return json({
       reply: injectionReply,
       outcome: 'injection',
@@ -305,17 +284,42 @@ export async function POST(request: Request) {
     { role: 'user', content: redactContacts(message) },
   ];
 
+  // §18.1: claim BEFORE the model call, so a burst cannot exceed the cap.
+  const { data: used, error: claimError } = await db.rpc('claim_chat_response', {
+    p_session_id: session.id,
+  });
+  if (claimError) {
+    console.error(JSON.stringify({ event: 'chat_claim_failed', sessionId: session.id }));
+    return fail('chat_unavailable', 502);
+  }
+  if (used === null) {
+    return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
+  }
+
   const canary = newCanary();
   let reply: ModelReply | null = null;
   let modelFailed = false;
   let refunded = false;
   let failureEvent = 'chat_model_failed';
   try {
+    const model = modelFor('chat').model;
+    const instructions = chatInstructions(context, canary);
+    const output = Output.object({ schema: modelReplySchema });
+
+    // Debit the rep's daily model budget only after screening and claiming a page slot.
+    if (await spendDailyBudget(session.user_id, 'chatAnswers')) {
+      const { error } = await db.rpc('release_chat_response', { p_session_id: session.id });
+      if (error) {
+        console.error(JSON.stringify({ event: 'chat_release_failed', sessionId: session.id }));
+      }
+      return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
+    }
+
     const result = await generateText({
-      model: modelFor('chat').model,
-      instructions: chatInstructions(context, canary),
+      model,
+      instructions,
       messages,
-      output: Output.object({ schema: modelReplySchema }),
+      output,
       abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
     // Reading output can itself throw when structured generation fails.

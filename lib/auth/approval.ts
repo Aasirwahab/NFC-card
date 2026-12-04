@@ -17,7 +17,9 @@ export { ACCESS_REQUEST_PATH, AWAITING_APPROVAL_PATH, INVITE_ONLY_MESSAGE } from
 
 const normalise = (email: string) => email.trim().toLowerCase();
 
-type Lookup = (email: string) => Promise<boolean>;
+/** Null means the approval lookup was unavailable. */
+type Approval = boolean | null;
+type Lookup = (email: string) => Promise<Approval>;
 
 /**
  * The pure rule: staff first (no query), then the approval lookup. Fails closed
@@ -27,22 +29,22 @@ export async function mayUseApp(
   email: string | null | undefined,
   staffEmails: readonly string[],
   isApproved: Lookup,
-): Promise<boolean> {
+): Promise<Approval> {
   if (!email?.trim()) return false;
   if (isStaffEmail(email, staffEmails)) return true;
   return isApproved(normalise(email));
 }
 
-/** One indexed read on the unique email column. Errors count as "not approved". */
-async function isApprovedInDb(email: string): Promise<boolean> {
+/** One indexed read on the unique email column. */
+async function isApprovedInDb(email: string): Promise<Approval> {
   const { data, error } = await serviceClient()
     .from('early_access_requests')
     .select('approved_at')
     .eq('email', email)
     .maybeSingle();
   if (error) {
-    console.error(JSON.stringify({ event: 'approval_lookup_failed', error: error.message }));
-    return false;
+    console.error(JSON.stringify({ event: 'approval_lookup_failed', code: error.code }));
+    return null;
   }
   return Boolean(data?.approved_at);
 }

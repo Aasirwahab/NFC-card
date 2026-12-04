@@ -26,7 +26,7 @@ export async function listProspectRequests(
   let query = db
     .from('sessions')
     .select(
-      'id, followup_outcome, prospect_name, cards(code), events(name), bookings(status), prospect_requests!inner(id, kind, channel, contact_value, best_time)',
+      'id, prospect_name, cards(code), events(name), prospect_requests!inner(id, kind, channel, contact_value, best_time)',
     )
     .eq('user_id', userId)
     .eq('status', 'active')
@@ -35,13 +35,7 @@ export async function listProspectRequests(
   if (sessionId) query = query.eq('id', sessionId);
   if (eventId) query = query.eq('event_id', eventId);
   const { data: sessions } = await query.throwOnError();
-  const active = (sessions ?? []).filter(
-    (s) =>
-      s.followup_outcome !== 'dropped' &&
-      s.followup_outcome !== 'replied' &&
-      !s.bookings.some((booking) => ['confirmed', 'rescheduled'].includes(booking.status)),
-  );
-  if (!active.length) return [];
+  if (!sessions?.length) return [];
   const [{ data: profile }, { data: business }] = await Promise.all([
     db.from('profiles').select('full_name').eq('id', userId).maybeSingle().throwOnError(),
     db
@@ -51,7 +45,7 @@ export async function listProspectRequests(
       .maybeSingle()
       .throwOnError(),
   ]);
-  return active.flatMap((s) => {
+  return sessions.flatMap((s) => {
     const card = s.cards;
     if (!card) return [];
     return s.prospect_requests.map((r) => ({

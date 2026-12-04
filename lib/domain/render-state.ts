@@ -57,9 +57,8 @@ export function isHeld(
 }
 
 /**
- * A sticker that has been written but not yet checked is still on the desk: the
- * page shows the neutral page for it and nothing else may serve its owner's data
- * (vCard, chat, clicks). One predicate for every prospect-facing route. PURE.
+ * A written sticker awaiting verification shows the owner's portfolio and contact
+ * card. It can collect portfolio leads, while brief actions stay gated. PURE.
  */
 export function isUnverifiedSticker(
   card: { status: string; written_at: string | null; verified_at: string | null } | null,

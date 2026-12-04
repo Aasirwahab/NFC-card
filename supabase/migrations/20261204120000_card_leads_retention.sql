@@ -18,6 +18,7 @@ begin
     raise exception 'retention must be at least one month';
   end if;
 
+  -- The lead foreign key also removes queued and completed notification jobs.
   delete from public.card_leads
    where greatest(created_at, consent_at) < p_now - make_interval(months => p_months);
 

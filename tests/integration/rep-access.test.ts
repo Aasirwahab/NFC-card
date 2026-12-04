@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, type TestDb } from './harness';
 
 let db: TestDb;
 beforeAll(async () => {
   db = await createTestDb();
+});
+afterAll(async () => {
+  await db.close();
 });
 
 const migration = readFileSync(
@@ -31,15 +34,17 @@ const row = async (email: string) =>
   ).rows[0];
 
 describe('rep access approval migration', () => {
-  it('backfill approves every existing user, lower-cased, and keeps the profile name', async () => {
+  it('backfills confirmed users by lower-cased email, keeping the first profile name', async () => {
     expect(backfill).toContain('auth.users');
     const a = (
       await db.query<{ id: string }>(
-        `insert into auth.users(email) values ('Existing.Rep@Example.com') returning id`,
+        `insert into auth.users(email, email_confirmed_at, created_at)
+           values ('Existing.Rep@Example.com', now(), now() - interval '1 day') returning id`,
       )
     ).rows[0]!.id;
     await db.query(`insert into public.profiles(id, full_name) values ($1, 'Ex Rep')`, [a]);
-    await db.query(`insert into auth.users(email) values ('noprofile@example.com')`);
+    await db.exec(`insert into auth.users(email, email_confirmed_at) values
+      ('existing.rep@example.com', now()), ('noprofile@example.com', now())`);
 
     await db.exec(backfillFull);
 
@@ -51,7 +56,9 @@ describe('rep access approval migration', () => {
   });
 
   it('backfill approves a user who had a pending request, keeping the request row', async () => {
-    await db.query(`insert into auth.users(email) values ('was.pending@example.com')`);
+    await db.query(
+      `insert into auth.users(email, email_confirmed_at) values ('was.pending@example.com', now())`,
+    );
     await db.query(
       `insert into public.early_access_requests(name, email) values ('Pending Person', 'was.pending@example.com')`,
     );
@@ -59,6 +66,21 @@ describe('rep access approval migration', () => {
     const r = await row('was.pending@example.com');
     expect(r?.approved_at).not.toBeNull();
     expect(r?.name).toBe('Pending Person');
+  });
+
+  it('skips unconfirmed, banned and soft-deleted users', async () => {
+    // Earlier tests run the same backfill without this optional column.
+    await db.exec('alter table auth.users add column deleted_at timestamptz');
+    await db.exec(`insert into auth.users(email, email_confirmed_at, banned_until, deleted_at)
+      values ('unconfirmed@example.com', null, null, null),
+             ('banned@example.com', now(), now() + interval '1 day', null),
+             ('deleted@example.com', now(), null, now()),
+             ('past-ban@example.com', now(), now() - interval '1 day', null)`);
+    await db.exec(backfillFull);
+    for (const email of ['unconfirmed@example.com', 'banned@example.com', 'deleted@example.com']) {
+      expect(await row(email)).toBeUndefined();
+    }
+    expect((await row('past-ban@example.com'))?.approved_by).toBe('backfill');
   });
 
   it('a new request starts unapproved, and re-requesting does not change approval', async () => {

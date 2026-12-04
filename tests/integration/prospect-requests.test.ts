@@ -216,7 +216,7 @@ describe('prospect request storage and privacy', () => {
     }
   });
   it('refuses stale holding, inactive, replied, dropped and booked contacts at the write boundary', async () => {
-    const { sessionId } = await contact();
+    const { sessionId, userId } = await contact();
     await db.query(
       "update public.sessions set first_viewed_at = now() - interval '25 hours' where id = $1",
       [sessionId],
@@ -238,10 +238,20 @@ describe('prospect request storage and privacy', () => {
     );
     await expect(request(sessionId)).rejects.toThrow(/request_not_ready/);
     await db.query("update public.sessions set status = 'active' where id = $1", [sessionId]);
+    const existing = await request(sessionId);
     await db.query(
       "insert into public.bookings(session_id, provider, provider_event_id, status) values ($1, 'cal', $2, 'confirmed')",
       [sessionId, crypto.randomUUID()],
     );
     await expect(request(sessionId)).rejects.toThrow(/request_closed/);
+    const status = () =>
+      db.query('select status from public.prospect_requests where id = $1', [existing.id]);
+    expect((await status()).rows).toEqual([{ status: 'open' }]);
+    await db.query('select public.mark_prospect_request_done($1, $2, $3)', [
+      sessionId,
+      existing.id,
+      userId,
+    ]);
+    expect((await status()).rows).toEqual([{ status: 'done' }]);
   });
 });

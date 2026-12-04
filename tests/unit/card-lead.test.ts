@@ -12,7 +12,6 @@ const state = vi.hoisted(() => ({
   card: null as Row | null,
   session: null as Row | null,
   profile: null as Row | null,
-  insertError: null as { code: string } | null,
   writes: [] as { table: string; op: 'insert' | 'update'; row: Row }[],
   rpc: vi.fn(),
   kick: vi.fn(),
@@ -78,7 +77,7 @@ vi.mock('@/lib/db/service', () => ({
       q.maybeSingle = async () => ({ data, error: null });
       q.insert = async (row: Row) => {
         state.writes.push({ table, op: 'insert', row });
-        return { error: table === 'card_leads' ? state.insertError : null };
+        return { error: null };
       };
       q.update = (row: Row) => {
         state.writes.push({ table, op: 'update', row });
@@ -131,7 +130,7 @@ beforeEach(() => {
   state.card = card;
   state.session = null;
   state.profile = profile;
-  state.insertError = null;
+  state.rpc.mockReset().mockResolvedValue({ data: true, error: null });
   state.writes = [];
   state.afters = [];
   state.limits = [];
@@ -146,45 +145,41 @@ describe('POST /api/landing/[code]/share on a written-but-unverified card', () =
     const res = await post();
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ saved: true });
-    expect(state.writes).toEqual([
-      {
-        table: 'card_leads',
-        op: 'insert',
-        row: expect.objectContaining({
-          user_id: OWNER,
-          card_id: 'card-1',
-          email: 'tom@buildrite.co.uk',
-          name: 'Tom Hargreaves',
-          card_unverified: true,
-        }),
-      },
-      {
-        table: 'jobs',
-        op: 'insert',
-        row: expect.objectContaining({
-          type: 'notify_card_lead',
-          user_id: OWNER,
-          payload: { card_id: 'card-1', email: 'tom@buildrite.co.uk' },
-        }),
-      },
-    ]);
+    expect(state.rpc).toHaveBeenCalledWith('save_card_lead', {
+      p_expected_owner: OWNER,
+      p_card_id: 'card-1',
+      p_email: 'tom@buildrite.co.uk',
+      p_name: 'Tom Hargreaves',
+      p_card_unverified: true,
+      p_phone: null,
+      p_company: null,
+      p_note: null,
+      p_consent_version: expect.any(String),
+      p_notify: true,
+    });
     await Promise.all(state.afters.map((fn) => fn()));
     expect(state.kick).toHaveBeenCalledOnce();
   });
 
-  it('claims nothing: no session, no tap, no card change, no RPC', async () => {
+  it('only calls the save RPC, with no session, tap or card write', async () => {
     await post();
-    expect(state.writes.map((w) => w.table)).toEqual(['card_leads', 'jobs']);
-    expect(state.rpc).not.toHaveBeenCalled();
+    expect(state.rpc).toHaveBeenCalledOnce();
+    expect(state.writes).toEqual([]);
     expect(state.recordTap).not.toHaveBeenCalled();
   });
 
   it('treats a repeat of the same email as a no-op that still succeeds: no overwrite, no second alert', async () => {
-    state.insertError = { code: '23505' };
+    state.rpc.mockResolvedValue({ data: false, error: null });
     const res = await post({ ...body, name: 'Someone Else', company: 'Overwrite Ltd' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ saved: true });
-    expect(state.writes.map((w) => `${w.table}:${w.op}`)).toEqual(['card_leads:insert']);
+    expect(state.afters).toEqual([]);
+  });
+
+  it('returns a retryable failure if the card changed owners after resolution', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { code: 'P0001' } });
+    expect((await post()).status).toBe(503);
+    expect(state.afters).toEqual([]);
   });
 
   it('rejects missing consent, a bad email and a wrong content type, storing nothing', async () => {
@@ -203,7 +198,10 @@ describe('POST /api/landing/[code]/share elsewhere', () => {
   it('takes a lead on a verified card with no live session, marked as verified', async () => {
     state.card = { ...card, verified_at: '2026-12-01T09:05:00Z' };
     expect((await post()).status).toBe(200);
-    expect(state.writes[0]!.row).toMatchObject({ card_unverified: false });
+    expect(state.rpc).toHaveBeenCalledWith(
+      'save_card_lead',
+      expect.objectContaining({ p_card_unverified: false }),
+    );
   });
 
   it('is a plain miss for a card with a live brief (its details go through /answers)', async () => {
@@ -336,21 +334,22 @@ describe('the owner’s alert', () => {
     company: 'BuildRite',
     note: 'Quote please',
     cardUnverified: true,
-    consentAt: '2026-12-04T10:00:00Z',
     notifiedAt: null,
   };
-  function run(data: CardLeadData | null) {
+  function run(data: CardLeadData | null, sendError?: Error) {
     const sent: { to: string; subject: string; text: string; replyTo?: string }[] = [];
     const marked: string[] = [];
+    const load = vi.fn(async () => data);
     const handler = createNotifyCardLeadHandler({
-      load: async () => data,
+      load,
       send: async (email) => {
+        if (sendError) throw sendError;
         sent.push(email);
         return 'sent';
       },
       appUrl: 'https://taplead.app',
-      markNotified: async (cardId) => {
-        marked.push(cardId);
+      markNotified: async (leadId) => {
+        marked.push(leadId);
       },
       log: () => {},
     });
@@ -358,11 +357,12 @@ describe('the owner’s alert', () => {
       job: {
         id: 'j1',
         session_id: null,
-        payload: { card_id: 'card-1', email: 'tom@buildrite.co.uk' },
+        lead_id: 'lead-1',
+        payload: {},
       } as unknown as Job,
       step: async (_name: string, _ms: number, fn: () => Promise<unknown>) => fn(),
     } as unknown as JobContext;
-    return { sent, marked, go: () => handler(context) };
+    return { sent, marked, load, go: () => handler(context) };
   }
 
   it('emails the owner the details, where they came from, and a reply-to of the lead', async () => {
@@ -373,11 +373,19 @@ describe('the owner’s alert', () => {
       to: 'zaid@tma.example',
       subject: 'Tom shared their details',
       replyTo: 'tom@buildrite.co.uk',
+      idempotencyKey: 'notify_card_lead:lead-1',
     });
     expect(r.sent[0]!.text).toContain('tom@buildrite.co.uk');
     expect(r.sent[0]!.text).toContain('BuildRite');
     expect(r.sent[0]!.text).toContain('written but not yet checked');
-    expect(r.marked).toEqual(['card-1']);
+    expect(r.load).toHaveBeenCalledWith('lead-1');
+    expect(r.marked).toEqual(['lead-1']);
+  });
+
+  it('keeps provider errors containing the visitor email out of job errors', async () => {
+    const r = run(lead, new Error(`Invalid reply-to address: ${lead.email}`));
+    await expect(r.go()).rejects.toThrow(/^card lead email send failed$/);
+    expect(r.marked).toEqual([]);
   });
 
   it('never alerts twice and skips a missing lead or owner email', async () => {

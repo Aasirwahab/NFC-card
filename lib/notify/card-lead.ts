@@ -12,15 +12,14 @@ export type CardLeadData = {
   company: string | null;
   note: string | null;
   cardUnverified: boolean;
-  consentAt: string;
   notifiedAt: string | null;
 };
 
 export type NotifyCardLeadDeps = {
-  load(cardId: string, email: string): Promise<CardLeadData | null>;
+  load(leadId: string): Promise<CardLeadData | null>;
   send: Mailer;
   appUrl: string;
-  markNotified(cardId: string, email: string): Promise<void>;
+  markNotified(leadId: string): Promise<void>;
   log(event: string, details: Record<string, unknown>): void;
 };
 
@@ -31,19 +30,17 @@ export type NotifyCardLeadDeps = {
  */
 export function createNotifyCardLeadHandler(deps: NotifyCardLeadDeps): JobHandler {
   return async (context) => {
-    const payload = context.job.payload as { card_id?: unknown; email?: unknown } | null;
-    if (typeof payload?.card_id !== 'string' || typeof payload.email !== 'string')
-      throw new PermanentJobError('notify_card_lead job has no lead');
-    const { card_id: cardId, email } = payload as { card_id: string; email: string };
+    const leadId = context.job.lead_id;
+    if (!leadId) throw new PermanentJobError('notify_card_lead job has no lead');
 
-    const data = await deps.load(cardId, email);
+    const data = await deps.load(leadId);
     if (!data) {
-      deps.log('card_lead_alert_skipped', { cardId, reason: 'missing' });
+      deps.log('card_lead_alert_skipped', { leadId, reason: 'missing' });
       return;
     }
     if (!data.to || data.notifiedAt) {
       deps.log('card_lead_alert_skipped', {
-        cardId,
+        leadId,
         reason: data.notifiedAt ? 'already_sent' : 'no_rep_email',
       });
       return;
@@ -67,19 +64,24 @@ export function createNotifyCardLeadHandler(deps: NotifyCardLeadDeps): JobHandle
       ],
       sessionUrl: new URL('/dashboard#shared-details', deps.appUrl).toString(),
     });
-    const result = await context.step('send', 15_000, () =>
-      deps.send({
-        to: data.to!,
-        ...message,
-        replyTo: data.email,
-        idempotencyKey: `notify_card_lead:${cardId}:${data.email}:${data.consentAt}`,
-      }),
-    );
+    const result = await context.step('send', 15_000, async () => {
+      try {
+        return await deps.send({
+          to: data.to!,
+          ...message,
+          replyTo: data.email,
+          idempotencyKey: `notify_card_lead:${leadId}`,
+        });
+      } catch {
+        // Provider errors can echo the reply-to address into job errors and logs.
+        throw new Error('card lead email send failed');
+      }
+    });
     if (result === 'skipped') return;
     await context.step('record', 5_000, async () => {
-      await deps.markNotified(cardId, email);
+      await deps.markNotified(leadId);
       return null;
     });
-    deps.log('card_lead_alert', { cardId, result });
+    deps.log('card_lead_alert', { leadId, result });
   };
 }
