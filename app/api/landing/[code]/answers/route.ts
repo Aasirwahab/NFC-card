@@ -78,7 +78,7 @@ async function answers(request: Request, context: Context, write: boolean) {
       httpOnly: true,
       secure: true,
       sameSite: 'lax',
-      path: `/api/landing/${code}/answers`,
+      path: `/api/landing/${code}`, // also sent to /remove, which needs the same proof
       maxAge: 86400,
     });
   await queueContactAlert(session.id, session.user_id);

@@ -7,8 +7,8 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 /**
  * POST /api/insignar/pilot: the landing page's pilot request.
  *
- * Saved to the existing early_access_requests table (one row per email, so a
- * second request updates the first). Same rate limit and honeypot idea as the
+ * Saved to the existing early_access_requests table (one row per email; a
+ * repeat request is ignored, so nobody can overwrite someone else's). Same rate limit and honeypot idea as the
  * home page's early-access action. Staff (STAFF_EMAILS) are emailed best-effort
  * when a mail provider is configured; the saved row is the source of truth.
  */
@@ -31,17 +31,22 @@ export async function POST(req: Request) {
   const limit = await checkRateLimit('earlyAccess', clientIp(req.headers));
   if (!limit.allowed) return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
 
-  const { error } = await serviceClient()
+  const { data: inserted, error } = await serviceClient()
     .from('early_access_requests')
-    .upsert(row, { onConflict: 'email' });
+    .upsert(row, { onConflict: 'email', ignoreDuplicates: true }) // never overwrite an existing request
+    .select('id')
+    .maybeSingle();
   if (error) {
     console.error(JSON.stringify({ event: 'pilot_request_save_failed', error: error.message }));
     return Response.json({ ok: false, error: 'save_failed' }, { status: 500 });
   }
 
-  await notifyStaff(row).catch((e) =>
-    console.error(JSON.stringify({ event: 'pilot_notify_failed', error: String(e) })),
-  );
+  // Only a new request is news; a repeat (ignored above) would email unsaved data.
+  if (inserted) {
+    await notifyStaff(row).catch((e) =>
+      console.error(JSON.stringify({ event: 'pilot_notify_failed', error: String(e) })),
+    );
+  }
   return Response.json({ ok: true });
 }
 

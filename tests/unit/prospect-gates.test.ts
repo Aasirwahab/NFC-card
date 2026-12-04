@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isHeld, isUnverifiedSticker } from '@/lib/domain/render-state';
 
@@ -23,6 +24,7 @@ const state = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   website: null as string | null,
   screenCookie: undefined as string | undefined,
+  answersCookie: undefined as string | undefined,
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -33,7 +35,11 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 iPhone' }),
   cookies: async () => ({
     get: (name: string) =>
-      name.startsWith('phone_card_ABCDEFGH_') ? { value: state.screenCookie } : undefined,
+      name.startsWith('phone_card_ABCDEFGH_')
+        ? { value: state.screenCookie }
+        : name === 'prospect_answers' && state.answersCookie
+          ? { value: state.answersCookie }
+          : undefined,
   }),
 }));
 vi.mock('@/lib/ai/models', () => ({ modelFor: () => ({ model: 'test' }) }));
@@ -119,6 +125,7 @@ const baseSession = {
   pitch_approved_revision: null,
   first_viewed_at: null,
   chat_response_count: 0,
+  prospect_answer_token_hash: createHash('sha256').update('c'.repeat(64)).digest('hex'),
 };
 const baseProfile = {
   full_name: 'Zaid H',
@@ -161,6 +168,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.inserts = [];
   state.screenCookie = undefined;
+  state.answersCookie = undefined;
   state.generateText.mockResolvedValue({
     output: { outcome: 'answered', reply: 'Zaid can tell you more.', action: null },
   });
@@ -353,6 +361,16 @@ describe('email me this page', () => {
 });
 
 describe('remove my details', () => {
+  beforeEach(() => {
+    state.answersCookie = 'c'.repeat(64);
+  });
+  it('does nothing without the answers cookie, and answers the same', async () => {
+    set('ready');
+    state.answersCookie = undefined;
+    const res = await remove(post('/x'), params);
+    expect(await res.json()).toEqual({ ok: true, removed: false });
+    expect(state.rpc).not.toHaveBeenCalled();
+  });
   it('still deletes a session without details', async () => {
     set('no details');
     await remove(post('/x'), params);
@@ -364,7 +382,7 @@ describe('remove my details', () => {
   it('does nothing for an unverified card, and answers the same', async () => {
     set('unverified');
     const res = await remove(post('/x'), params);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, removed: false });
     expect(state.rpc).not.toHaveBeenCalled();
   });
   it.each(['ready', 'held'])('still deletes when %s', async (name) => {

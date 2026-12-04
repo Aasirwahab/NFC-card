@@ -1,0 +1,107 @@
+import { createHash } from 'node:crypto';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { POST } from '@/app/api/landing/[code]/remove/route';
+import { screenCookieName, screenSessionId } from '@/lib/cards/screen-access';
+
+const TOKEN = 'a'.repeat(64);
+const state = vi.hoisted(() => ({
+  jar: {} as Record<string, string>,
+  card: {} as Record<string, unknown>,
+  session: {} as Record<string, unknown>,
+  rpc: vi.fn(),
+}));
+
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers(),
+  cookies: async () => ({
+    get: (k: string) => (k in state.jar ? { value: state.jar[k] } : undefined),
+  }),
+}));
+vi.mock('@/lib/landing/contact', () => ({
+  prospectAnswerHash: (
+    _c: string,
+    _s: unknown,
+    jar: { get: (k: string) => { value: string } | undefined },
+  ) => {
+    const v = jar.get('prospect_answers')?.value;
+    return v ? createHash('sha256').update(v).digest('hex') : null;
+  },
+}));
+vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
+vi.mock('@/lib/env', () => ({ env: {} }));
+vi.mock('@/lib/security/rate-limit', () => ({
+  clientIp: () => '127.0.0.1',
+  checkRateLimit: async () => ({ allowed: true }),
+}));
+vi.mock('@/lib/db/service', () => ({
+  serviceClient: () => ({
+    rpc: async (...args: unknown[]) => (state.rpc(...args), { error: null }),
+    from: (table: string) => {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        maybeSingle: async () => ({
+          data: table === 'cards' ? state.card : state.session,
+          error: null,
+        }),
+      };
+      return query;
+    },
+  }),
+}));
+
+const call = async () => {
+  const res = await POST(new Request('https://x/api/landing/ABCDEFGH/remove', { method: 'POST' }), {
+    params: Promise.resolve({ code: 'ABCDEFGH' }),
+  });
+  return [res.status, await res.json()];
+};
+const hash = createHash('sha256').update(TOKEN).digest('hex');
+
+beforeEach(() => {
+  state.jar = {};
+  state.rpc.mockReset();
+  state.card = {
+    id: 'c1',
+    status: 'assigned',
+    written_at: '2026-12-04T10:00:00Z',
+    verified_at: '2026-12-04T10:01:00Z',
+    screen_issued_at: null,
+  };
+  state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: hash };
+});
+
+it('does nothing, and says nothing was removed, when only the code is known', async () => {
+  expect(await call()).toEqual([200, { ok: true, removed: false }]);
+  expect(state.rpc).not.toHaveBeenCalled();
+});
+
+it('does nothing for the wrong answers cookie, or when no answers were ever saved', async () => {
+  state.jar.prospect_answers = 'b'.repeat(64);
+  await call();
+  state.jar.prospect_answers = TOKEN;
+  state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
+  await call();
+  expect(state.rpc).not.toHaveBeenCalled();
+});
+
+it('deletes a physical card record for the browser that submitted details', async () => {
+  state.jar.prospect_answers = TOKEN;
+  expect(await call()).toEqual([200, { ok: true, removed: true }]);
+  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+});
+
+it('needs the screen cookie for a Phone Card, and the answers cookie is not enough', async () => {
+  state.card.screen_issued_at = '2026-12-04T10:00:00Z';
+  state.session = {
+    id: screenSessionId('ABCDEFGH', TOKEN)!,
+    user_id: 'u1',
+    prospect_answer_token_hash: hash,
+  };
+  state.jar.prospect_answers = TOKEN;
+  await call();
+  expect(state.rpc).not.toHaveBeenCalled();
+  state.jar[screenCookieName('ABCDEFGH', state.session.id as string)] = TOKEN;
+  await call();
+  expect(state.rpc).toHaveBeenCalledTimes(1);
+});

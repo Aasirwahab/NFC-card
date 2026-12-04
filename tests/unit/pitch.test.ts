@@ -274,3 +274,17 @@ describe('note display paragraphs', () => {
     expect(pitchParagraphs(note, 'Sam').body[0]).toContain('U.S. Midwest');
   });
 });
+
+import { promisesBooking } from '@/lib/domain/pitch';
+
+describe('promisesBooking', () => {
+  it('spots an invitation to book below', () => {
+    expect(promisesBooking('If it is useful, pick a time below.')).toBe(true);
+    expect(promisesBooking('You can book a short call using the calendar below.')).toBe(true);
+  });
+  it('ignores "below" and booking words that are not an invitation', () => {
+    expect(promisesBooking('Margins ran below target. It saves time.')).toBe(false);
+    expect(promisesBooking('Your bookkeeping and playbook, details below.')).toBe(false);
+    expect(promisesBooking('Save my details below. I am on call all week.')).toBe(false);
+  });
+});
