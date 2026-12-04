@@ -196,8 +196,9 @@ export function wordCount(text: string): number {
  */
 export function withoutBookingPromise(text: string, hasBooking: boolean): string {
   if (hasBooking) return text;
+  // Only an affirmative invitation: "do not book a call below" is left alone.
   return text.replace(
-    /\b(pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(time|slot|call|meeting)(?:\s+that\s+suits\s+you)?\s+below\b/gi,
+    /(?<!\b(?:not|n't|never|no need to)\s+)\b(pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(time|slot|call|meeting)(?:\s+that\s+suits\s+you)?\s+below\b/gi,
     (match) =>
       match[0] === match[0]!.toUpperCase() ? 'Save my contact below' : 'save my contact below',
   );
@@ -210,7 +211,8 @@ export function withoutBookingPromise(text: string, hasBooking: boolean): string
  */
 export function pitchParagraphs(text: string): { body: string[]; signOff: string | null } {
   let body = text.trim();
-  const sign = /(?:^|\n)\s*([—–-]\s[^\n]+)$/.exec(body);
+  // A short last line after the body, like "— Sam" or "- Sam Rivera".
+  const sign = /\n[ \t]*([—–-][ \t]+[^\n]{1,40})$/.exec(body);
   const signOff = sign ? sign[1]!.trim() : null;
   if (sign) body = body.slice(0, sign.index).trim();
   let paragraphs = body
@@ -218,17 +220,25 @@ export function pitchParagraphs(text: string): { body: string[]; signOff: string
     .map((p) => p.trim())
     .filter(Boolean);
   if (paragraphs.length === 1) {
-    const sentences = paragraphs[0]!
-      .match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)
-      ?.map((s) => s.trim());
-    if (sentences && sentences.length >= 4) {
-      // Break where the first part first reaches half the text.
-      const half = paragraphs[0]!.length / 2;
-      let cut = 0;
-      let length = 0;
-      while (cut < sentences.length - 1 && length < half) length += sentences[cut++]!.length + 1;
-      paragraphs = [sentences.slice(0, cut).join(' '), sentences.slice(cut).join(' ')];
+    const one = paragraphs[0]!;
+    const cuts = sentenceEnds(one);
+    if (cuts.length >= 3) {
+      // Break at the first sentence end that reaches half the text; slice the original.
+      const cut = cuts.find((index) => index >= one.length / 2) ?? cuts[cuts.length - 1]!;
+      paragraphs = [one.slice(0, cut).trim(), one.slice(cut).trim()];
     }
   }
   return { body: paragraphs, signOff };
+}
+
+const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|Ltd|Inc|Co|Mr|Mrs|Ms|Dr|St|vs|approx|No)\.$/i;
+
+/** Indexes just after a sentence end: . ! or ? then whitespace, not after an abbreviation. */
+function sentenceEnds(text: string): number[] {
+  const ends: number[] = [];
+  for (const match of text.matchAll(/[.!?]+["'”’)]?(?=\s+\S)/g)) {
+    const end = match.index + match[0].length;
+    if (!ABBREVIATIONS.test(text.slice(Math.max(0, end - 8), end))) ends.push(end);
+  }
+  return ends;
 }

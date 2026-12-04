@@ -1171,6 +1171,17 @@
   cursor: pointer;
 }
 
+/* display:flex drops the native marker, so draw one that turns when open. */
+.publicPage .more > summary::after {
+  content: '›';
+  margin-left: 6px;
+  transition: transform 150ms ease;
+}
+
+.publicPage .more[open] > summary::after {
+  transform: rotate(90deg);
+}
+
 .publicPage .more > p {
   margin-top: 12px;
 }
