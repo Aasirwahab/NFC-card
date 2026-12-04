@@ -35,7 +35,6 @@ vi.mock('@/lib/security/rate-limit', () => ({
   addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
-  peekRateLimit: async () => true,
   checkDailyBudget: mocks.checkDailyBudget,
 }));
 vi.mock('@/lib/alert', () => ({ alert: () => {} }));

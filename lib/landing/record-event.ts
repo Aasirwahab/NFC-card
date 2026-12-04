@@ -8,7 +8,7 @@ import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
 import { isNonHumanAgent } from '@/lib/domain/bots';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { claimOnce } from '@/lib/security/once';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /** Prospect-page clicks worth counting (spec §27 "basic counts"). */
 export type LandingEventType = 'booking_opened' | 'linkedin_opened';
@@ -33,11 +33,8 @@ export async function recordLandingEvent(raw: string, type: LandingEventType): P
     return done();
   }
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landing', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const limit = await checkRateLimit('landing', ip);
+  if (!limit.allowed) return fail('rate_limited', 429);
 
   if (isNonHumanAgent(requestHeaders.get('user-agent'))) return done();
 

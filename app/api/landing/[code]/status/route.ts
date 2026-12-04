@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { pageGate } from '@/lib/db/landing';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * GET /api/landing/[code]/status — polled by the "crafting" state (spec §15.1).
@@ -42,15 +42,10 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
   const code = normaliseCode(raw);
 
   const ip = clientIp(await headers());
-  // Shares the page's miss budget (§22.2). Polled at 60 a minute, this route is a
-  // faster way to walk the code space than the page itself, so its misses count
-  // against the same limiter, and an IP that has spent it is refused for every code.
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landingStatus', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
+  // Shares the page's miss counter (§22.2): its misses count, but never block a valid code.
+  const limit = await checkRateLimit('landingStatus', ip);
 
-  if (!limit.allowed || !missesLeft) {
+  if (!limit.allowed) {
     return NextResponse.json(
       { error: 'rate_limited' },
       { status: 429, headers: { 'retry-after': String(limit.allowed ? 60 : limit.retryAfter) } },

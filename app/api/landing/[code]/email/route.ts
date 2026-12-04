@@ -11,7 +11,7 @@ import { parseBookingUrl } from '@/lib/booking/link';
 import { pitchEmail } from '@/lib/email/pitch-email';
 import { profileUrl } from '@/lib/lookup/linkedin';
 import { env } from '@/lib/env';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * POST /api/landing/[code]/email — "Email me this page" (spec §19.2).
@@ -56,11 +56,8 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
 
   if (!isValidCode(code)) return miss();
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landingEmail', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const limit = await checkRateLimit('landingEmail', ip);
+  if (!limit.allowed) return fail('rate_limited', 429);
 
   // The page's own gate first: a held page is not_ready; unverified, no details and no
   // session are plain misses. Only a real outage (or a rep with no profile) is a 503.

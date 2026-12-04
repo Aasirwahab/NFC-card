@@ -7,7 +7,7 @@ import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE, shouldRecordTap } from '@/lib/domain/audience';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { env } from '@/lib/env';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,11 +28,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cod
     return fail('not_found', 404);
 
   const binding = request.nextUrl.searchParams.get('bind');
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('screenScan', `${binding ? 'bind' : 'open'}:${ip}`),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const limit = await checkRateLimit('screenScan', `${binding ? 'bind' : 'open'}:${ip}`);
+  if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
   const { data: card, error: cardError } = await db

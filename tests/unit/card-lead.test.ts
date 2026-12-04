@@ -64,7 +64,6 @@ vi.mock('@/lib/security/rate-limit', () => ({
     state.limits.push(`${name}:${key}`);
     return { allowed: true };
   },
-  peekRateLimit: async () => true,
 }));
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({

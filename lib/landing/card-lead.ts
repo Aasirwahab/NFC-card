@@ -12,7 +12,7 @@ import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 export type OwnerResolved = Extract<Resolved, { audience: 'owner' }>;
 type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
@@ -36,11 +36,8 @@ export async function cardLeadAccess(
   };
   if (!isValidCode(code)) return miss();
 
-  const [ipLimit, missesLeft] = await Promise.all([
-    checkRateLimit('cardLeadIp', `ip:${ip}`),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!ipLimit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const ipLimit = await checkRateLimit('cardLeadIp', `ip:${ip}`);
+  if (!ipLimit.allowed) return fail('rate_limited', 429);
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
   const resolved = await resolveCode(code, rep?.userId ?? null);
