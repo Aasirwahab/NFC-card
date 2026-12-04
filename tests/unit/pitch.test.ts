@@ -261,7 +261,9 @@ describe('note display paragraphs', () => {
   });
   it('takes only a line that is the rep name as the sign-off', () => {
     expect(pitchParagraphs('A.\n\nB.\n\nC.\n- Share the same figures', 'Sam').signOff).toBeNull();
-    expect(pitchParagraphs('A.\n- Sam Rivera', 'Sam').signOff).toBe('- Sam Rivera');
+    expect(pitchParagraphs('A.\n- Sam Rivera', 'Sam Rivera').signOff).toBe('- Sam Rivera');
+    expect(pitchParagraphs('A.\n— Sam', 'Sam Rivera').signOff).toBe('— Sam');
+    expect(pitchParagraphs('A.\n- Sam owns delivery', 'Sam Rivera').signOff).toBeNull();
   });
   it('treats CRLF and space-only blank lines as paragraph breaks', () => {
     expect(pitchParagraphs('A.\r\n\r\nB.\n  \nC.', 'Sam').body).toEqual(['A.', 'B.', 'C.']);

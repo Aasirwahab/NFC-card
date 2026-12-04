@@ -160,11 +160,11 @@ export function ProspectView({
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
           {view.state === 'completed' ? (
-            <Pitch text={view.pitch} signer={firstName(rep.fullName)} />
+            <Pitch text={view.pitch} signer={rep.fullName} />
           ) : view.state === 'crafting' ? (
             <Crafting code={code} fallbackPitch={fallbackPitch} />
           ) : view.state === 'failed' ? (
-            <Pitch text={fallbackPitch} signer={firstName(rep.fullName)} />
+            <Pitch text={fallbackPitch} signer={rep.fullName} />
           ) : (
             <PendingBody
               eventName={publicEvent}
