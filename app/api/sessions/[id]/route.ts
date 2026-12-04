@@ -29,13 +29,26 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   // A malformed id must not spend the budget.
   if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
 
-  const over = await spendDailyBudget(rep.userId, 'enrichment');
-  if (over) return over;
+  // Saving a lead always succeeds. The enrichment budget gates only the job: over
+  // budget, the details are saved and the page falls back to the template pitch.
+  // A job already queued or running has paid; a new pitch after an edit pays again.
+  const db = serviceClient();
+  const { data: existing, error: existingError } = await db
+    .from('jobs')
+    .select('id')
+    .eq('session_id', id)
+    .eq('type', 'enrich')
+    .in('status', ['queued', 'running'])
+    .limit(1);
+  if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
+  const enqueue =
+    existing.length > 0 || (await spendDailyBudget(rep.userId, 'enrichment')) === null;
 
-  const { data: session, error } = await serviceClient().rpc('save_session_details', {
+  const { data: session, error } = await db.rpc('save_session_details', {
     p_session_id: id,
     p_user_id: rep.userId,
     p_details: parsed.data,
+    p_enqueue: enqueue,
   });
 
   if (error) {
@@ -50,6 +63,8 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   // The fast path (§13): start a worker once the response has gone back to the
   // rep, so the save never waits on it. The minute-by-minute cron is the safety
   // net if this is missed — a missed kick costs at most sixty seconds.
+  if (!enqueue) return json({ session });
+
   after(async () => {
     try {
       await kickWorkers();

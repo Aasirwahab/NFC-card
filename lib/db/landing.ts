@@ -119,7 +119,8 @@ export type BusinessProfile = {
 };
 
 export type Resolved =
-  | { audience: 'missing' }
+  /** `otherBrowser`: a live Phone Card session whose binding cookie this browser lacks. */
+  | { audience: 'missing'; otherBrowser?: true }
   /**
    * The database could not be reached. Distinct from 'missing' on purpose: a
    * genuine miss tells the visitor the card is not active, and saying that
@@ -275,7 +276,8 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
       .maybeSingle<ProspectSession>(),
   );
 
-  if (!(await mayOpenCard(card, code, session))) return { audience: 'missing' };
+  if (!(await mayOpenCard(card, code, session)))
+    return session ? { audience: 'missing', otherBrowser: true } : { audience: 'missing' };
 
   // A known card with no live session is the rep's own business card (2026-09-25
   // review). This deliberately relaxes §22.2's "byte-identical to an unknown

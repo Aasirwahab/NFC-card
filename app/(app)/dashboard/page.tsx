@@ -1,5 +1,8 @@
 import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
 import { SharedDetailsList } from '@/components/shared-details';
+import { getStaff } from '@/lib/auth/staff';
+import { listUpcomingBookings } from '@/lib/db/bookings';
+import { formatLondon } from '@/lib/booking/upcoming';
 import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
 import { z } from 'zod';
@@ -45,14 +48,18 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress, requests, sharedDetails] = await Promise.all([
-    listEvents(rep.userId),
-    listSessions(rep.userId, { eventId }),
-    listFollowups(rep.userId),
-    getSetupProgress(rep.userId),
-    listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
-    listCardLeads(rep.userId).catch(() => []),
-  ]);
+  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings] =
+    await Promise.all([
+      listEvents(rep.userId),
+      listSessions(rep.userId, { eventId }),
+      listFollowups(rep.userId),
+      getSetupProgress(rep.userId),
+      listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
+      listCardLeads(rep.userId).catch(() => []),
+      getStaff()
+        .then((staff) => listUpcomingBookings(rep.userId, Boolean(staff)))
+        .catch(() => []),
+    ]);
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
@@ -91,6 +98,35 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
 
       <SharedDetailsList initial={sharedDetails} />
+
+      {bookings.length > 0 ? (
+        <section className="mt-4">
+          <h2 className="text-ink text-base font-semibold">
+            Upcoming bookings · {bookings.length}
+          </h2>
+          <ul className="mt-2 flex flex-col gap-1.5 text-sm">
+            {bookings.map((b) => (
+              <li key={b.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="text-ink">{b.name ?? b.email ?? 'Someone'}</span>
+                <span className="text-ink-2">
+                  {formatLondon(b.startsAt)}
+                  {b.sessionId ? (
+                    <>
+                      {' · '}
+                      <Link
+                        href={`/sessions/${b.sessionId}`}
+                        className="underline underline-offset-2"
+                      >
+                        Conversation
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {needsDetails.length > 0 ? (
         <>

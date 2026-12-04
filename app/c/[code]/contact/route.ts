@@ -3,7 +3,7 @@ import { contactForCode } from '@/lib/db/landing';
 import { DbReadError } from '@/lib/db/read';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { buildVCard, vCardFilename } from '@/lib/domain/vcard';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * GET /c/[code]/contact — "Save the rep's contact" as a vCard (Phase 5).
@@ -28,11 +28,8 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
     return notFound();
   }
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landing', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) {
+  const limit = await checkRateLimit('landing', ip);
+  if (!limit.allowed) {
     return new Response('Try again in a minute', {
       status: 429,
       headers: { 'retry-after': String(limit.allowed ? 60 : limit.retryAfter) },

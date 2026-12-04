@@ -97,7 +97,7 @@ const FUNCTIONS = `    {
         Returns: boolean;
       };
       save_session_details: {
-        Args: { p_session_id: string; p_user_id: string; p_details: Json };
+        Args: { p_session_id: string; p_user_id: string; p_details: Json; p_enqueue?: boolean };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
       queue_no_tap_followups: {

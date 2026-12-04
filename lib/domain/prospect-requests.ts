@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normaliseProspectContact } from './prospect-answers';
+import { normaliseProspectContact, UK_MOBILE } from './prospect-answers';
 import { requestChannels, type RequestChannel } from './prospect-requests-view';
 
 export {
@@ -17,7 +17,10 @@ export {
 export function normaliseRequestContact(channel: RequestChannel, value: string): string | null {
   if (/[\u0000-\u001f\u007f]/.test(value)) return null;
   const contact = normaliseProspectContact(value);
-  return (channel === 'email' ? contact?.email : contact?.phone) ?? null;
+  if (channel === 'email') return contact?.email ?? null;
+  const phone = contact?.phone ?? null;
+  // Text and WhatsApp links are built for UK mobiles only; a call can go to any number.
+  return channel === 'call' || (phone !== null && UK_MOBILE.test(phone)) ? phone : null;
 }
 
 export const prospectRequestSchema = z

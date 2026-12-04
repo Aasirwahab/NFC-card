@@ -60,7 +60,6 @@ vi.mock('@/lib/security/rate-limit', () => ({
     if (name === 'landingMiss') miss();
     return { allowed: true };
   },
-  peekRateLimit: async () => true,
 }));
 vi.mock('@/lib/security/once', () => ({ claimOnce: async () => true }));
 

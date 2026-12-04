@@ -25,9 +25,19 @@ describe('prospect request validation and consent', () => {
     }
     expect(normaliseRequestContact('email', '07700900123')).toBeNull();
   });
+  it('lets a call go to a landline or an international number, but not text or WhatsApp', () => {
+    expect(normaliseRequestContact('call', '020 7946 0958')).toBe('+442079460958');
+    expect(normaliseRequestContact('call', '+1 (415) 555-0123')).toBe('+14155550123');
+    expect(normaliseRequestContact('call', '0044 20 7946 0958')).toBe('+442079460958');
+    expect(normaliseRequestContact('call', '+44 (0)20 7946 0958')).toBe('+442079460958');
+    expect(normaliseRequestContact('call', '12345')).toBeNull();
+    expect(normaliseRequestContact('whatsapp', '+14155550123')).toBeNull();
+    expect(normaliseRequestContact('text', '020 7946 0958')).toBeNull();
+  });
   it.each([
     '+441234567890',
     '+447600900123',
+    '+14155550123',
     '07700900123?body=x',
     '07700\n900123',
     'x'.repeat(255),

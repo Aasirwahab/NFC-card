@@ -22,12 +22,16 @@ const redis =
     ? new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
     : null;
 
-/** The §22.2 table, as code. */
+/**
+ * The §22.2 table, as code. Per-IP limits are generous on purpose: one venue Wi-Fi or
+ * mobile-carrier NAT is one IP for a whole room. `landingMiss` only COUNTS unknown
+ * codes; it never blocks a valid one.
+ */
 const LIMITS = {
   /** GET /c/[code] */
-  landing: { tokens: 30, window: '1 m' },
+  landing: { tokens: 200, window: '1 m' },
   /** GET /c/[code]/scan, before the browser loads the landing page. */
-  screenScan: { tokens: 30, window: '1 m' },
+  screenScan: { tokens: 200, window: '1 m' },
   /** GET /c/[code] that resolves to nothing. Tighter, because this is enumeration. */
   landingMiss: { tokens: 10, window: '1 m' },
   /** POST /api/chat */
@@ -39,7 +43,7 @@ const LIMITS = {
   /** Contact or request submissions can send an alert. */
   prospectContact: { tokens: 5, window: '1 h' },
   /** POST /api/landing/[code]/share: one visitor's submissions, spent only on a valid body. */
-  cardLeadIp: { tokens: 5, window: '1 h' },
+  cardLeadIp: { tokens: 60, window: '1 h' },
   /** The same route per card, spent only once the card is confirmed to show a portfolio. */
   cardLeadCard: { tokens: 30, window: '1 h' },
   /** Rep-side lookups (company site, LinkedIn candidates): each one is a paid search call. */
@@ -51,7 +55,7 @@ const LIMITS = {
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
   /** The early access form on the home page. */
-  earlyAccess: { tokens: 5, window: '1 h' },
+  earlyAccess: { tokens: 60, window: '1 h' },
 } as const satisfies Record<string, { tokens: number; window: `${number} ${'m' | 'h' | 's'}` }>;
 
 export type LimitName = keyof typeof LIMITS;
@@ -164,33 +168,6 @@ export async function checkDailyBudget(
       }),
     );
     return ALLOWED_DEGRADED;
-  }
-}
-
-/**
- * Whether `key` still has budget on a limiter, WITHOUT spending any of it.
- *
- * The miss limiter is spent by misses and read by every request: an IP that has
- * burned through its misses is refused for real codes too, so walking the code
- * space stops yielding hits instead of merely being counted. Fails open, like
- * checkRateLimit.
- */
-export async function peekRateLimit(name: LimitName, key: string): Promise<boolean> {
-  const instance = limiter(name);
-  if (!instance) return true;
-
-  try {
-    const { remaining } = await instance.getRemaining(key);
-    return remaining > 0;
-  } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: 'rate_limit_unavailable',
-        limit: name,
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
-    return true;
   }
 }
 

@@ -39,5 +39,10 @@ export function looksLikeRequestContact(channel: RequestChannel, value: string):
   if (/[\u0000-\u001f\u007f]/.test(value)) return false;
   const trimmed = value.trim();
   if (channel === 'email') return trimmed.length <= 254 && EMAIL.test(trimmed.toLowerCase());
+  // A call can go to any number, as the server accepts; texts stay UK-mobile only.
+  if (channel === 'call') {
+    const digits = trimmed.replace(/\D/g, '').length;
+    return /^\+?[\d ().-]+$/.test(trimmed) && digits >= 7 && digits <= 15;
+  }
   return UK_MOBILE.test(trimmed.replace(/[\s().-]/g, ''));
 }

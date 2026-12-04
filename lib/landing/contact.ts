@@ -13,7 +13,7 @@ import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 export const noStore = { headers: { 'cache-control': 'no-store' } };
 
@@ -47,12 +47,11 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
   };
   if (!isValidCode(code)) return miss();
 
-  const [ipLimit, cardLimit, missesLeft] = await Promise.all([
+  const [ipLimit, cardLimit] = await Promise.all([
     checkRateLimit('prospectAnswers', `ip:${ip}`),
     checkRateLimit('prospectAnswers', `card:${code}`),
-    peekRateLimit('landingMiss', ip),
   ]);
-  if (!ipLimit.allowed || !cardLimit.allowed || !missesLeft) return fail('rate_limited', 429);
+  if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);
   if (submission && !(await checkRateLimit('prospectContact', `card:${code}`)).allowed)
     return fail('rate_limited', 429);
 

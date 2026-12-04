@@ -1,6 +1,8 @@
 'use server';
 
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
 import { APPROVAL_UNAVAILABLE_MESSAGE, INVITE_ONLY_MESSAGE } from '@/lib/auth/access-copy';
 import { emailMayUseApp } from '@/lib/auth/approval';
 import { safeNextPath } from '@/lib/auth/safe-next';
@@ -98,5 +100,7 @@ export async function signUpAction(
 export async function signOutAction() {
   const supabase = await createAuthClient();
   await supabase.auth.signOut();
+  // On a shared device the next person's tap must not be mistaken for this rep's own.
+  (await cookies()).delete(REP_DEVICE_COOKIE);
   redirect('/sign-in');
 }

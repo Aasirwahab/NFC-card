@@ -8,7 +8,7 @@ import { resolveCode } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { getProfile } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 import { claimOnce } from '@/lib/security/once';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { recordOwnerCardTap } from '@/lib/landing/owner-tap';
@@ -19,6 +19,7 @@ import { OwnerCard } from './owner-card';
 import { ProspectView } from './prospect-view';
 import { RepView } from './rep-view';
 import { Programmed, StaffTapBanner } from './programmed';
+import { OtherBrowser } from './other-browser';
 import { Unavailable } from './unavailable';
 
 /**
@@ -59,13 +60,10 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     notFound();
   }
 
-  // An IP that has spent its miss budget is refused for EVERY code, real ones
-  // included — otherwise the miss limiter only counts guesses and never stops them.
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landing', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) {
+  // Misses are counted per IP but never block a VALID code: a shared venue Wi-Fi
+  // would lock real prospects out. Only the generic per-IP limit applies here.
+  const limit = await checkRateLimit('landing', ip);
+  if (!limit.allowed) {
     // Not a 429 and not the 404: the card may be perfectly good, and a shared
     // venue or carrier IP can trip this for a real prospect. "This card is not
     // active" would get it thrown away. Says nothing about whether the code
@@ -113,6 +111,8 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     // and the card with it.
     return <Unavailable />;
   }
+
+  if (resolved.audience === 'missing' && resolved.otherBrowser) return <OtherBrowser />;
 
   if (resolved.audience === 'missing') {
     // Byte-identical to an unknown code: nothing distinguishes "no such card"

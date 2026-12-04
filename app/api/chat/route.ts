@@ -35,13 +35,7 @@ import {
   preFilter,
   sanitiseInput,
 } from '@/lib/chat/guard';
-import {
-  addStrike,
-  checkRateLimit,
-  clientIp,
-  peekRateLimit,
-  readStrikes,
-} from '@/lib/security/rate-limit';
+import { addStrike, checkRateLimit, clientIp, readStrikes } from '@/lib/security/rate-limit';
 
 /**
  * POST /api/chat — the prospect page's assistant (spec §18).
@@ -94,11 +88,8 @@ export async function POST(request: Request) {
 
   if (!isValidCode(code)) return miss();
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('chat', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const limit = await checkRateLimit('chat', ip);
+  if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
 

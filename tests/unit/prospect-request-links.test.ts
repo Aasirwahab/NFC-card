@@ -44,6 +44,12 @@ describe('consent-bound request reply links', () => {
     });
   });
 
+  it('lets a call go to any phone number', () => {
+    expect(requestReplyLink({ ...input, channel: 'call', contact: '020 7946 0123' })?.href).toBe(
+      'tel:+442079460123',
+    );
+  });
+
   it.each(['call', 'text', 'whatsapp'] as const)(
     'refuses hostile or non-UK mobile recipients for %s',
     (channel) => {
@@ -53,8 +59,7 @@ describe('consent-bound request reply links', () => {
         '+447700900123\r\n',
         '+447700900123;123',
         '+447700900123,123',
-        '+14155552671',
-        '020 7946 0123',
+        ...(channel === 'call' ? [] : ['+14155552671', '020 7946 0123']),
         'tom@example.com',
         'javascript:alert(1)',
       ]) {

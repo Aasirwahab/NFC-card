@@ -59,7 +59,6 @@ vi.mock('@/lib/security/rate-limit', () => ({
   addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
-  peekRateLimit: async () => true,
 }));
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
@@ -431,7 +430,7 @@ describe('Phone Card browser access', () => {
   });
 
   it('blocks the brief, contact, status, chat, clicks and removal without the scan credential', async () => {
-    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing', otherBrowser: true });
     expect(await contactForCode(CODE)).toBeNull();
     expect((await status(new Request('https://example.com'), params)).status).toBe(404);
     expect((await ask()).status).toBe(404);
@@ -446,7 +445,7 @@ describe('Phone Card browser access', () => {
 
   it('opens the brief only in the browser with the credential for this session', async () => {
     state.screenCookie = 'b'.repeat(64);
-    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing', otherBrowser: true });
     state.screenCookie = 'a'.repeat(64);
     expect(await resolveCode(CODE, null)).toMatchObject({
       audience: 'prospect',

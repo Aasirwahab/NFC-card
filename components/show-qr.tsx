@@ -74,7 +74,19 @@ export function ShowQr() {
     try {
       // Closing during issuance must retire the code that is still on its way.
       const current = (await issuing.current?.catch(() => null)) ?? lastIssued.current;
-      if (current && !sessionId) await apiSend(`/api/cards/screen/${current.code}`, 'DELETE');
+      if (current && !sessionId) {
+        // A prospect may be mid-scan: look first, and only void a card nobody has bound.
+        const url = `/api/cards/screen/${current.code}`;
+        const scanned = async () => {
+          const result = await apiGet<ScreenQrStatus>(url);
+          if (result.status !== 'scanned') return false;
+          setSessionId(result.sessionId);
+          return true;
+        };
+        if (await scanned()) return;
+        const voided = await apiSend<{ closed: boolean }>(url, 'DELETE');
+        if (!voided.closed && (await scanned())) return;
+      }
       lastIssued.current = null;
       setOpen(false);
       router.refresh();
