@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A chainable stand-in for the Supabase query builder: every table resolves to its
@@ -47,7 +48,9 @@ vi.mock('@/lib/email/mailer', () => ({
 }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 (iPhone)' }),
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({
+    get: (name: string) => (name === 'prospect_answers' ? { value: 'c'.repeat(64) } : undefined),
+  }),
 }));
 vi.mock('@/lib/security/rate-limit', () => ({
   readStrikes: async () => 0,
@@ -84,6 +87,7 @@ const ok = (data: unknown, extra: Partial<Result> = {}): Result => ({
 const failed: Result = { data: null, error: blip };
 const CARD = { id: 'c1', user_id: 'u', status: 'assigned', written_at: null, verified_at: null };
 const SESSION = {
+  prospect_answer_token_hash: createHash('sha256').update('c'.repeat(64)).digest('hex'),
   id: 's1',
   user_id: 'u',
   event_id: 'e',

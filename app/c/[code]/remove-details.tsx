@@ -31,9 +31,7 @@ export function RemoveDetails({ code }: { code: string }) {
   if (step === 'confirm' || step === 'busy' || step === 'error') {
     return (
       <div className="mt-4 text-[13px]">
-        <p className="text-ink-2">
-          Delete everything the person you met saved about you? This cannot be undone.
-        </p>
+        <p className="text-ink-2">Remove my details? This can&rsquo;t be undone.</p>
         {step === 'error' ? (
           <p role="alert" className="text-crit mt-1">
             That did not work. Try again, or email us from the Privacy page.
