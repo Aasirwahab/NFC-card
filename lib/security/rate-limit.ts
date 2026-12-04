@@ -26,6 +26,8 @@ const redis =
 const LIMITS = {
   /** GET /c/[code] */
   landing: { tokens: 30, window: '1 m' },
+  /** GET /c/[code]/scan, before the browser loads the landing page. */
+  screenScan: { tokens: 30, window: '1 m' },
   /** GET /c/[code] that resolves to nothing. Tighter, because this is enumeration. */
   landingMiss: { tokens: 10, window: '1 m' },
   /** POST /api/chat */

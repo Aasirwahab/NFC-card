@@ -188,3 +188,47 @@ function listPhrase(items: string[]): string {
 export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
+
+/**
+ * Display-time guard: a stored note can say "pick a time below" after the rep's booking
+ * link went away. With no Book action on the page, point at the save-contact one instead.
+ * The stored text is never changed.
+ */
+export function withoutBookingPromise(text: string, hasBooking: boolean): string {
+  if (hasBooking) return text;
+  return text.replace(
+    /\b(pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(time|slot|call|meeting)(?:\s+that\s+suits\s+you)?\s+below\b/gi,
+    (match) =>
+      match[0] === match[0]!.toUpperCase() ? 'Save my contact below' : 'save my contact below',
+  );
+}
+
+/**
+ * The note as display paragraphs: a trailing "— Sam" sign-off split off, and one long
+ * paragraph broken at a sentence boundary near its middle, so it reads as two short ones.
+ * Display only; the stored text is untouched.
+ */
+export function pitchParagraphs(text: string): { body: string[]; signOff: string | null } {
+  let body = text.trim();
+  const sign = /(?:^|\n)\s*([—–-]\s[^\n]+)$/.exec(body);
+  const signOff = sign ? sign[1]!.trim() : null;
+  if (sign) body = body.slice(0, sign.index).trim();
+  let paragraphs = body
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length === 1) {
+    const sentences = paragraphs[0]!
+      .match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)
+      ?.map((s) => s.trim());
+    if (sentences && sentences.length >= 4) {
+      // Break where the first part first reaches half the text.
+      const half = paragraphs[0]!.length / 2;
+      let cut = 0;
+      let length = 0;
+      while (cut < sentences.length - 1 && length < half) length += sentences[cut++]!.length + 1;
+      paragraphs = [sentences.slice(0, cut).join(' '), sentences.slice(cut).join(' ')];
+    }
+  }
+  return { body: paragraphs, signOff };
+}

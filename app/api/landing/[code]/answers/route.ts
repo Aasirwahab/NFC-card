@@ -5,6 +5,7 @@ import {
   contactToken,
   contactTokenHash,
   noStore,
+  prospectAnswerHash,
   prospectContactAccess,
   queueContactAlert,
 } from '@/lib/landing/contact';
@@ -24,7 +25,7 @@ async function answers(request: Request, context: Context, write: boolean) {
   const { session, rep, code } = resolved;
   if (!rep.contactForm.enabled) return fail('not_ready', 409);
 
-  const hash = contactTokenHash(cookieStore.get('prospect_answers')?.value);
+  const hash = prospectAnswerHash(code, resolved.screenQr ? session.id : undefined, cookieStore);
   if (!write && !hash) return json({ saved: false }, noStore);
   const { data: current, error } = await db
     .from('sessions')
@@ -38,6 +39,7 @@ async function answers(request: Request, context: Context, write: boolean) {
   const owner = Boolean(hash && hash === current.prospect_answer_token_hash);
   if (!write) return json({ saved: owner && Boolean(current.prospect_consent_at) }, noStore);
 
+  if (resolved.screenQr && current.prospect_consent_at) return fail('answers_changed', 409);
   if (current.prospect_answer_token_hash && !owner) return fail('answers_given', 409);
   if (!request.headers.get('content-type')?.startsWith('application/json'))
     return fail('invalid_request', 400);
@@ -48,7 +50,7 @@ async function answers(request: Request, context: Context, write: boolean) {
   if (!validated.success) return fail('invalid_request', 400);
 
   const contact = normaliseProspectContact(parsed.data.contact)!;
-  const token = owner ? null : contactToken();
+  const token = owner || resolved.screenQr ? null : contactToken();
   let query = db
     .from('sessions')
     .update({
@@ -67,6 +69,7 @@ async function answers(request: Request, context: Context, write: boolean) {
     hash && owner
       ? query.eq('prospect_answer_token_hash', hash)
       : query.is('prospect_answer_token_hash', null);
+  if (resolved.screenQr) query = query.is('prospect_consent_at', null);
   const { data: saved, error: saveError } = await query.select('id').maybeSingle();
   if (saveError) return fail('unavailable', 503);
   if (!saved) return fail('answers_changed', 409);

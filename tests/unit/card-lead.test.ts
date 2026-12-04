@@ -20,11 +20,16 @@ const state = vi.hoisted(() => ({
   limits: [] as string[],
   rep: null as { userId: string } | null,
   staff: null as object | null,
+  screenCookie: undefined as string | undefined,
+  filters: [] as [string, unknown][],
 }));
 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 iPhone' }),
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({
+    get: (name: string) =>
+      name.startsWith('phone_card_ABCDEFGH_') ? { value: state.screenCookie } : undefined,
+  }),
 }));
 vi.mock('next/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/server')>()),
@@ -34,7 +39,10 @@ vi.mock('next/server', async (importOriginal) => ({
 }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => state.rep }));
 vi.mock('@/lib/env', () => ({
-  env: { CHAT_ENABLED: true, NEXT_PUBLIC_APP_URL: 'https://app.example' },
+  env: {
+    CHAT_ENABLED: true,
+    NEXT_PUBLIC_APP_URL: 'https://app.example',
+  },
 }));
 vi.mock('@/lib/security/once', () => ({ claimOnce: async () => true }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => state.staff }));
@@ -73,17 +81,39 @@ vi.mock('@/lib/db/service', () => ({
                 ? { company_name: 'TMA', website: null }
                 : null;
       const q: Record<string, unknown> = {};
-      for (const m of ['select', 'eq', 'order', 'limit']) q[m] = () => q;
+      for (const m of ['select', 'order', 'limit']) q[m] = () => q;
+      q.eq = (key: string, value: unknown) => {
+        state.filters.push([key, value]);
+        return q;
+      };
       q.maybeSingle = async () => ({ data, error: null });
       q.insert = async (row: Row) => {
         state.writes.push({ table, op: 'insert', row });
         return { error: null };
       };
       q.update = (row: Row) => {
-        state.writes.push({ table, op: 'update', row });
         const u: Record<string, unknown> = {};
-        u.eq = () => u;
-        u.then = (resolve: (v: unknown) => void) => resolve({ error: null });
+        let matches = Boolean(data);
+        u.eq = (key: string, value: unknown) => {
+          state.filters.push([key, value]);
+          if (key !== 'status' || data?.status !== undefined) matches &&= data?.[key] === value;
+          return u;
+        };
+        u.is = (key: string, value: unknown) => {
+          matches &&= (data?.[key] ?? null) === value;
+          return u;
+        };
+        u.not = (key: string, _op: string, value: unknown) => {
+          matches &&= (data?.[key] ?? null) !== value;
+          return u;
+        };
+        u.select = () => u;
+        u.maybeSingle = async () => {
+          if (!matches || !data) return { data: null, error: null };
+          state.writes.push({ table, op: 'update', row });
+          Object.assign(data, row);
+          return { data, error: null };
+        };
         return u;
       };
       return q;
@@ -91,6 +121,8 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
+import { screenSessionId } from '@/lib/cards/screen-access';
+import { GET as readAnswers, POST as answer } from '@/app/api/landing/[code]/answers/route';
 import { POST as share } from '@/app/api/landing/[code]/share/route';
 import CardPage from '@/app/c/[code]/page';
 import { OwnerCard } from '@/app/c/[code]/owner-card';
@@ -136,6 +168,8 @@ beforeEach(() => {
   state.limits = [];
   state.rep = null;
   state.staff = null;
+  state.screenCookie = undefined;
+  state.filters = [];
   state.kick.mockResolvedValue({});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -399,5 +433,83 @@ describe('the owner’s alert', () => {
       expect(r.sent).toEqual([]);
       expect(r.marked).toEqual([]);
     }
+  });
+});
+
+describe('sharing from a bound Phone Card', () => {
+  const token = 'a'.repeat(64);
+  const id = screenSessionId(CODE, token);
+
+  beforeEach(() => {
+    state.card = { ...card, status: 'assigned', screen_issued_at: '2026-12-04T09:00:00Z' };
+    state.session = {
+      id,
+      user_id: OWNER,
+      status: 'active',
+      details_completed_at: null,
+      details_revision: 0,
+    };
+  });
+
+  it('saves the submitted fields to the active session instead of creating a card lead', async () => {
+    state.screenCookie = token;
+    const res = await post({ ...body, company: 'BuildRite', phone: '07700900123', note: 'Quotes' });
+    expect(res.status).toBe(200);
+    expect(state.writes).toContainEqual({
+      table: 'sessions',
+      op: 'update',
+      row: expect.objectContaining({
+        prospect_submitted_email: 'tom@buildrite.co.uk',
+        prospect_submitted_phone: '+447700900123',
+        prospect_consent_at: expect.any(String),
+        prospect_form_answers: [
+          { label: 'Name', value: 'Tom Hargreaves' },
+          { label: 'Company', value: 'BuildRite' },
+          { label: 'Note', value: 'Quotes' },
+        ],
+      }),
+    });
+    expect(state.filters).toEqual(
+      expect.arrayContaining([
+        ['id', id],
+        ['user_id', OWNER],
+        ['status', 'active'],
+      ]),
+    );
+    expect(state.rpc).not.toHaveBeenCalledWith('save_card_lead', expect.anything());
+  });
+
+  const requestAnswer = () =>
+    answer(
+      new Request('https://example.com/answers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contact: 'other@example.com', answers: {}, consent: true }),
+      }),
+      params,
+    );
+
+  it('recognises a portfolio submission after the brief opens and preserves it on a second submit', async () => {
+    state.screenCookie = token;
+    expect((await post()).status).toBe(200);
+    state.session!.details_completed_at = '2026-12-04T12:00:00Z';
+    const saved = await readAnswers(new Request('https://example.com/answers'), params);
+    expect(await saved.json()).toEqual({ saved: true });
+    expect((await requestAnswer()).status).toBe(409);
+    expect(state.session?.prospect_submitted_email).toBe('tom@buildrite.co.uk');
+  });
+
+  it('keeps the brief submission if a stale portfolio form submits afterwards', async () => {
+    state.screenCookie = token;
+    state.session!.details_completed_at = '2026-12-04T12:00:00Z';
+    expect((await requestAnswer()).status).toBe(200);
+    expect((await post()).status).toBe(409);
+    expect(state.session?.prospect_submitted_email).toBe('other@example.com');
+  });
+
+  it('rejects a browser that only has the photographed code', async () => {
+    expect((await post()).status).toBe(404);
+    expect(state.writes).toEqual([]);
+    expect(state.rpc).not.toHaveBeenCalled();
   });
 });

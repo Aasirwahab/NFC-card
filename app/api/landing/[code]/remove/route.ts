@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
+import { mayOpenCard } from '@/lib/cards/screen-access';
 import { DbReadError, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { isUnverifiedSticker } from '@/lib/domain/render-state';
@@ -37,7 +38,7 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
       'remove card read',
       await db
         .from('cards')
-        .select('id, status, written_at, verified_at')
+        .select('id, status, written_at, verified_at, screen_issued_at')
         .eq('code', code)
         .maybeSingle(),
     );
@@ -60,7 +61,7 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   }
 
   // A written-but-unverified sticker is the neutral page: nothing here, same answer.
-  if (session) {
+  if (card && session && (await mayOpenCard(card, code, session))) {
     const { error } = await db.rpc('delete_session', {
       p_session_id: session.id,
       p_user_id: session.user_id,

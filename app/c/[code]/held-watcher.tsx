@@ -1,34 +1,47 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
 import { apiGet } from '@/lib/http/client';
 
 const POLL_INTERVAL_MS = 10_000;
 const GIVE_UP_MS = 20 * 60_000;
 
 /**
- * The page is on hold until the rep approves it. A prospect who keeps it open
- * sees the approved page appear without reloading. Renders nothing.
+ * Refresh the holding page after approval. On a Phone Card portfolio, offer
+ * the next page without closing a prospect's in-progress details form.
  */
-export function HeldWatcher({ code }: { code: string }) {
+export function HeldWatcher({
+  code,
+  waitingFor = 'held',
+}: {
+  code: string;
+  waitingFor?: 'held' | 'portfolio';
+}) {
   const router = useRouter();
+  const [available, setAvailable] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let checking = false;
     const poll = setInterval(async () => {
-      if (cancelled || document.visibilityState === 'hidden') return;
+      if (cancelled || checking || document.visibilityState === 'hidden') return;
+      checking = true;
       try {
         // Status only: no prospect data crosses this wire.
         const { status } = await apiGet<{ status: string }>(
           `/api/landing/${encodeURIComponent(code)}/status`,
         );
-        if (status !== 'held') {
+        if (!cancelled && status !== waitingFor) {
           clearInterval(poll);
-          router.refresh();
+          if (waitingFor === 'portfolio') setAvailable(true);
+          else router.refresh();
         }
       } catch {
-        // Offline or refused: keep the holding page; nothing to show the prospect.
+        // Offline or refused: leave the current page in place.
+      } finally {
+        checking = false;
       }
     }, POLL_INTERVAL_MS);
     const giveUp = setTimeout(() => clearInterval(poll), GIVE_UP_MS);
@@ -37,7 +50,11 @@ export function HeldWatcher({ code }: { code: string }) {
       clearInterval(poll);
       clearTimeout(giveUp);
     };
-  }, [code, router]);
+  }, [code, router, waitingFor]);
 
-  return null;
+  return available ? (
+    <Button type="button" className="mt-4" onClick={() => router.refresh()}>
+      Open your page
+    </Button>
+  ) : null;
 }

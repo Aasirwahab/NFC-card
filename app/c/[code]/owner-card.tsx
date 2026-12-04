@@ -5,6 +5,7 @@ import { parseBookingUrl } from '@/lib/booking/link';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 import { bookLabel } from '@/lib/landing/cta';
+import { HeldWatcher } from './held-watcher';
 import { LinkedInConnect } from './linkedin-connect';
 import { Footer, Header } from './prospect-view';
 import { SaveContact } from './save-contact';
@@ -92,6 +93,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         )}
 
         <ShareDetails code={code} first={first} />
+        {resolved.screenQr ? <HeldWatcher code={code} waitingFor="portfolio" /> : null}
 
         {company || website ? (
           <section className={styles.ownerSection}>
@@ -123,7 +125,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         ) : null}
       </main>
 
-      <Footer />
+      <Footer removeCode={resolved.screenQr ? code : undefined} />
     </div>
   );
 }

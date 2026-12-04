@@ -1,7 +1,7 @@
 import { fail, json } from '@/lib/api';
 import { normaliseCardLead } from '@/lib/domain/card-lead';
 import { readBytesCapped } from '@/lib/http/body';
-import { cardLeadAccess, saveCardLead } from '@/lib/landing/card-lead';
+import { cardLeadAccess, saveCardLead, saveScreenDetails } from '@/lib/landing/card-lead';
 import { noStore } from '@/lib/landing/contact';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +30,24 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   const lead = normaliseCardLead(parsed);
   if (!lead) return fail('invalid_request', 400);
 
-  const access = await cardLeadAccess((await context.params).code);
-  if (access instanceof Response) return access;
-  const saved = await saveCardLead(access.resolved, lead);
+  const resolved = await cardLeadAccess((await context.params).code);
+  if (resolved instanceof Response) return resolved;
+
+  let saved;
+  if (resolved.audience === 'prospect') {
+    saved = await saveScreenDetails(
+      resolved.code,
+      resolved.session.id,
+      resolved.session.user_id,
+      lead,
+    );
+  } else if (resolved.screenQr) {
+    if (!resolved.sessionId) return fail('not_found', 404);
+    saved = await saveScreenDetails(resolved.code, resolved.sessionId, resolved.ownerId, lead);
+  } else {
+    saved = await saveCardLead(resolved, lead);
+  }
+  if (saved === 'changed') return fail('details_changed', 409);
   if (saved !== 'saved') return fail('unavailable', 503);
   return json({ saved: true }, noStore);
 }

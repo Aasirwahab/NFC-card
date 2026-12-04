@@ -10,10 +10,12 @@ export function LeaveDetails({
   code,
   first,
   config,
+  canEdit = true,
 }: {
   code: string;
   first: string;
   config: ContactForm;
+  canEdit?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
@@ -74,16 +76,18 @@ export function LeaveDetails({
           Leave your details and {first} can follow up with you. Only {first} sees them.
         </p>
       )}
-      <button
-        type="button"
-        className={ui.shareToggle}
-        aria-expanded={open}
-        aria-controls="leave-details-form"
-        disabled={busy}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? 'Close' : saved ? 'Update your details' : `Share your details with ${first}`}
-      </button>
+      {!saved || canEdit ? (
+        <button
+          type="button"
+          className={ui.shareToggle}
+          aria-expanded={open}
+          aria-controls="leave-details-form"
+          disabled={busy}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Close' : saved ? 'Update your details' : `Share your details with ${first}`}
+        </button>
+      ) : null}
       <form
         id="leave-details-form"
         hidden={!open}

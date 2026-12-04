@@ -11,18 +11,23 @@ import { CARD_LEAD_CONSENT_VERSION, type CardLead } from '@/lib/domain/card-lead
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
+import { prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
 import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
 
 export type OwnerResolved = Extract<Resolved, { audience: 'owner' }>;
+type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
 
 /**
  * Who may leave details on a card's portfolio. The body has already been validated, so
  * junk never spends a limiter. The visitor's own bucket (per IP) is spent first; the
  * per-card bucket only after the code is confirmed to show a portfolio, so requests
  * for the wrong code or the wrong kind of card can never lock a booth card.
- * A card with a live brief takes its details through /answers instead.
+ * A physical card with a live brief takes its details through /answers. The scanner
+ * can finish a Phone Card form if the rep completes the brief while it is open.
  */
-export async function cardLeadAccess(raw: string): Promise<Response | { resolved: OwnerResolved }> {
+export async function cardLeadAccess(
+  raw: string,
+): Promise<Response | OwnerResolved | ProspectResolved> {
   const code = normaliseCode(raw);
   const ip = clientIp(await headers());
   const miss = async () => {
@@ -41,12 +46,14 @@ export async function cardLeadAccess(raw: string): Promise<Response | { resolved
   const resolved = await resolveCode(code, rep?.userId ?? null);
   if (resolved.audience === 'unavailable') return fail('unavailable', 503);
   if (resolved.audience === 'rep') return fail('owner_preview', 403);
-  if (resolved.audience !== 'owner') return miss();
-  if (cookieStore.get(REP_DEVICE_COOKIE)?.value === resolved.ownerId || (rep && (await getStaff())))
+  if (resolved.audience !== 'owner' && !(resolved.audience === 'prospect' && resolved.screenQr))
+    return miss();
+  const ownerId = resolved.audience === 'owner' ? resolved.ownerId : resolved.session.user_id;
+  if (cookieStore.get(REP_DEVICE_COOKIE)?.value === ownerId || (rep && (await getStaff())))
     return fail('owner_preview', 403);
   if (!(await checkRateLimit('cardLeadCard', `card:${code}`)).allowed)
     return fail('rate_limited', 429);
-  return { resolved };
+  return resolved;
 }
 
 /**
@@ -82,5 +89,38 @@ export async function saveCardLead(
       }
     });
   }
+  return 'saved';
+}
+
+/** Keep the prospect's submission alongside the rep's own notes and contact fields. */
+export async function saveScreenDetails(
+  code: string,
+  sessionId: string,
+  ownerId: string,
+  lead: CardLead,
+): Promise<'saved' | 'changed' | 'unavailable'> {
+  const answers = [
+    { label: 'Name', value: lead.name },
+    ...(lead.company ? [{ label: 'Company', value: lead.company }] : []),
+    ...(lead.note ? [{ label: 'Note', value: lead.note }] : []),
+  ];
+  const { data, error } = await serviceClient()
+    .from('sessions')
+    .update({
+      prospect_answer_token_hash: prospectAnswerHash(code, sessionId, await cookies()),
+      prospect_submitted_email: lead.email,
+      prospect_submitted_phone: lead.phone,
+      prospect_form_answers: answers,
+      prospect_consent_at: new Date().toISOString(),
+    })
+    .eq('id', sessionId)
+    .eq('user_id', ownerId)
+    .eq('status', 'active')
+    .is('prospect_consent_at', null)
+    .select('id')
+    .maybeSingle();
+  if (error) return 'unavailable';
+  if (!data) return 'changed';
+  await queueContactAlert(sessionId, ownerId);
   return 'saved';
 }
