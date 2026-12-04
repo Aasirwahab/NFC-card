@@ -6,28 +6,58 @@ import { serviceClient } from '@/lib/db/service';
  *
  * Used by the CI smoke step and by uptime monitoring. It reports on Redis but
  * never fails because of it: Redis fails open by design, so a Redis outage is a
- * degraded system, not a dead one (§24.3).
+ * degraded system, not a dead one (§24.3). A queue whose oldest due job has waited
+ * longer than QUEUE_STALE_MINUTES is unhealthy: the kick and the cron sweep are both
+ * failing, and no lead is being processed.
  */
 export const dynamic = 'force-dynamic';
 
+const QUEUE_STALE_MINUTES = 10;
+
+// Anonymous callers share one answer for a few seconds, so health is not a cheap DB hammer.
+const CACHE_MS = 5_000;
+let cached: { at: number; body: object; status: number } | null = null;
+
 export async function GET() {
-  const checks: Record<string, 'ok' | 'degraded' | 'down'> = {};
+  if (cached && Date.now() - cached.at < CACHE_MS) {
+    return NextResponse.json(cached.body, {
+      status: cached.status,
+      headers: { 'cache-control': 'no-store' },
+    });
+  }
+  const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale'> = {};
+  let reason: string | undefined;
 
   try {
-    // The cheapest query that proves the connection and the schema both exist.
-    const { error } = await serviceClient().from('cards').select('id').limit(1);
-    checks.database = error ? 'down' : 'ok';
+    // One query proves the connection, the schema and the queue: the oldest job that
+    // is due to run (run_after, so a backed-off retry is not "stale").
+    const { data, error } = await serviceClient()
+      .from('jobs')
+      .select('run_after')
+      .eq('status', 'queued')
+      .order('run_after', { ascending: true })
+      .limit(1);
+    if (error) throw error;
+    checks.database = 'ok';
+    const oldest = data?.[0]?.run_after;
+    const ageMinutes = oldest ? (Date.now() - new Date(oldest).getTime()) / 60_000 : 0;
+    checks.queue = ageMinutes > QUEUE_STALE_MINUTES ? 'stale' : 'ok';
+    if (checks.queue === 'stale') {
+      reason = `oldest queued job is ${Math.floor(ageMinutes)} minutes old (limit ${QUEUE_STALE_MINUTES})`;
+    }
   } catch {
     checks.database = 'down';
+    reason = 'database unreachable';
   }
 
   checks.redis =
     process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
 
-  const healthy = checks.database === 'ok';
+  const healthy = checks.database === 'ok' && checks.queue === 'ok';
+  const body = { status: healthy ? 'ok' : 'unhealthy', checks, ...(reason ? { reason } : {}) };
+  const status = healthy ? 200 : 503;
+  cached = { at: Date.now(), body, status };
 
-  return NextResponse.json(
-    { status: healthy ? 'ok' : 'unhealthy', checks },
-    { status: healthy ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-  );
+  // TODO(T-020): alert channel
+  return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
