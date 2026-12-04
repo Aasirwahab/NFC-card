@@ -149,3 +149,49 @@ export function clientIp(headers: Headers): string {
   const first = forwarded?.split(',')[0]?.trim();
   return first || headers.get('x-real-ip') || 'unknown';
 }
+
+/**
+ * Chat strike counters (prompt-injection lockout). A strike is a pre-filter hit, a model
+ * `injection` outcome or a prompt-leak replacement. Fixed counters with an expiry, kept
+ * apart from the sliding-window limiters. Both fail open like the limiters: with Redis
+ * down every count reads 0 and the other guardrail layers still apply.
+ */
+const STRIKE_PREFIX = 'taplead:chat:strike:';
+
+export async function readStrikes(key: string): Promise<number> {
+  if (!redis) return 0;
+  try {
+    return Number((await redis.get<number>(`${STRIKE_PREFIX}${key}`)) ?? 0) || 0;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'chat_strikes_unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return 0;
+  }
+}
+
+/** Adds a strike and returns the new count (0 when the counter is unavailable). */
+export async function addStrike(key: string, ttlSeconds: number): Promise<number> {
+  if (!redis) return 0;
+  try {
+    const redisKey = `${STRIKE_PREFIX}${key}`;
+    // One round trip: a key can never be left without an expiry.
+    const [count] = await redis
+      .multi()
+      .incr(redisKey)
+      .expire(redisKey, ttlSeconds, 'NX')
+      .exec<[number, number]>();
+    return count;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'chat_strikes_unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return 0;
+  }
+}

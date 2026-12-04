@@ -48,6 +48,8 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => undefined }),
 }));
 vi.mock('@/lib/security/rate-limit', () => ({
+  readStrikes: async () => 0,
+  addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async (name: string) => {
     if (name === 'landingMiss') miss();

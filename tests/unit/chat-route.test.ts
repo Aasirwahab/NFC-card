@@ -30,6 +30,8 @@ vi.mock('@/lib/db/service', () => ({
 }));
 vi.mock('@/lib/env', () => ({ env: { CHAT_ENABLED: true } }));
 vi.mock('@/lib/security/rate-limit', () => ({
+  readStrikes: async () => 0,
+  addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
   peekRateLimit: async () => true,
