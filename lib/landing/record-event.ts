@@ -1,6 +1,7 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
+import { pageGate } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -40,21 +41,16 @@ export async function recordLandingEvent(raw: string, type: LandingEventType): P
 
   if (isNonHumanAgent(requestHeaders.get('user-agent'))) return done();
 
-  const db = serviceClient();
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-  const { data: session } = card
-    ? await db
-        .from('sessions')
-        .select('id, user_id')
-        .eq('card_id', card.id)
-        .eq('status', 'active')
-        .maybeSingle()
-    : { data: null };
-
-  if (!session) {
-    await checkRateLimit('landingMiss', ip);
+  // Only a click the page could have offered counts: Book needs the full brief, and
+  // LinkedIn is also offered on the holding page. Anything else is a silent miss.
+  const gate = await pageGate(code);
+  const offered = gate.kind === 'ready' || (gate.kind === 'held' && type === 'linkedin_opened');
+  if (!offered) {
+    if (gate.kind !== 'held') await checkRateLimit('landingMiss', ip);
     return done();
   }
+  const { session } = gate;
+  const db = serviceClient();
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
   if (

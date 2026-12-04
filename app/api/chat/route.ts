@@ -16,6 +16,7 @@ import {
   type ModelReply,
   smallTalkReply,
 } from '@/lib/chat/assistant';
+import { pageGate } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -32,6 +33,8 @@ import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-lim
  *
  *   200 { reply, remaining, outcome?, actionId? }            an answer, or the static cap message
  *   400 invalid_request                 404 not_found (says nothing about the code)
+
+ *   409 not_ready                       the page is held for the rep's review (no model call, no claim)
  *   403 owner_preview                   the rep's own preview never spends a question
  *   429 rate_limited                    502 chat_unavailable (the claim is handed back)
  *   503 chat_disabled                   the kill switch (§18.2)
@@ -78,16 +81,13 @@ export async function POST(request: Request) {
 
   const db = serviceClient();
 
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-  if (!card) return miss();
-
-  const { data: session } = await db
-    .from('sessions')
-    .select('id, user_id, chat_response_count')
-    .eq('card_id', card.id)
-    .eq('status', 'active')
-    .maybeSingle();
-  if (!session) return miss();
+  // Answer only when the page itself would show the full brief: a written-but-unverified
+  // sticker, a card without details and a held page all get the page's own "not ready"
+  // answer, before any claim on the five-question budget or any model call.
+  const gate = await pageGate(code);
+  if (gate.kind === 'held') return fail('not_ready', 409);
+  if (gate.kind !== 'ready') return miss();
+  const { session } = gate;
 
   // The rep previewing their own page must not spend the prospect's questions —
   // signed in, or recognised by the rep-device cookie after the session expired.

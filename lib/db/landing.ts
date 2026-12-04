@@ -1,6 +1,11 @@
 import 'server-only';
 import { decideAudience } from '@/lib/domain/audience';
-import { heldForReview, viewForSession, type ProspectView } from '@/lib/domain/render-state';
+import {
+  isHeld,
+  isUnverifiedSticker,
+  viewForSession,
+  type ProspectView,
+} from '@/lib/domain/render-state';
 import type { ContactCard } from '@/lib/domain/vcard';
 import { publicEventName, templatePitch } from '@/lib/domain/pitch';
 import { parseBookingUrl } from '@/lib/booking/link';
@@ -185,7 +190,7 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
   // A sticker that has been written but not yet checked is still on the desk.
   // Whoever taps it (a staff phone that is not signed in, say) must not claim the
   // card or file a lead, so it shows the neutral page and records nothing.
-  if (card && card.status === 'available' && card.written_at && !card.verified_at) {
+  if (isUnverifiedSticker(card)) {
     return { audience: 'unavailable' };
   }
 
@@ -250,6 +255,56 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
   return prospectView(code, session);
 }
 
+/**
+ * Whether the prospect page would show this card's FULL page right now, for the
+ * routes that hang off the page (chat, clicks, status, removal). It applies the
+ * same predicates `resolveCode` does, so they cannot drift:
+ *
+ *   missing ...... no card, or a lookup failure (a plain miss for the caller)
+ *   unverified ... written but not checked: the neutral page
+ *   no_session ... a card with no live prospect: the rep's portfolio
+ *   no_details ... a live session with no details yet: the portfolio
+ *   unavailable .. the rep has no profile: the neutral page
+ *   held ......... holding page while the rep reviews
+ *   ready ........ the brief itself
+ */
+export type PageGate =
+  | { kind: 'missing' | 'unverified' | 'no_session' | 'unavailable' }
+  | { kind: 'no_details' | 'held' | 'ready'; session: ProspectSession };
+
+export async function pageGate(code: string): Promise<PageGate> {
+  const db = serviceClient();
+
+  const { data: card, error } = await db
+    .from('cards')
+    .select('id, user_id, status, written_at, verified_at')
+    .eq('code', code)
+    .maybeSingle();
+  if (error) return { kind: 'unavailable' };
+  if (!card) return { kind: 'missing' };
+  if (isUnverifiedSticker(card)) return { kind: 'unverified' };
+
+  const { data: session } = await db
+    .from('sessions')
+    .select(PROSPECT_SESSION_COLUMNS)
+    .eq('card_id', card.id)
+    .eq('status', 'active')
+    .maybeSingle<ProspectSession>();
+  if (!session) return { kind: 'no_session' };
+  if (!session.details_completed_at) return { kind: 'no_details', session };
+
+  const { data: profile } = await db
+    .from('profiles')
+    .select('review_before_live')
+    .eq('id', session.user_id)
+    .maybeSingle();
+  if (!profile) return { kind: 'unavailable' };
+
+  return isHeld(profile.review_before_live, session)
+    ? { kind: 'held', session }
+    : { kind: 'ready', session };
+}
+
 export type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
 
 /**
@@ -274,8 +329,7 @@ async function prospectView(
   // render something broken, treat it as a miss.
   if (!face) return { audience: 'unavailable' };
 
-  const held =
-    !forRep && !session.rep_pitch?.trim() && heldForReview(face.rep.reviewBeforeLive, session);
+  const held = !forRep && isHeld(face.rep.reviewBeforeLive, session);
 
   return {
     audience: 'prospect',
@@ -394,17 +448,21 @@ export async function previewForRep(
  * The rep behind a card, for "Save the rep's contact". Only the REP's own details
  * are read — the vCard route never touches the prospect's (§ Phase 5).
  *
- * Same visibility as the page: a card with no live session is a miss.
+ * Same visibility as the page: an unverified (written, not checked) sticker returns
+ * null. A verified card with no live session serves the rep's contact, without the
+ * event note.
  */
 export async function contactForCode(code: string): Promise<ContactCard | null> {
   const db = serviceClient();
 
   const { data: card } = await db
     .from('cards')
-    .select('id, user_id')
+    .select('id, user_id, status, written_at, verified_at')
     .eq('code', code)
     .maybeSingle();
   if (!card) return null;
+  // The page shows the neutral page for a written-but-unverified sticker; so does this.
+  if (isUnverifiedSticker(card)) return null;
 
   const { data: live } = await db
     .from('sessions')

@@ -1,7 +1,7 @@
 import { cookies, headers } from 'next/headers';
 import { z } from 'zod';
 import { fail, json, readJson } from '@/lib/api';
-import { resolveCode, shownPitch } from '@/lib/db/landing';
+import { pageGate, resolveCode, shownPitch } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -61,6 +61,13 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     peekRateLimit('landingMiss', ip),
   ]);
   if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+
+  // The page's own gate first: a held page is not_ready; unverified, no details and no
+  // session are plain misses. Only a real outage (or a rep with no profile) is a 503.
+  const gate = await pageGate(code);
+  if (gate.kind === 'unavailable') return fail('email_unavailable', 503);
+  if (gate.kind === 'held') return fail('not_ready', 409);
+  if (gate.kind !== 'ready') return miss();
 
   // As an anonymous visitor: the owner must not reach the prospect branch.
   const resolved = await resolveCode(code, null);

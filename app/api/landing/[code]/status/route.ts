@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
-import { serviceClient } from '@/lib/db/service';
-import { heldForReview } from '@/lib/domain/render-state';
+import { pageGate } from '@/lib/db/landing';
 import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
 
 /**
@@ -68,30 +67,12 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
 
   if (!isValidCode(code)) return miss();
 
-  const db = serviceClient();
-
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-  if (!card) return miss();
-
-  const { data: session } = await db
-    .from('sessions')
-    .select('enrichment_status, rep_pitch, details_revision, pitch_approved_revision, user_id')
-    .eq('card_id', card.id)
-    .eq('status', 'active')
-    .maybeSingle();
-
-  if (!session) return miss();
-
-  const { data: owner } = await db
-    .from('profiles')
-    .select('review_before_live')
-    .eq('id', session.user_id)
-    .maybeSingle();
-  const held =
-    !session.rep_pitch?.trim() && heldForReview(owner?.review_before_live ?? false, session);
+  // The page's own gate: only a held or ready page has a status to report.
+  const gate = await pageGate(code);
+  if (gate.kind !== 'held' && gate.kind !== 'ready') return miss();
 
   return NextResponse.json(
-    { status: held ? 'held' : publicStatus(session.enrichment_status) },
+    { status: gate.kind === 'held' ? 'held' : publicStatus(gate.session.enrichment_status) },
     { headers: { 'cache-control': 'no-store' } },
   );
 }

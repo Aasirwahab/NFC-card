@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
+import { isUnverifiedSticker } from '@/lib/domain/render-state';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
@@ -27,9 +28,14 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
+  const { data: card } = await db
+    .from('cards')
+    .select('id, status, written_at, verified_at')
+    .eq('code', code)
+    .maybeSingle();
 
-  if (card) {
+  // A written-but-unverified sticker is the neutral page: nothing here, same answer.
+  if (card && !isUnverifiedSticker(card)) {
     const { data: session } = await db
       .from('sessions')
       .select('id, user_id')
