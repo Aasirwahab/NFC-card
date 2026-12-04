@@ -414,12 +414,26 @@ export function redactNames(
     .filter((n) => !unspaced(n))
     .map((n) => normaliseName(n)[0])
     .filter((w): w is string => Boolean(w && w.length >= 2));
-  const each = everyWord
-    .flatMap((n) => normaliseName(flat(n)))
-    .filter((w) => w.length >= 2 && !unspaced(w));
+  // "Li, Wei" (family name first, a comma) is a name, not a name plus credentials: every word goes.
+  // A Thai name is written first name, space, family name, and each part is blanked on its own.
+  const CREDENTIAL = new Set(['cpa', 'jr', 'sr', 'md', 'esq', 'ii', 'iii', 'pe']);
+  const reversed = names
+    .filter((n) => /^[^,\s]{2,40},\s*[^,]{2,40}$/.test(n.trim()) && !unspaced(n.split(',')[0]!))
+    .flatMap((n) => n.split(',').flatMap((part) => normaliseName(part)))
+    .filter((w) => !CREDENTIAL.has(w));
+  const thai = names
+    .filter((n) => /\p{Script=Thai}/u.test(n) && /\s/.test(n.trim()))
+    .flatMap((n) => n.split(/[\s,]+/));
+  const each = [...everyWord.flatMap((n) => normaliseName(flat(n))), ...reversed].filter(
+    (w) => w.length >= 2 && !unspaced(w),
+  );
   let out = text;
   for (const phrase of [...new Set(phrases)].sort((a, b) => b.length - a.length)) {
     out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');
+  }
+  // Thai has no letter boundaries to test, so its name parts are blanked wherever they stand.
+  for (const part of new Set(thai.filter((w) => w.length >= 2))) {
+    out = out.replace(new RegExp(escapeRe(part), 'giu'), 'PERSON');
   }
   for (const first of new Set([...firsts, ...each])) {
     // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through,

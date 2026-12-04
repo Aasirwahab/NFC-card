@@ -65,6 +65,15 @@ describe('createJev', () => {
     );
   });
 
+  it('reads digits in any script, and emails with international domains', () => {
+    expect(scrubPersonalFields('call ٠١٢٣٤٥٦٧٨٩ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('call ०१२३४५६७८९ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('call ０１２３４５６７８９ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('mail müller@bücher.de or a@例え.日本 or b@x.xn--p1ai ok')).toBe(
+      'mail [contact removed] or [contact removed] or [contact removed] ok',
+    );
+  });
+
   it('cuts emails and phone numbers out of what it sends, instead of failing', async () => {
     expect(scrubPersonalFields('mail sarah@whitlock.example or call +49 89 1234 5678 today')).toBe(
       'mail [contact removed] or call [contact removed] today',

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JevClient } from '@/lib/jev/client';
+import { createJev } from '@/lib/jev/client';
 import { findLinkedInProfile, nameRelation, redactNames } from '@/lib/lookup/linkedin';
 import type { SearchFn, SearchResult } from '@/lib/search/types';
 
@@ -428,5 +429,49 @@ describe('romanised names written either way round', () => {
     expect(
       queries.some((q) => q.startsWith('site:linkedin.com/in') && /Wang Xiaoming/.test(q)),
     ).toBe(true);
+  });
+});
+
+describe('what Jev is sent: names and contact details are gone', () => {
+  it('blanks every word of a comma-reversed candidate name', () => {
+    expect(redactNames('Li, Wei is a director at Solis', ['Li, Wei'])).not.toMatch(/Li|Wei/);
+    expect(redactNames('Whitlock Homes, run by Sarah', ['Sarah Whitlock, FRICS'])).toContain(
+      'Whitlock Homes',
+    );
+  });
+
+  it('blanks both parts of a Thai name written with a space', () => {
+    const out = redactNames('คุณสมชายใจดี ผู้อำนวยการ บริษัท Solis', ['สมชาย ใจดี']);
+    expect(out).not.toMatch(/สมชาย|ใจดี/);
+    expect(out).toContain('Solis');
+  });
+
+  it('sends Jev neither the Thai name parts, a reversed name, nor a phone number in any digits', async () => {
+    const sent: string[] = [];
+    await findLinkedInProfile({
+      search: async () => [
+        {
+          url: 'https://www.linkedin.com/in/li-wei',
+          title: 'Li, Wei - Director - Solis | LinkedIn',
+          snippet: 'Li, Wei leads Solis. Call ٠١٢٣٤٥٦٧٨٩ or wei@münchen.example.',
+        },
+      ],
+      // The real client, so what is captured is the text that would leave for the model.
+      jev: createJev(
+        async (body) => {
+          sent.push(String(body.state));
+          return { answers: { answer: { choice: 'same_company', confidence: 0.9 } } };
+        },
+        { model: 'm' },
+      ),
+      name: 'สมชาย ใจดี',
+      altName: 'Li Wei',
+      company: 'Solis',
+    });
+    expect(sent.length).toBeGreaterThan(0);
+    const all = sent.join('\n');
+    expect(all).toContain('Solis');
+    expect(all).not.toMatch(/Wei|Li\b|สมชาย|ใจดี/);
+    expect(all).not.toMatch(/0123456789|٠١٢٣٤٥٦٧٨٩|@/);
   });
 });

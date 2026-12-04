@@ -89,7 +89,7 @@ export function cleanWebsite(value: string | null): string | null {
 }
 
 /** Any script's decimal digits (Arabic-Indic, Persian, Devanagari, fullwidth) as 0-9. */
-function asciiDigits(value: string): string {
+export function asciiDigits(value: string): string {
   return value.replace(/\p{Nd}/gu, (d) => {
     let zero = d.codePointAt(0)!;
     while (/\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--;
