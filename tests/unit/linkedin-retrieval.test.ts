@@ -145,7 +145,7 @@ describe('LinkedIn retrieval fixes', () => {
       name: 'Tom Bexley',
       company: 'Bexley & Sons',
     });
-    expect(found.candidates[0]!.label).toBe('ambiguous');
+    expect(found.candidates[0]!.label).toBe('namesake');
     expect(found.likelyUrl).toBeNull();
   });
 
@@ -193,8 +193,84 @@ describe('names in any script and compound surnames', () => {
   });
 
   it('matches a compound surname written in full on one side only', () => {
-    expect(nameRelation('Maria Garcia Lopez', 'María García')).toBe('same');
-    expect(nameRelation('Maria Garcia', 'María García López')).toBe('same');
+    // At most "close": the shared token might be a middle name.
+    expect(nameRelation('Maria Garcia Lopez', 'María García')).toBe('close');
+    expect(nameRelation('Maria Garcia', 'María García López')).toBe('close');
+    expect(nameRelation('John James Smith', 'John James')).toBe('close');
     expect(nameRelation('Maria Garcia', 'Maria Fernandez')).toBe('different');
+  });
+});
+
+describe('review fixes, round 2', () => {
+  it('never sends a non-Latin first name to the judge', async () => {
+    const seen: string[] = [];
+    const logJudge: JevClient = {
+      yes: async ({ state }) => {
+        seen.push(state);
+        return null;
+      },
+      pick: async ({ state }) => {
+        seen.push(state);
+        return { choice: 'not_stated', probabilities: { same_company: 0.1 } } as never;
+      },
+    };
+    await findLinkedInProfile({
+      search: byShape(
+        [prof('m', 'Мария Иванова | LinkedIn', 'Мария works in sales at Solis.')],
+        [],
+      ),
+      jev: logJudge,
+      name: 'Мария Иванова',
+      company: 'Solis Energy',
+      context: { niche: 'energy' },
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join(' ')).not.toMatch(/Мария/i);
+  });
+
+  it('keeps names in scripts with vowel marks distinct', () => {
+    expect(nameRelation('अमित शर्मा', 'अमीत शर्मा')).not.toBe('same');
+    expect(nameRelation('अमित शर्मा', 'अमित शर्मा')).toBe('same');
+  });
+
+  it('never makes a middle-name overlap Likely', async () => {
+    const found = await findLinkedInProfile({
+      search: byShape([prof('jj', 'John James - Director - Harbour Estates | LinkedIn')], []),
+      jev: judge,
+      name: 'John James Smith',
+      company: 'Harbour Estates',
+    });
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('lets a name match from the looser searches into the pool past many unrelated results', async () => {
+    const noise = Array.from({ length: 20 }, (_, i) =>
+      prof(`n-${i}`, `Other Person ${i} - Analyst - Webvoxel | LinkedIn`),
+    );
+    const found = await findLinkedInProfile({
+      search: byShape(noise.slice(0, 10), noise.slice(10), [
+        prof('zaidh', 'Zaidh Zameer - Founder - Webvoxel | LinkedIn'),
+      ]),
+      jev: judge,
+      name: 'Zaidh Zameer',
+      company: 'Webvoxel',
+    });
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/zaidh');
+  });
+
+  it('does not wait for a slow site: search once the plain one answered', async () => {
+    const slow: SearchFn = async (q) =>
+      q.startsWith('site:')
+        ? new Promise<SearchResult[]>(() => undefined)
+        : [prof('ann', 'Ann Park - Director - Solis Energy | LinkedIn')];
+    const started = Date.now();
+    const found = await findLinkedInProfile({
+      search: slow,
+      jev: judge,
+      name: 'Ann Park',
+      company: 'Solis Energy',
+    });
+    expect(found.likelyUrl).toBe('https://www.linkedin.com/in/ann');
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });
