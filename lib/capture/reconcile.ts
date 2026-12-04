@@ -31,6 +31,14 @@ const fold = (t: string) =>
 
 const LEGAL_SUFFIX = /\s(ltd|limited|llp|llc|inc|plc|corp|co)$/;
 
+const INTERNATIONAL = /^\s*(\+|00)/;
+
+/** A phone number's digits, the "(0)" trunk digit dropped, and a leading 00 read as +. */
+function phoneDigits(v: string): string {
+  const digits = v.replace(/\(0\)/g, '').replace(/\D/g, '');
+  return INTERNATIONAL.test(v) && !v.trim().startsWith('+') ? digits.slice(2) : digits;
+}
+
 /** The form of a value used only to ask "is this the same thing?". */
 export function comparable(field: ReconciledField, value: string): string {
   const v = value.trim();
@@ -38,8 +46,7 @@ export function comparable(field: ReconciledField, value: string): string {
     case 'email':
       return v.toLowerCase();
     case 'phone': {
-      const digits = v.replace(/\D/g, '');
-      return digits.slice(-10); // 07… and +44 7… are the same number; 020… and 030… are not
+      return phoneDigits(v).slice(-10); // 07… and +44 7… are the same number; 020… and 030… are not
     }
     case 'linkedin':
       return v
@@ -69,6 +76,20 @@ export function comparable(field: ReconciledField, value: string): string {
   }
 }
 
+/**
+ * Are these two values the same thing? Two phone numbers that both carry an international
+ * prefix (+ or 00) are compared in full, so +49 30 123456 is not +33 30 123456. Otherwise the
+ * last 10 digits decide, so 07… and +44 7… still match. No libphonenumber. PURE.
+ */
+export function sameValue(field: ReconciledField, a: string, b: string): boolean {
+  const ca = comparable(field, a);
+  if (ca === '' || ca !== comparable(field, b)) return false;
+  if (field === 'phone' && INTERNATIONAL.test(a) && INTERNATIONAL.test(b)) {
+    return phoneDigits(a) === phoneDigits(b);
+  }
+  return true;
+}
+
 export function reconcileCard(current: FormValues, card: ScanFields): Reconciled {
   const out: Reconciled = { fill: {}, matched: [], conflicts: [] };
   for (const field of FIELDS) {
@@ -76,11 +97,7 @@ export function reconcileCard(current: FormValues, card: ScanFields): Reconciled
     if (!fromCard) continue;
     const typed = (current[field] ?? '').trim();
     if (!typed) out.fill[field] = fromCard;
-    else if (
-      comparable(field, typed) !== '' &&
-      comparable(field, typed) === comparable(field, fromCard)
-    )
-      out.matched.push(field);
+    else if (sameValue(field, typed, fromCard)) out.matched.push(field);
     else out.conflicts.push({ field, typed, card: fromCard });
   }
   return out;

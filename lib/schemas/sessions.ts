@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CODE_ALPHABET, CODE_LENGTH } from '@/lib/domain/codes';
+import { linkedinHref } from '@/lib/domain/linkedin';
 import { domainFromWebsite } from '@/lib/enrich/domain';
 
 /**
@@ -109,6 +110,16 @@ const optionalUrl = z
     { message: 'Enter a link, like linkedin.com/in/their-name' },
   );
 
+/** A LinkedIn profile: an https linkedin.com link (any subdomain) to /in/<someone>. Empty is allowed. */
+const optionalLinkedin = optionalUrl.refine(
+  (value) => {
+    if (value === null) return true;
+    if (!linkedinHref(value)) return false;
+    return /^\/in\/[^/]+/i.test(new URL(value).pathname);
+  },
+  { message: 'Enter their LinkedIn profile, like linkedin.com/in/their-name' },
+);
+
 /**
  * The prospect's website as a rep types it: "abc.co.uk", "www.abc.co.uk" or a
  * full URL. Stored as the bare host, which is what the pipeline fetches.
@@ -138,7 +149,7 @@ export const sessionDetailsSchema = z.object({
   prospect_phone: optionalText(40),
   /** Beats the email domain and any guess when deciding what to research. */
   prospect_website: optionalWebsite,
-  linkedin_url: optionalUrl,
+  linkedin_url: optionalLinkedin,
   niche: optionalText(80),
   /** Quick-select problems from the event's niche configuration (§3). */
   problems: z.array(z.string().trim().min(1).max(200)).max(12).default([]),
