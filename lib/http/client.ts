@@ -34,6 +34,10 @@ export class NetworkError extends Error {
 export const SAVE_OFFLINE_MESSAGE =
   "No signal. Your notes are kept on this phone. Tap Save again when you're back online.";
 
+/** A call that ran out of time (rather than failing to connect): the notes are still safe. */
+export const SAVE_SLOW_MESSAGE =
+  'This is taking too long. Your notes are kept on this phone. Try again in a moment.';
+
 export type RequestOptions = {
   /** Give up after this long (the whole call, answer included). */
   timeoutMs?: number;

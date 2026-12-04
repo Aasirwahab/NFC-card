@@ -8,6 +8,9 @@ import { checkRateLimit } from '@/lib/security/rate-limit';
 
 const MAX_BYTES = 1_500_000;
 
+/** The vision model can be slow on a busy day: the phone waits up to 45 s, so the route may run to 60. */
+export const maxDuration = 60;
+
 /**
  * POST /api/capture/card: a photographed business card (JPEG body, resized in the
  * browser) -> proposed form fields. The image goes to the vision model and is never

@@ -1,5 +1,5 @@
 import type { Niche } from '@/lib/db/rep';
-import { NetworkError, SAVE_OFFLINE_MESSAGE } from '@/lib/http/client';
+import { NetworkError, SAVE_OFFLINE_MESSAGE, SAVE_SLOW_MESSAGE } from '@/lib/http/client';
 import { chipProblemsAllAreas, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/capture/chips';
 
 /**
@@ -8,8 +8,9 @@ import { chipProblemsAllAreas, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/ca
  */
 
 /** Longest a save waits for a reply before the rep is told to try again; the card upload may take longer. */
+/** The card reader's server limit is 60 s; its upload waits a little less. */
 export const SAVE_TIMEOUT_MS = 15_000;
-export const CARD_UPLOAD_TIMEOUT_MS = 30_000;
+export const CARD_UPLOAD_TIMEOUT_MS = 45_000;
 
 /**
  * "Saved" holds only while the form still says what was saved. Any edit after a save, a scan
@@ -21,7 +22,8 @@ export function isSaved(savedJson: string | null, formJson: string): boolean {
 
 /** What the rep reads when a save fails. A lost connection says the notes are safe. */
 export function saveFailureMessage(caught: unknown): string {
-  if (caught instanceof NetworkError) return SAVE_OFFLINE_MESSAGE;
+  if (caught instanceof NetworkError)
+    return caught.timedOut ? SAVE_SLOW_MESSAGE : SAVE_OFFLINE_MESSAGE;
   return caught instanceof Error ? caught.message : 'Could not save. Try again.';
 }
 

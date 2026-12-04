@@ -25,7 +25,15 @@ import {
   type ReconciledField,
   type ScanFields,
 } from '@/lib/capture/reconcile';
-import { serializeCaptureDraft } from '@/lib/capture/draft';
+import {
+  draftAction,
+  draftExpired,
+  draftValues,
+  sameDraft,
+  serializeCaptureDraft,
+  shouldRestoreDraft,
+  type CaptureDraft,
+} from '@/lib/capture/draft';
 import {
   CARD_UPLOAD_TIMEOUT_MS,
   isSaved,
@@ -183,36 +191,44 @@ export function DetailsForm({
   // face on LinkedIn, or the tab being reclaimed. Kept on this phone only, never the
   // private note, and cleared once the lead is saved.
   const draftKey = `insignar:draft:${session.id}`;
+  // What the form held when the lead was last saved (or opened): the draft is the difference.
+  const baseline = useRef<CaptureDraft>({
+    name,
+    company,
+    website,
+    email,
+    phone,
+    linkedin,
+    niche,
+    problems,
+    customProblems,
+  });
   const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (session.details_completed_at) return;
     try {
       const raw = window.localStorage.getItem(draftKey);
       if (!raw) return;
       const d = JSON.parse(raw) as Record<string, unknown>;
       // A draft older than 12 hours is dropped: it holds a prospect's details.
-      if (typeof d.savedAt !== 'number' || Date.now() - d.savedAt > 12 * 60 * 60 * 1000) {
+      if (draftExpired(d, Date.now())) {
         window.localStorage.removeItem(draftKey);
         return;
       }
+      // Only a draft that differs from what the form shows and is newer than the last save.
+      if (!shouldRestoreDraft(d, baseline.current, session.updated_at, Date.now())) return;
+      const v = draftValues(d, baseline.current);
       startTransition(() => {
-        if (typeof d.name === 'string') setName(d.name);
-        if (typeof d.company === 'string') setCompany(d.company);
-        if (typeof d.website === 'string') setWebsite(d.website);
-        if (typeof d.email === 'string') setEmail(d.email);
-        if (typeof d.phone === 'string') setPhone(d.phone);
-        if (typeof d.linkedin === 'string') setLinkedin(d.linkedin);
-        if (typeof d.niche === 'string' && d.niche)
-          setSelectedNiches(parseNicheList(d.niche, niches));
-        if (Array.isArray(d.problems))
-          setProblems(d.problems.filter((p): p is string => typeof p === 'string'));
-        // Older drafts kept the quick note apart as `line`: fold it into the one note box.
-        const kept = [d.customProblems, d.line].filter(
-          (x): x is string => typeof x === 'string' && x.trim() !== '',
-        );
-        if (kept.length > 0) setCustomProblems(kept.join('\n'));
-        if (d.niche || kept.length > 0 || (Array.isArray(d.problems) && d.problems.length > 0))
-          setMoreOpen(true);
+        setName(v.name);
+        setCompany(v.company);
+        setWebsite(v.website);
+        setEmail(v.email);
+        setPhone(v.phone);
+        setLinkedin(v.linkedin);
+        if (d.niche) setSelectedNiches(parseNicheList(v.niche, niches));
+        setProblems(v.problems);
+        setCustomProblems(v.customProblems);
+        if (d.niche || v.customProblems.trim() || v.problems.length > 0) setMoreOpen(true);
+        if (v.email || v.phone || v.website || v.linkedin) setContactsOpen(true);
         setRestored(true);
       });
     } catch {
@@ -225,35 +241,7 @@ export function DetailsForm({
   useEffect(() => {
     (window as { insignarClosing?: boolean }).insignarClosing = false;
   }, [session.id]);
-  useEffect(() => {
-    if (session.details_completed_at || saved) return;
-    const timer = setTimeout(() => {
-      // Signing out or deleting the lead: never write the draft back.
-      if ((window as { insignarClosing?: boolean }).insignarClosing) return;
-      try {
-        window.localStorage.setItem(
-          draftKey,
-          serializeCaptureDraft({
-            name,
-            company,
-            website,
-            email,
-            phone,
-            linkedin,
-            niche,
-            problems,
-            customProblems,
-          }),
-        );
-      } catch {
-        /* storage unavailable: the draft is a convenience */
-      }
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [
-    draftKey,
-    session.details_completed_at,
-    saved,
+  const draftNow: CaptureDraft = {
     name,
     company,
     website,
@@ -263,7 +251,23 @@ export function DetailsForm({
     niche,
     problems,
     customProblems,
-  ]);
+  };
+  const draftJson = JSON.stringify(draftNow);
+  const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline.current) });
+  useEffect(() => {
+    if (action === 'skip') return;
+    const timer = setTimeout(() => {
+      // Signing out or deleting the lead: never write the draft back.
+      if ((window as { insignarClosing?: boolean }).insignarClosing) return;
+      try {
+        if (action === 'clear') window.localStorage.removeItem(draftKey);
+        else window.localStorage.setItem(draftKey, serializeCaptureDraft(JSON.parse(draftJson)));
+      } catch {
+        /* storage unavailable: the draft is a convenience */
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [draftKey, action, draftJson]);
   const clearDraft = () => {
     try {
       window.localStorage.removeItem(draftKey);
@@ -409,6 +413,7 @@ export function DetailsForm({
 
   async function save() {
     const sent = formJson;
+    const sentDraft = draftNow;
     setSaving(true);
     setError(null);
 
@@ -437,11 +442,14 @@ export function DetailsForm({
         return;
       }
       clearDraft();
+      baseline.current = sentDraft;
       setSavedJson(sent);
       router.refresh();
     } catch (caught) {
       // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
       setError(saveFailureMessage(caught));
+      // A refused link or address is in the folded contact section: show it.
+      if (caught instanceof ApiError && caught.status === 400) setContactsOpen(true);
     } finally {
       setSaving(false);
     }
@@ -451,7 +459,7 @@ export function DetailsForm({
     setError(null);
     try {
       await apiSend(`/api/sessions/${session.id}/re-enrich`, 'POST');
-      setSavedJson(formRef.current);
+      // Not a save: edits still unsent stay unsent, and Save stays offered.
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not rewrite the page.');
@@ -1228,7 +1236,9 @@ function CardScan({
       const code = error instanceof ApiError ? error.message : '';
       setMessage(
         error instanceof NetworkError
-          ? 'No signal, so the card could not be read. Type the details, or scan again when you are back online.'
+          ? error.timedOut
+            ? 'The card reader is taking too long. Type the details, or try the scan again in a moment.'
+            : 'No signal, so the card could not be read. Type the details, or scan again when you are back online.'
           : dailyLimitMessage(error)
             ? `${dailyLimitMessage(error)} Type the details instead.`
             : code === 'rate_limited'

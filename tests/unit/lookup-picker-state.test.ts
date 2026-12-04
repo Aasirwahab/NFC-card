@@ -114,7 +114,7 @@ describe('answers that arrive after the rep has filled the field', () => {
 
 describe('lookup timeouts', () => {
   it('gives LinkedIn longer than its slowest server-side search (about 24 s)', () => {
-    expect(LINKEDIN_LOOKUP_TIMEOUT_MS).toBe(26_000);
+    expect(LINKEDIN_LOOKUP_TIMEOUT_MS).toBe(40_000);
     expect(LINKEDIN_LOOKUP_TIMEOUT_MS).toBeGreaterThan(24_000);
     expect(LOOKUP_TIMEOUT_MS).toBe(10_000);
   });

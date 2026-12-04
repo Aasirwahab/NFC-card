@@ -176,6 +176,46 @@ export const sessionDetailsSchema = z.object({
 
 export type SessionDetails = z.infer<typeof sessionDetailsSchema>;
 
+/** The two fields whose rules tightened after rows were already saved. */
+const STRICT_LINK_FIELDS = ['linkedin_url', 'prospect_website'] as const;
+export type StoredLinks = { linkedin_url: string | null; prospect_website: string | null };
+
+/** Every other rule as before; these two are only trimmed, so an old stored value can be read back. */
+const legacySchema = sessionDetailsSchema.extend({
+  linkedin_url: optionalText(2000),
+  prospect_website: optionalText(200),
+});
+
+/** Did the strict schema fail only on the two tightened fields? Then a stored row may excuse it. */
+export function failedOnlyOnLinks(issues: { path: PropertyKey[] }[]): boolean {
+  return issues.every((i) => (STRICT_LINK_FIELDS as readonly PropertyKey[]).includes(i.path[0]!));
+}
+
+/**
+ * A save sends every field, so an old row whose LinkedIn link or website would fail today's rules
+ * must not block an unrelated edit. A value IDENTICAL to the stored one is accepted as it is
+ * (grandfathered); a changed one still has to pass the strict rule. Returns null when the
+ * body is not acceptable. PURE.
+ */
+export function grandfatherLinks(raw: unknown, stored: StoredLinks | null): SessionDetails | null {
+  const strict = sessionDetailsSchema.safeParse(raw);
+  if (strict.success) return strict.data;
+  if (!stored || !failedOnlyOnLinks(strict.error.issues)) return null;
+  const lenient = legacySchema.safeParse(raw);
+  if (!lenient.success) return null;
+  const data: Record<string, unknown> = { ...lenient.data };
+  const failed = new Set(strict.error.issues.map((i) => i.path[0] as keyof StoredLinks));
+  for (const field of failed) {
+    if (lenient.data[field] !== (stored[field]?.trim() || null)) return null;
+  }
+  // A link that passed today's rules is stored in today's form (https added, host only).
+  const input = raw as Record<string, unknown>;
+  if (!failed.has('linkedin_url')) data.linkedin_url = optionalLinkedin.parse(input.linkedin_url);
+  if (!failed.has('prospect_website'))
+    data.prospect_website = optionalWebsite.parse(input.prospect_website);
+  return data as SessionDetails;
+}
+
 /**
  * True when the rep has captured no way to reach this prospect if they never
  * tap. Drives the non-blocking save-time nudge, and the dashboard's no-channel

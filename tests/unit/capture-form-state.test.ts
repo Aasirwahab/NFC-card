@@ -5,7 +5,7 @@ import {
   resyncForEvent,
   saveFailureMessage,
 } from '@/lib/capture/form-state';
-import { ApiError, NetworkError, SAVE_OFFLINE_MESSAGE } from '@/lib/http/client';
+import { ApiError, NetworkError, SAVE_OFFLINE_MESSAGE, SAVE_SLOW_MESSAGE } from '@/lib/http/client';
 
 describe('isSaved', () => {
   it('is saved only while the form is exactly what was saved', () => {
@@ -25,9 +25,16 @@ describe('isSaved', () => {
 describe('saveFailureMessage', () => {
   it('tells the rep their notes are kept when there is no signal or the save is too slow', () => {
     expect(saveFailureMessage(new NetworkError(false))).toBe(SAVE_OFFLINE_MESSAGE);
-    expect(saveFailureMessage(new NetworkError(true))).toBe(SAVE_OFFLINE_MESSAGE);
+    expect(saveFailureMessage(new NetworkError(false))).toBe(SAVE_OFFLINE_MESSAGE);
     expect(SAVE_OFFLINE_MESSAGE).toBe(
       "No signal. Your notes are kept on this phone. Tap Save again when you're back online.",
+    );
+  });
+
+  it('says it is slow, not offline, when the save timed out', () => {
+    expect(saveFailureMessage(new NetworkError(true))).toBe(SAVE_SLOW_MESSAGE);
+    expect(SAVE_SLOW_MESSAGE).toBe(
+      'This is taking too long. Your notes are kept on this phone. Try again in a moment.',
     );
   });
 

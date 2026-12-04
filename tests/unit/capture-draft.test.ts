@@ -121,3 +121,64 @@ describe('chipProblemsAllAreas', () => {
     expect(chipProblemsAllAreas([{ name: 'A', problems: [] }], [], ['Common'])).toEqual(['Common']);
   });
 });
+
+import {
+  draftAction,
+  draftExpired,
+  draftValues,
+  sameDraft,
+  shouldRestoreDraft,
+} from '@/lib/capture/draft';
+
+describe('drafts follow unsaved changes', () => {
+  const base = {
+    name: 'Sarah',
+    company: 'Whitlock',
+    website: '',
+    email: '',
+    phone: '',
+    linkedin: '',
+    niche: 'Property',
+    problems: ['A'],
+    customProblems: '',
+  };
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const stored = (over: Record<string, unknown>) => ({ savedAt: now - 1000, ...base, ...over });
+
+  it('restores a draft that differs and is newer than the last save, saved lead or not', () => {
+    expect(shouldRestoreDraft(stored({ phone: '07700 900123' }), base, null, now)).toBe(true);
+    expect(shouldRestoreDraft(stored({ phone: '07700' }), base, '2026-12-04T11:00:00Z', now)).toBe(
+      true,
+    );
+  });
+
+  it('does not restore a draft equal to the form, older than the save, or older than 12 hours', () => {
+    expect(shouldRestoreDraft(stored({}), base, null, now)).toBe(false);
+    expect(shouldRestoreDraft(stored({ phone: '1' }), base, '2026-12-04T12:30:00Z', now)).toBe(
+      false,
+    );
+    expect(
+      shouldRestoreDraft(stored({ phone: '1', savedAt: now - 13 * 3600_000 }), base, null, now),
+    ).toBe(false);
+    expect(draftExpired({ savedAt: now - 13 * 3600_000 }, now)).toBe(true);
+    expect(draftExpired({}, now)).toBe(true);
+  });
+
+  it("folds an older draft's separate quick note into the note", () => {
+    expect(draftValues({ line: 'said hi' }, base).customProblems).toBe('said hi');
+    expect(draftValues({ customProblems: 'a', line: 'b' }, base).customProblems).toBe('a\nb');
+    expect(draftValues({ name: 5 }, base).name).toBe('Sarah');
+  });
+
+  it('compares drafts by value', () => {
+    expect(sameDraft(base, { ...base, problems: ['A'] })).toBe(true);
+    expect(sameDraft(base, { ...base, problems: ['B'] })).toBe(false);
+    expect(sameDraft(base, { ...base, email: 'x' })).toBe(false);
+  });
+
+  it('writes after any unsaved change, clears when back to saved values, skips right after a save', () => {
+    expect(draftAction({ saved: false, dirty: true })).toBe('write');
+    expect(draftAction({ saved: false, dirty: false })).toBe('clear');
+    expect(draftAction({ saved: true, dirty: false })).toBe('skip');
+  });
+});

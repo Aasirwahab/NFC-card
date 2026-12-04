@@ -10,7 +10,7 @@ export const LOOKUP_TIMEOUT_MS = 10_000;
  * The LinkedIn lookup runs two search waves server-side (up to about 24 s), so its client waits
  * a little longer than that; the website lookup is quick and keeps the default.
  */
-export const LINKEDIN_LOOKUP_TIMEOUT_MS = 26_000;
+export const LINKEDIN_LOOKUP_TIMEOUT_MS = 40_000;
 
 /**
  * An answer arrives for a field that was empty when the search started but the rep has since
