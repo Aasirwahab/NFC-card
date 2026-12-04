@@ -198,6 +198,8 @@ export async function findLinkedInProfile(input: {
   search: SearchFn;
   jev: JevClient | null;
   name: string;
+  /** The standard romanisation of a non-Latin name from a card scan: profiles are often in Latin. */
+  altName?: string | null;
   company?: string | null;
   /** The industry and problems picked on the capture screen: they help order namesakes. */
   context?: LeadContext;
@@ -216,8 +218,20 @@ export async function findLinkedInProfile(input: {
   // neither answered is the search "unavailable". Each query gets the same time limit, so
   // neither vendor can hold the whole lookup; but a query that was cut off may have held a
   // second person of that name, so then nothing is recommended as "Likely" (the rep picks).
+  const alt = input.altName?.trim();
+  const altName = alt && alt.toLowerCase() !== input.name.trim().toLowerCase() ? alt : null;
+  const names = altName ? [input.name, altName] : [input.name];
+  const queries = [plain, scoped];
+  if (altName)
+    queries.push(`"${phrase(altName)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`);
+  // The best relation of the profile's name to ANY name we hold for the person.
+  const order: NameRelation[] = ['same', 'alias', 'close', 'different'];
+  const relationTo = (candidate: string): NameRelation =>
+    names
+      .map((n) => nameRelation(n, candidate))
+      .reduce((best, r) => (order.indexOf(r) < order.indexOf(best) ? r : best), 'different');
   const firstWave = await Promise.all(
-    [plain, scoped].map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+    queries.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
   );
   if (!firstWave.some((r) => r.status === 'fulfilled')) {
     const failed = firstWave.find((r) => r.status === 'rejected');
@@ -233,7 +247,7 @@ export async function findLinkedInProfile(input: {
   // route stops at 30s and searches cost money.
   const nameFound = results.some((r) => {
     if (!profileUrl(r.url)) return false;
-    const rel = nameRelation(input.name, splitHeadline(r.title).name);
+    const rel = relationTo(splitHeadline(r.title).name);
     return rel === 'same' || rel === 'alias';
   });
   if (!nameFound && Date.now() - startedAt < 9_000) {
@@ -282,7 +296,7 @@ export async function findLinkedInProfile(input: {
       url,
       headline: r.title,
       snippet: r.snippet,
-      relation: nameRelation(input.name, name),
+      relation: relationTo(name),
       rest,
       candidateName: name,
     });
@@ -300,7 +314,7 @@ export async function findLinkedInProfile(input: {
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {
       const company$ = await companyRelation(input.jev, company, p.rest, p.snippet, [
-        input.name,
+        ...names,
         p.candidateName,
       ]);
       const base = classify(p.relation, company$);
@@ -311,7 +325,7 @@ export async function findLinkedInProfile(input: {
         const fit = await industryFit(
           input.jev,
           input.context,
-          redactNames(`${p.rest}. ${p.snippet}`, [input.name, p.candidateName]),
+          redactNames(`${p.rest}. ${p.snippet}`, [...names, p.candidateName]),
         );
         if (fit !== null) score = Math.min(LIKELY_MIN - 0.01, score + 0.25 * fit);
       }
@@ -348,7 +362,8 @@ const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  */
 export function redactNames(rawText: string, rawNames: string[]): string {
   // Accents are dropped from both sides so "René" and "Rene" are the same person.
-  const flat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const flat = (t: string) =>
+    t.normalize('NFD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1');
   const text = flat(rawText);
   const names = rawNames.map(flat);
   // Chinese, Japanese and Thai are written without spaces between words.

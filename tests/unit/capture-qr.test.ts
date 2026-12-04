@@ -61,6 +61,7 @@ describe('classifyQr: contacts', () => {
       linkedin: null,
       card: {
         name: 'Tom Hughes',
+        name_latin: null,
         title: 'Partner',
         company: 'Hughes Legal',
         email: 'tom@hughes.co.uk',

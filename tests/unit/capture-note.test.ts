@@ -88,7 +88,15 @@ describe('noteInstructions', () => {
 import { cleanCard } from '@/lib/capture/card';
 
 describe('cleanCard', () => {
-  const base = { name: null, title: null, company: null, email: null, phone: null, website: null };
+  const base = {
+    name: null,
+    name_latin: null,
+    title: null,
+    company: null,
+    email: null,
+    phone: null,
+    website: null,
+  };
 
   it('normalises what was printed', () => {
     expect(

@@ -101,6 +101,10 @@ export function DetailsForm({
   // After a card scan: fields that agree with the card, and ones that differ (the rep decides).
   const [cardSnap, setCardSnap] = useState<Partial<Record<ReconciledField, string | null>>>({});
   const [cardConflicts, setCardConflicts] = useState<CardConflict[]>([]);
+  // The romanised form of a scanned non-Latin name; only valid while the name is still the scanned one.
+  const [latinName, setLatinName] = useState<{ forName: string; alt: string } | null>(null);
+  const altNameFor = (n: string) =>
+    latinName && latinName.forName === n.trim() ? latinName.alt : undefined;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -685,6 +689,11 @@ export function DetailsForm({
             setMoreOpen(true);
           }
           setCardSnap(card);
+          // The romanisation belongs to the card's name, so keep it only when that name went in.
+          const scanned = f.name ?? (card.name && now.name.trim() === card.name ? card.name : null);
+          setLatinName(
+            card.name_latin && scanned ? { forName: scanned, alt: card.name_latin } : null,
+          );
           setCardConflicts(result.conflicts);
           // The scan starts the lookups: the rep only taps the right answers below.
           const fullName = f.name ?? now.name.trim();
@@ -695,7 +704,11 @@ export function DetailsForm({
             }
             // A QR code already gave us the link, so there is nothing to search for.
             if (!card.linkedin && profileSearchable(fullName, companyName)) {
-              profileLookup.current?.run({ name: fullName, company: companyName || undefined });
+              profileLookup.current?.run({
+                name: fullName,
+                altName: card.name_latin && scanned ? card.name_latin : undefined,
+                company: companyName || undefined,
+              });
             }
           }
         }}
@@ -789,6 +802,7 @@ export function DetailsForm({
             path="/api/lookup/linkedin"
             body={() => ({
               name: name.trim(),
+              altName: altNameFor(name),
               company: company.trim() || undefined,
               ...pickedContext(),
             })}

@@ -51,6 +51,7 @@ function contact(fields: {
   const linkedin = site ? profileUrl(site.href) : null;
   const card = cleanCard({
     name: fields.name ?? null,
+    name_latin: null,
     title: fields.title ?? null,
     company: fields.company ?? null,
     email: fields.email?.replace(/^mailto:/i, '') ?? null,

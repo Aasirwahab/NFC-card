@@ -21,7 +21,13 @@ export type Reconciled = {
 
 const FIELDS: ReconciledField[] = ['name', 'company', 'email', 'phone', 'website', 'linkedin'];
 
-const fold = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// Accents are dropped from LATIN letters only (José = Jose); other scripts keep their marks
+// (Алёна is not Алена, अमित is not अमीत).
+const fold = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .toLowerCase();
 
 const LEGAL_SUFFIX = /\s(ltd|limited|llp|llc|inc|plc|corp|co)$/;
 
@@ -51,13 +57,13 @@ export function comparable(field: ReconciledField, value: string): string {
         .replace(/[/?#].*$/, '');
     case 'company':
       return fold(v)
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .replace(LEGAL_SUFFIX, '');
     default:
       return fold(v)
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
   }
