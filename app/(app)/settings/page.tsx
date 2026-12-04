@@ -8,7 +8,7 @@ import { getBusinessProfile, getProfile } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { parseNiches } from '@/lib/db/rep';
-import { pitchUsesMock } from '@/lib/ai/models';
+import { chatUsesMock } from '@/lib/ai/models';
 import { commonQuestions } from '@/lib/chat/knowledge';
 import {
   BusinessForm,
@@ -112,7 +112,7 @@ export default async function SettingsPage() {
       <PlaybookForm
         entries={playbook.data ?? []}
         suggestions={suggestions}
-        draftEnabled={!pitchUsesMock()}
+        draftEnabled={!chatUsesMock()}
       />
       <section className={styles.profileCheck} aria-labelledby="common-questions-heading">
         <h2 id="common-questions-heading" className={styles.sectionLabel}>

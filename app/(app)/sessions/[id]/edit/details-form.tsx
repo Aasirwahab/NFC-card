@@ -18,6 +18,7 @@ import {
   classifyLink,
   comparable,
   reconcileCard,
+  withJobTitle,
   type CardConflict,
   type ReconciledField,
 } from '@/lib/capture/reconcile';
@@ -60,6 +61,7 @@ export function DetailsForm({
   events,
   lookupEnabled,
   scanEnabled,
+  aiEnabled,
   justRegistered,
 }: {
   session: Session;
@@ -619,6 +621,7 @@ export function DetailsForm({
         ) : null}
 
         <NoteBox
+          enabled={aiEnabled}
           value={customProblems}
           setValue={setCustomProblems}
           niches={noteNiches(niches, fallbackProblems)}
@@ -670,6 +673,10 @@ export function DetailsForm({
           if (f.email) setEmail(f.email);
           if (f.phone) setPhone(f.phone);
           if (f.website) setWebsite(f.website);
+          if (card.title) {
+            setMemorable((m) => withJobTitle(m, card.title));
+            setMoreOpen(true);
+          }
           setCardSnap(card);
           setCardConflicts(result.conflicts);
           // The scan starts the lookups: the rep only taps the right answers below.
@@ -1151,11 +1158,13 @@ function CardScan({
  * any dictating, so no audio reaches us.
  */
 function NoteBox({
+  enabled,
   value,
   setValue,
   niches,
   onFill,
 }: {
+  enabled: boolean;
   value: string;
   setValue: (value: string) => void;
   niches: { name: string; problems: string[] }[];
@@ -1163,16 +1172,31 @@ function NoteBox({
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // A slow answer for words the rep has since edited, or for a screen they left, is dropped.
+  const current = useRef(value);
+  useEffect(() => {
+    current.current = value;
+  });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function run() {
     dismissKeyboard();
+    const asked = value;
+    const stale = () => !mounted.current || current.current !== asked;
     setBusy(true);
     setMessage(null);
     try {
       const fill = await apiSend<NoteFill>('/api/capture/note', 'POST', {
-        line: value.slice(0, 600),
+        line: asked.slice(0, 600),
         niches,
       });
+      if (stale()) return;
       const parts = [
         fill.name ? 'name' : null,
         fill.company ? 'company' : null,
@@ -1191,6 +1215,7 @@ function NoteBox({
         );
       }
     } catch (error) {
+      if (stale()) return;
       const code = error instanceof ApiError ? error.message : '';
       setMessage(
         dailyLimitMessage(error)
@@ -1200,7 +1225,7 @@ function NoteBox({
             : 'Could not sort that. Your words are still in the box: tap Save details to keep them.',
       );
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -1218,7 +1243,7 @@ function NoteBox({
         maxLength={1000}
         className="mt-1 min-h-0 text-base"
       />
-      {value.trim().length >= 3 ? (
+      {enabled && value.trim().length >= 3 ? (
         <button
           type="button"
           disabled={busy}

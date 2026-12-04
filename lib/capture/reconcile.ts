@@ -69,6 +69,17 @@ export function reconcileCard(current: FormValues, card: CardFields): Reconciled
 }
 
 /**
+ * The scanned job title has no column of its own, so it rides in "memorable info" (saved
+ * with the lead, shown to the rep). Added once; never duplicated; kept within the 500 limit.
+ */
+export function withJobTitle(memorable: string, title: string | null): string {
+  const t = title?.trim();
+  if (!t || fold(memorable).includes(fold(t))) return memorable;
+  const next = memorable.trim() ? `${memorable.trim()}\nJob title: ${t}` : `Job title: ${t}`;
+  return next.length <= 500 ? next : memorable;
+}
+
+/**
  * A pasted link in a text box: LinkedIn profile or website. Only an obvious link counts
  * (a scheme, www., or a LinkedIn path), so a company called "Booking.com" typed as text stays text.
  */
