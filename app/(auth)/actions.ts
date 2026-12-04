@@ -1,6 +1,8 @@
 'use server';
 
 import { redirect } from 'next/navigation';
+import { INVITE_ONLY_MESSAGE } from '@/lib/auth/access-copy';
+import { emailMayUseApp } from '@/lib/auth/approval';
 import { safeNextPath } from '@/lib/auth/safe-next';
 import { isStaffEmail } from '@/lib/auth/staff-check';
 import { createAuthClient } from '@/lib/db/server';
@@ -55,6 +57,12 @@ export async function signUpAction(
 
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? 'Check the form and try again.' };
+  }
+
+  // Invitation-only early access. The answer is the same whether or not this
+  // address has asked for access, so the form cannot be used to find out who has.
+  if (!(await emailMayUseApp(parsed.data.email))) {
+    return { error: INVITE_ONLY_MESSAGE, requestAccess: true };
   }
 
   const supabase = await createAuthClient();

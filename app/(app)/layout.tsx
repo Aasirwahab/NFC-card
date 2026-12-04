@@ -1,10 +1,11 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import styles from '@/app/ui-slice.module.css';
 import { CreditCard, LayoutGrid, Settings, Tags } from 'lucide-react';
 import { Wordmark } from '@/components/brand';
 import { TimezoneSync } from '@/components/timezone-sync';
 import { isStaffEmail } from '@/lib/auth/staff-check';
-import { requireRep } from '@/lib/db/server';
+import { getRep, requireRep } from '@/lib/db/server';
 import { env } from '@/lib/env';
 import { signOutAction } from '../(auth)/actions';
 import { SignOutButton } from '@/components/sign-out-button';
@@ -21,8 +22,11 @@ import { SignOutButton } from '@/components/sign-out-button';
  * authorisation boundary (§22.6).
  */
 export default async function AppLayout({ children }: LayoutProps<'/'>) {
+  // Signed out: the proxy already bounced them. Not approved: requireRep sends
+  // them to the awaiting-approval page.
+  if (!(await getRep())) redirect('/sign-in');
   const rep = await requireRep();
-  const isStaff = isStaffEmail(rep.email, env.STAFF_EMAILS);
+  const isStaff = isStaffEmail(rep.confirmedEmail, env.STAFF_EMAILS);
 
   return (
     <div className={`${styles.appShell} flex min-h-dvh flex-col`}>

@@ -19,4 +19,6 @@ export type SignUpInput = z.infer<typeof signUpSchema>;
 export type AuthFormState = {
   error?: string;
   notice?: string;
+  /** Show the "request access" link under the error (invitation-only sign-up). */
+  requestAccess?: boolean;
 };

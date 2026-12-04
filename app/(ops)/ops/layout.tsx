@@ -24,6 +24,12 @@ export default async function OpsLayout({ children }: LayoutProps<'/ops'>) {
             </span>
           </Link>
           <div className="flex items-center gap-3">
+            <Link
+              href="/ops/access"
+              className="text-ink-3 text-[12px] underline underline-offset-2"
+            >
+              Access
+            </Link>
             <Link href="/dashboard" className="text-ink-3 text-[12px] underline underline-offset-2">
               Rep app
             </Link>
