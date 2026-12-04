@@ -6,7 +6,14 @@ import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
 import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
 import { openingLine } from '@/lib/chat/assistant';
-import { midSentence, publicEventName, relevantServices, templatePitch } from '@/lib/domain/pitch';
+import {
+  midSentence,
+  pitchParagraphs,
+  publicEventName,
+  relevantServices,
+  templatePitch,
+  withoutBookingPromise,
+} from '@/lib/domain/pitch';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
 import { Booking } from './booking';
@@ -154,11 +161,11 @@ export function ProspectView({
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
           {view.state === 'completed' ? (
-            <Pitch text={view.pitch} />
+            <Pitch text={view.pitch} hasBooking={Boolean(bookingLink)} />
           ) : view.state === 'crafting' ? (
             <Crafting code={code} fallbackPitch={fallbackPitch} />
           ) : view.state === 'failed' ? (
-            <Pitch text={fallbackPitch} />
+            <Pitch text={fallbackPitch} hasBooking={Boolean(bookingLink)} />
           ) : (
             <PendingBody
               eventName={publicEvent}
@@ -341,17 +348,12 @@ export function Header({
   );
 }
 
-function Pitch({ text }: { text: string }) {
-  const paragraphs = text
-    .split(/\n{2,}/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
+function Pitch({ text, hasBooking }: { text: string; hasBooking: boolean }) {
   // Two short paragraphs are enough to read at a glance; the rest opens on tap.
   // A trailing sign-off ("— Sam") stays visible.
-  const signOff = paragraphs.length > 1 && /^[—–-]\s/.test(paragraphs[paragraphs.length - 1]!);
-  const tail = signOff ? paragraphs.pop() : null;
-  const shown = paragraphs.slice(0, 2);
-  const rest = paragraphs.slice(2);
+  const { body, signOff } = pitchParagraphs(withoutBookingPromise(text, hasBooking));
+  const shown = body.slice(0, 2);
+  const rest = body.slice(2);
   return (
     <div className={`${styles.pitch} ${styles.arrive}`}>
       {shown.map((paragraph, index) => (
@@ -365,7 +367,7 @@ function Pitch({ text }: { text: string }) {
           ))}
         </details>
       ) : null}
-      {tail ? <p>{tail}</p> : null}
+      {signOff ? <p>{signOff}</p> : null}
     </div>
   );
 }
