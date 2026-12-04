@@ -1,5 +1,5 @@
 import type { JevClient } from '@/lib/jev/client';
-import type { SearchFn } from '@/lib/search/types';
+import { SearchUnavailableError, type SearchFn } from '@/lib/search/types';
 
 /**
  * "Which LinkedIn profile is theirs?" Search-result text only: we NEVER load
@@ -63,7 +63,8 @@ export function normaliseName(text: string): string[] {
   return (
     text
       .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
+      // Accents are dropped from LATIN letters only (José = Jose); Cyrillic ё stays apart from е.
+      .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
       .toLowerCase()
       // Any script's letters AND its marks survive (Мария, محمد, अमीत vs अमित stay distinct);
       // only Latin accents were dropped above.
@@ -147,8 +148,8 @@ export function splitHeadline(title: string): { name: string; rest: string } {
 const MAX_CANDIDATES = 5;
 /** Scored before cutting to MAX_CANDIDATES, so the right person ranked 6th by the search is not lost. */
 const POOL = 15;
-/** How long the site: search may run on after the plain one answered. */
-const SCOPED_GRACE_MS = 3_000;
+/** Per search wave; two waves stay well inside the route's 30s. A cut-off wave never yields "Likely". */
+const WAVE_MS = 12_000;
 
 type Settled<T> = PromiseSettledResult<T> | { status: 'timeout' };
 
@@ -200,7 +201,10 @@ export async function findLinkedInProfile(input: {
   company?: string | null;
   /** The industry and problems picked on the capture screen: they help order namesakes. */
   context?: LeadContext;
+  /** Per search wave; tests shorten it. */
+  waveMs?: number;
 }): Promise<ProfileLookup> {
+  const waveMs = input.waveMs ?? WAVE_MS;
   const startedAt = Date.now();
   const company = input.company?.trim() ? searchCompany(input.company.trim()) : null;
   // Two shapes, measured on 8 well-known people (2026-09-29): the plain phrase query
@@ -209,22 +213,18 @@ export async function findLinkedInProfile(input: {
   const plain = `"${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`;
   const scoped = `site:linkedin.com/in "${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''}`;
   // A failure of one query must not sink the lookup: the other still answers. Only when
-  // both failed is the search "unavailable". Once the plain one has answered, the scoped
-  // one gets a short grace period, so the slower vendor cannot hold the whole lookup.
-  const plainPending = input.search(plain, { count: 10 });
-  const scopedPending = input.search(scoped, { count: 10 });
-  scopedPending.catch(() => undefined);
-  const [plainSettled] = await Promise.allSettled([plainPending]);
-  const scopedSettled =
-    plainSettled!.status === 'fulfilled'
-      ? await settleWithin(scopedPending, SCOPED_GRACE_MS)
-      : (await Promise.allSettled([scopedPending]))[0]!;
-  if (plainSettled!.status === 'rejected' && scopedSettled.status === 'rejected') {
-    throw plainSettled!.reason;
-  }
-  let results = [plainSettled!, scopedSettled].flatMap((r) =>
-    r.status === 'fulfilled' ? r.value : [],
+  // neither answered is the search "unavailable". Each query gets the same time limit, so
+  // neither vendor can hold the whole lookup; but a query that was cut off may have held a
+  // second person of that name, so then nothing is recommended as "Likely" (the rep picks).
+  const firstWave = await Promise.all(
+    [plain, scoped].map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
   );
+  if (!firstWave.some((r) => r.status === 'fulfilled')) {
+    const failed = firstWave.find((r) => r.status === 'rejected');
+    throw failed ? failed.reason : new SearchUnavailableError();
+  }
+  let incomplete = firstWave.some((r) => r.status !== 'fulfilled');
+  let results = firstWave.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
 
   // No profile with this person's exact name yet (a nickname, a typo, a middle name, a
   // company the profile does not mention, or a different spelling of it): ask looser
@@ -248,7 +248,10 @@ export async function findLinkedInProfile(input: {
     if (first && last) {
       loose.push(`site:linkedin.com/in "${last}" ${first}${company ? ` ${phrase(company)}` : ''}`);
     }
-    const settled = await Promise.allSettled(loose.map((q) => input.search(q, { count: 10 })));
+    const settled = await Promise.all(
+      loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+    );
+    if (settled.some((r) => r.status === 'timeout')) incomplete = true;
     results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
   }
 
@@ -287,10 +290,8 @@ export async function findLinkedInProfile(input: {
 
   // Every result is kept until here, so a name match from the looser searches cannot be
   // crowded out; then profiles bearing the person's name go first (stable) and the pool is cut.
-  const pool = [
-    ...parsed.filter((p) => p.relation !== 'different'),
-    ...parsed.filter((p) => p.relation === 'different'),
-  ].slice(0, POOL);
+  const rank: Record<NameRelation, number> = { same: 0, alias: 1, close: 2, different: 3 };
+  const pool = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]).slice(0, POOL);
 
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {
@@ -319,8 +320,11 @@ export async function findLinkedInProfile(input: {
   // Ties are judged across the whole pool, not just the five shown.
   const exact = candidates.filter((c) => c.label === 'exact_match' && c.score >= LIKELY_MIN);
   // Two strong matches (a big company with two people of that name) is a tie: recommend nothing.
+  // A search that was cut off may have held the other half of a tie: no recommendation then.
   const likely =
-    exact.length === 1 && candidates.filter((c) => c.label === 'exact_match').length === 1
+    !incomplete &&
+    exact.length === 1 &&
+    candidates.filter((c) => c.label === 'exact_match').length === 1
       ? exact[0]!
       : null;
   return { candidates: candidates.slice(0, MAX_CANDIDATES), likelyUrl: likely?.url ?? null };
@@ -346,7 +350,8 @@ export function redactNames(rawText: string, rawNames: string[]): string {
   const phrases = names.map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => n.length >= 3);
   const firsts = names
     .map((n) => normaliseName(n)[0])
-    .filter((w): w is string => Boolean(w && w.length >= 2));
+    // One letter is too short to blank in Latin text, but one CJK character is a whole name.
+    .filter((w): w is string => Boolean(w && (w.length >= 2 || !/^[a-z]$/.test(w))));
   let out = text;
   for (const phrase of phrases.sort((a, b) => b.length - a.length)) {
     out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');

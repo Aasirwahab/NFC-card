@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JevClient } from '@/lib/jev/client';
-import { findLinkedInProfile, nameRelation } from '@/lib/lookup/linkedin';
+import { findLinkedInProfile, nameRelation, redactNames } from '@/lib/lookup/linkedin';
 import type { SearchFn, SearchResult } from '@/lib/search/types';
 
 /**
@@ -258,19 +258,72 @@ describe('review fixes, round 2', () => {
     expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/zaidh');
   });
 
-  it('does not wait for a slow site: search once the plain one answered', async () => {
+  it('does not wait forever for a slow search, and then recommends nothing', async () => {
     const slow: SearchFn = async (q) =>
       q.startsWith('site:')
         ? new Promise<SearchResult[]>(() => undefined)
         : [prof('ann', 'Ann Park - Director - Solis Energy | LinkedIn')];
-    const started = Date.now();
     const found = await findLinkedInProfile({
       search: slow,
       jev: judge,
       name: 'Ann Park',
       company: 'Solis Energy',
+      waveMs: 50,
     });
-    expect(found.likelyUrl).toBe('https://www.linkedin.com/in/ann');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/ann');
+    // The cut-off search may have held a second Ann Park at Solis: the rep decides.
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('keeps a tie a tie when the second match arrives late', async () => {
+    const late: SearchFn = async (q) =>
+      q.startsWith('site:')
+        ? new Promise<SearchResult[]>((r) =>
+            setTimeout(
+              () => r([prof('ann-2', 'Ann Park - Head of Sales - Solis Energy | LinkedIn')]),
+              200,
+            ),
+          )
+        : [prof('ann-1', 'Ann Park - Director - Solis Energy | LinkedIn')];
+    const found = await findLinkedInProfile({
+      search: late,
+      jev: judge,
+      name: 'Ann Park',
+      company: 'Solis Energy',
+      waveMs: 50,
+    });
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('reports unavailable when every first-wave search timed out', async () => {
+    const hang: SearchFn = async () => new Promise<SearchResult[]>(() => undefined);
+    await expect(
+      findLinkedInProfile({
+        search: hang,
+        jev: judge,
+        name: 'Ann Park',
+        company: 'Solis',
+        waveMs: 20,
+      }),
+    ).rejects.toThrow('search_unavailable');
+  });
+
+  it('keeps Cyrillic ё apart from е, and blanks a one-character CJK name', async () => {
+    expect(nameRelation('Алёна Петрова', 'Алена Петрова')).not.toBe('same');
+    expect(nameRelation('José Ruiz', 'Jose Ruiz')).toBe('same');
+    expect(redactNames('小 works at Solis', ['小 王'])).not.toMatch(/小/);
+  });
+
+  it('puts exact-name profiles ahead of near ones in the pool', async () => {
+    const near = Array.from({ length: 15 }, (_, i) =>
+      prof(`near-${i}`, `Zaidh Zameer Khan ${i} - Analyst - Other | LinkedIn`),
+    );
+    const found = await findLinkedInProfile({
+      search: byShape(near, [prof('exact', 'Zaidh Zameer - Founder - Webvoxel | LinkedIn')]),
+      jev: judge,
+      name: 'Zaidh Zameer',
+      company: 'Webvoxel',
+    });
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/exact');
   });
 });
