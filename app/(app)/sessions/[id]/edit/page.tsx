@@ -6,7 +6,7 @@ import { eventHasProblems } from '@/lib/capture/chips';
 import { getEvent, getSessionForRep, listEvents, listPlaybookProblems } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
-import { modelFor } from '@/lib/ai/models';
+import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
 
@@ -92,8 +92,8 @@ export default async function EditSessionPage({
           cardCode={card?.code ?? ''}
           events={events.map((e) => ({ id: e.id, name: e.name }))}
           lookupEnabled={Boolean(env.SEARCH_PROVIDER)}
-          scanEnabled={Boolean(env.MODEL_VISION)}
-          aiEnabled={modelFor('chat').id !== 'mock'}
+          scanEnabled={visionModel() !== null}
+          aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
         />
       </div>

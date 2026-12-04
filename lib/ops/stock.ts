@@ -7,7 +7,10 @@ export type CardRow = {
 };
 
 export type Stock = {
+  /** Everything available, programmed or not. */
   inStock: number;
+  /** Available AND verified: the only cards a rep can hand out as live. */
+  ready: number;
   handedOut: number;
   lost: number;
   /** Issued to the rep but not yet written to a sticker. */
@@ -17,7 +20,7 @@ export type Stock = {
 };
 
 export function emptyStock(): Stock {
-  return { inStock: 0, handedOut: 0, lost: 0, needsWriting: 0, needsVerifying: 0 };
+  return { inStock: 0, ready: 0, handedOut: 0, lost: 0, needsWriting: 0, needsVerifying: 0 };
 }
 
 export function stockByUser(cards: readonly CardRow[]): Map<string, Stock> {
@@ -26,6 +29,7 @@ export function stockByUser(cards: readonly CardRow[]): Map<string, Stock> {
     const stock = byUser.get(card.user_id) ?? emptyStock();
     if (card.status === 'available') {
       stock.inStock += 1;
+      if (card.verified_at) stock.ready += 1;
       if (!card.written_at && !card.verified_at) stock.needsWriting += 1;
       else if (!card.verified_at) stock.needsVerifying += 1;
     } else if (card.status === 'assigned') stock.handedOut += 1;
@@ -35,7 +39,7 @@ export function stockByUser(cards: readonly CardRow[]): Map<string, Stock> {
   return byUser;
 }
 
-/** In-stock cards are what a rep can still hand out; at or under their level means reorder. */
+/** Ready (verified) cards are what a rep can still hand out; at or under their level means reorder. */
 export function isLowStock(inStock: number, lowStockAt: number): boolean {
   return inStock <= lowStockAt;
 }

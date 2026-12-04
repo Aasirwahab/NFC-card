@@ -76,6 +76,7 @@ describe('stock', () => {
     ]);
     expect(stock.get('a')).toEqual({
       inStock: 3,
+      ready: 1,
       handedOut: 1,
       lost: 1,
       needsWriting: 1,

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { classifyLink, reconcileCard, type FormValues } from '@/lib/capture/reconcile';
+import {
+  classifyLink,
+  reconcileCard,
+  withJobTitle,
+  type FormValues,
+} from '@/lib/capture/reconcile';
 import { NO_CARD } from '@/lib/capture/card';
 
 const empty: FormValues = { name: '', company: '', email: '', phone: '', website: '' };
@@ -97,5 +102,22 @@ describe('classifyLink', () => {
     ]) {
       expect(classifyLink(t)).toBeNull();
     }
+  });
+});
+
+describe('withJobTitle', () => {
+  it('keeps a scanned job title with the lead, once', () => {
+    expect(withJobTitle('', 'Head of Sales')).toBe('Job title: Head of Sales');
+    expect(withJobTitle('Met at stand 4', 'Head of Sales')).toBe(
+      'Met at stand 4\nJob title: Head of Sales',
+    );
+    expect(withJobTitle('Job title: head of sales', 'Head of Sales')).toBe(
+      'Job title: head of sales',
+    );
+  });
+  it('does nothing without a title or room', () => {
+    expect(withJobTitle('x', null)).toBe('x');
+    const full = 'a'.repeat(495);
+    expect(withJobTitle(full, 'Director')).toBe(full);
   });
 });
