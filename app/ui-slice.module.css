@@ -1173,7 +1173,7 @@
 
 /* display:flex drops the native marker, so draw one that turns when open. */
 .publicPage .more > summary::after {
-  content: '›';
+  content: '›' / '';
   margin-left: 6px;
   transition: transform 150ms ease;
 }

@@ -229,22 +229,12 @@ describe('relevantServices', () => {
   });
 });
 
-import { pitchParagraphs, withoutBookingPromise } from '@/lib/domain/pitch';
+import { pitchParagraphs } from '@/lib/domain/pitch';
 
-describe('note display guards', () => {
-  it('drops a booking promise only when the page has no Book action', () => {
-    const text = 'If it is useful, pick a time below. Or Book a time below.';
-    expect(withoutBookingPromise(text, true)).toBe(text);
-    expect(withoutBookingPromise(text, false)).toBe(
-      'If it is useful, save my contact below. Or Save my contact below.',
-    );
-    expect(withoutBookingPromise('Choose a time that suits you below to talk.', false)).toBe(
-      'Save my contact below to talk.',
-    );
-  });
-  it('splits one long paragraph into two and keeps the sign-off apart', () => {
+describe('note display paragraphs', () => {
+  it('splits one long paragraph into two and keeps the rep sign-off apart', () => {
     const one = 'One is here. Two is here. Three is here. Four is here. Five is here.\n— Sam';
-    const { body, signOff } = pitchParagraphs(one);
+    const { body, signOff } = pitchParagraphs(one, 'Sam');
     expect(signOff).toBe('— Sam');
     expect(body).toHaveLength(2);
     expect(body.join(' ')).toBe(
@@ -252,21 +242,21 @@ describe('note display guards', () => {
     );
   });
   it('leaves short and already-paragraphed notes alone', () => {
-    expect(pitchParagraphs('Hi.\n\nThere.\n\nBye.').body).toEqual(['Hi.', 'There.', 'Bye.']);
-    expect(pitchParagraphs('Just two. Sentences.').body).toHaveLength(1);
+    expect(pitchParagraphs('Hi.\n\nThere.\n\nBye.', 'Sam').body).toEqual(['Hi.', 'There.', 'Bye.']);
+    expect(pitchParagraphs('Just two. Sentences.', 'Sam').body).toHaveLength(1);
   });
-  it('never loses text around URLs or abbreviations', () => {
+  it('never loses text around URLs, abbreviations, initials or quotes', () => {
     const note =
-      'See https://www.example.com/demo for the overview. We work with Acme Ltd. on this, e.g. weekly reviews. It cuts admin time. Your team keeps its CRM. Happy to show you.';
-    const { body } = pitchParagraphs(note);
+      'See https://www.example.com/demo for the overview. We work with “Acme Ltd.” on this, e.g. weekly reviews with J. Smith. It cuts admin time. Your team keeps its CRM. Happy to show you.';
+    const { body } = pitchParagraphs(note, 'Sam');
     expect(body).toHaveLength(2);
     expect(body.join(' ')).toBe(note);
-    expect(body[0]).toContain('Acme Ltd. on this, e.g. weekly reviews.');
+    expect(body[0]).toContain('“Acme Ltd.” on this, e.g. weekly reviews with J. Smith.');
   });
-  it('keeps a one-line dash note and leaves negated booking text alone', () => {
-    expect(pitchParagraphs('- one point only').signOff).toBeNull();
-    expect(withoutBookingPromise('Please do not book a call below.', false)).toBe(
-      'Please do not book a call below.',
-    );
+  it('keeps a final bullet or one-line dash note in the body', () => {
+    expect(pitchParagraphs('- one point only', 'Sam').signOff).toBeNull();
+    const bullets = pitchParagraphs('Next steps:\n- Email the team', 'Sam');
+    expect(bullets.signOff).toBeNull();
+    expect(bullets.body.join('\n')).toContain('- Email the team');
   });
 });

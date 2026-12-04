@@ -190,31 +190,21 @@ export function wordCount(text: string): number {
 }
 
 /**
- * Display-time guard: a stored note can say "pick a time below" after the rep's booking
- * link went away. With no Book action on the page, point at the save-contact one instead.
- * The stored text is never changed.
- */
-export function withoutBookingPromise(text: string, hasBooking: boolean): string {
-  if (hasBooking) return text;
-  // Only an affirmative invitation: "do not book a call below" is left alone.
-  return text.replace(
-    /(?<!\b(?:not|n't|never|no need to)\s+)\b(pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(time|slot|call|meeting)(?:\s+that\s+suits\s+you)?\s+below\b/gi,
-    (match) =>
-      match[0] === match[0]!.toUpperCase() ? 'Save my contact below' : 'save my contact below',
-  );
-}
-
-/**
  * The note as display paragraphs: a trailing "— Sam" sign-off split off, and one long
  * paragraph broken at a sentence boundary near its middle, so it reads as two short ones.
  * Display only; the stored text is untouched.
  */
-export function pitchParagraphs(text: string): { body: string[]; signOff: string | null } {
+export function pitchParagraphs(
+  text: string,
+  signer: string,
+): { body: string[]; signOff: string | null } {
   let body = text.trim();
-  // A short last line after the body, like "— Sam" or "- Sam Rivera".
+  // A short last line after the body that names the rep, like "— Sam"; a final bullet stays.
   const sign = /\n[ \t]*([—–-][ \t]+[^\n]{1,40})$/.exec(body);
-  const signOff = sign ? sign[1]!.trim() : null;
-  if (sign) body = body.slice(0, sign.index).trim();
+  const named =
+    sign && signer.trim() !== '' && sign[1]!.toLowerCase().includes(signer.trim().toLowerCase());
+  const signOff = named ? sign[1]!.trim() : null;
+  if (named) body = body.slice(0, sign.index).trim();
   let paragraphs = body
     .split(/\n{2,}/)
     .map((p) => p.trim())
@@ -233,12 +223,16 @@ export function pitchParagraphs(text: string): { body: string[]; signOff: string
 
 const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|Ltd|Inc|Co|Mr|Mrs|Ms|Dr|St|vs|approx|No)\.$/i;
 
-/** Indexes just after a sentence end: . ! or ? then whitespace, not after an abbreviation. */
+/**
+ * Indexes just after a sentence end: . ! or ? then whitespace and a capital, not after
+ * an abbreviation or an initial ("J. Smith").
+ */
 function sentenceEnds(text: string): number[] {
   const ends: number[] = [];
-  for (const match of text.matchAll(/[.!?]+["'”’)]?(?=\s+\S)/g)) {
+  for (const match of text.matchAll(/[.!?]+["'”’)\]]*(?=\s+["'“‘(]?[A-Z0-9])/g)) {
     const end = match.index + match[0].length;
-    if (!ABBREVIATIONS.test(text.slice(Math.max(0, end - 8), end))) ends.push(end);
+    const before = text.slice(Math.max(0, end - 10), end).replace(/["'”’)\]]+$/, '');
+    if (!ABBREVIATIONS.test(before) && !/(?:^|[\s(“"])[A-Z]\.$/.test(before)) ends.push(end);
   }
   return ends;
 }

@@ -89,7 +89,7 @@ export function viewForSession(
       // A completed session with no pitch should be impossible, but rendering a
       // blank page because of it would be the one failure this product cannot
       // have. Fall through to the deterministic template instead.
-      return session.generated_pitch
+      return session.generated_pitch?.trim()
         ? { state: 'completed', pitch: session.generated_pitch }
         : { state: 'failed' };
     case 'queued':
