@@ -113,3 +113,7 @@ begin
   end if;
   update public.cards set user_id = p_new_user_id, batch_id = null where id = v_card.id;
 end $fn$;
+
+-- Restated so the grant cannot drift: only the server (service role) may reassign.
+revoke execute on function public.ops_reassign_card(text, uuid) from public, anon, authenticated;
+grant execute on function public.ops_reassign_card(text, uuid) to service_role;
