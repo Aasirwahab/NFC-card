@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyLink,
+  latinNameFor,
   reconcileCard,
   withJobTitle,
   type FormValues,
@@ -139,5 +140,18 @@ describe('withJobTitle', () => {
     expect(withJobTitle('x', null)).toBe('x');
     const full = 'a'.repeat(495);
     expect(withJobTitle(full, 'Director')).toBe(full);
+  });
+});
+
+describe('latinNameFor', () => {
+  const card = { name: '王小明', name_latin: 'Wang Xiaoming' };
+
+  it('brings the romanisation back when the card name is taken', () => {
+    expect(latinNameFor('王小明', card)).toEqual({ forName: '王小明', alt: 'Wang Xiaoming' });
+  });
+
+  it('gives none for a different typed name, or a card without one', () => {
+    expect(latinNameFor('李明', card)).toBeNull();
+    expect(latinNameFor('王小明', { name: '王小明', name_latin: null })).toBeNull();
   });
 });

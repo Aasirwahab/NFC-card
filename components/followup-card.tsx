@@ -5,6 +5,7 @@ import styles from '@/app/ui-slice.module.css';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import type { FollowupItem } from '@/lib/db/rep';
+import { linkedinHref } from '@/lib/domain/linkedin';
 import { apiSend } from '@/lib/http/client';
 
 /**
@@ -55,9 +56,9 @@ export function FollowupCard({ item }: { item: FollowupItem }) {
         <Button type="button" size="sm" variant="secondary" onClick={copy}>
           {copied ? 'Copied' : 'Copy'}
         </Button>
-        {item.channel === 'linkedin' && item.linkedinUrl ? (
+        {item.channel === 'linkedin' && linkedinHref(item.linkedinUrl) ? (
           <a
-            href={item.linkedinUrl}
+            href={linkedinHref(item.linkedinUrl)!}
             target="_blank"
             rel="noopener noreferrer"
             className="text-ink-2 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink text-[14px] underline underline-offset-2"

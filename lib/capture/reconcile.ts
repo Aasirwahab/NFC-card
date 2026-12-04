@@ -1,4 +1,4 @@
-import type { CardFields } from '@/lib/capture/card';
+import type { CardFields } from '@/lib/capture/card-fields';
 
 /**
  * Cards against what the rep already typed. A scan never overwrites typing: an empty
@@ -136,4 +136,18 @@ export function classifyLink(text: string): { kind: 'linkedin' | 'website'; valu
   } catch {
     return null;
   }
+}
+
+/**
+ * The romanised form of a scanned name belongs to the card's name only. It is returned when the
+ * name now in the form IS the card's name (filled by the scan, or taken from a "the card says
+ * something different" question), and never for a name the rep typed instead. PURE.
+ */
+export function latinNameFor(
+  nameInForm: string,
+  card: { name: string | null; name_latin: string | null },
+): { forName: string; alt: string } | null {
+  const now = nameInForm.trim();
+  if (!card.name_latin || !card.name || now !== card.name.trim()) return null;
+  return { forName: now, alt: card.name_latin };
 }

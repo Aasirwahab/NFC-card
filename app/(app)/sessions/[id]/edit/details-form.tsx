@@ -13,10 +13,11 @@ import type { Row } from '@/lib/db/types';
 import { LookupPicker, type LookupPickerApi } from '@/components/lookup-picker';
 import { shrinkToJpeg } from '@/lib/browser/image';
 import { readQrFromPhoto } from '@/lib/browser/qr-photo';
-import { NO_CARD, type CardFields } from '@/lib/capture/card-fields';
+import { cleanWebsite, NO_CARD, type CardFields } from '@/lib/capture/card-fields';
 import type { NoteFill } from '@/lib/capture/note';
 import {
   classifyLink,
+  latinNameFor,
   reconcileCard,
   sameValue,
   withJobTitle,
@@ -115,6 +116,11 @@ export function DetailsForm({
   const [cardConflicts, setCardConflicts] = useState<CardConflict[]>([]);
   // The romanised form of a scanned non-Latin name; only valid while the name is still the scanned one.
   const [latinName, setLatinName] = useState<{ forName: string; alt: string } | null>(null);
+  // The card's romanisation, kept so taking the card's name from a conflict brings it back.
+  const [cardNames, setCardNames] = useState<{ name: string | null; name_latin: string | null }>({
+    name: null,
+    name_latin: null,
+  });
   const altNameFor = (n: string) =>
     latinName && latinName.forName === n.trim() ? latinName.alt : undefined;
   const [saving, setSaving] = useState(false);
@@ -599,6 +605,7 @@ export function DetailsForm({
             setMoreOpen(true);
           }
           setCardSnap(card);
+          setCardNames({ name: card.name, name_latin: card.name_latin });
           // The romanisation belongs to the card's name, so keep it only when that name went in.
           const scanned = f.name ?? (card.name && now.name.trim() === card.name ? card.name : null);
           setLatinName(
@@ -776,6 +783,7 @@ export function DetailsForm({
                     aria-label={`Use the card’s ${c.field}: ${c.card}`}
                     onClick={() => {
                       applyField(c.field, c.card);
+                      if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field));
                     }}
                     className="border-accent bg-accent h-10 rounded-lg border px-3 text-[13px] font-medium text-white"
@@ -1203,7 +1211,9 @@ function CardScan({
       if (stale()) return;
       // A plain link in a QR is only a website to offer; the photo may still be a whole card.
       const card =
-        qr.kind === 'link' ? { ...read, website: read.website ?? new URL(qr.url).hostname } : read;
+        qr.kind === 'link'
+          ? { ...read, website: read.website ?? cleanWebsite(new URL(qr.url).hostname) }
+          : read;
       const found = [card.name, card.company, card.email, card.phone, card.website].filter(
         Boolean,
       ).length;

@@ -22,7 +22,10 @@ function pixels(source: HTMLImageElement, side: number, centre: boolean) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) return null;
   context.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  return context.getImageData(0, 0, canvas.width, canvas.height);
+  const data = context.getImageData(0, 0, canvas.width, canvas.height);
+  // Hand the canvas's memory back at once: iOS Safari caps the total, and a big one lingers.
+  canvas.width = canvas.height = 0;
+  return data;
 }
 
 export async function readQrFromPhoto(file: File): Promise<QrResult> {
