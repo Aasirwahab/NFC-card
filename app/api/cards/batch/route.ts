@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { getStaff } from '@/lib/auth/staff';
+import { MAX_CARDS_PER_BATCH, spendDailyBudget } from '@/lib/security/budget';
 import { serviceClient } from '@/lib/db/service';
 import { issueBatch } from '@/lib/cards/issue-batch';
 import { cardBatchSchema } from '@/lib/schemas/sessions';
@@ -23,6 +25,17 @@ export const POST = withRep(async (rep, request) => {
   }
 
   const { size, label } = parsed.data;
+
+  // Staff issue real print runs; everyone else is capped, because every card
+  // costs a row and a code from the shared space.
+  const staff = (await getStaff()) !== null;
+  if (!staff && size > MAX_CARDS_PER_BATCH) {
+    return fail('batch_too_large', 400, {
+      message: `You can issue up to ${MAX_CARDS_PER_BATCH} cards at a time.`,
+    });
+  }
+  const over = await spendDailyBudget(rep.userId, 'cardBatch', { exempt: staff });
+  if (over) return over;
 
   // crypto.randomBytes with rejection sampling (§22.1). The domain function owns
   // the alphabet and the bias handling; this owns the entropy source.

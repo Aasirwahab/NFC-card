@@ -29,12 +29,26 @@ export class ApiError extends Error {
  */
 export function failureMessage(parsed: unknown, fallback: string): string {
   if (typeof parsed !== 'object' || parsed === null) return fallback;
-  const body = parsed as { error?: unknown; issues?: unknown };
+  const body = parsed as { error?: unknown; issues?: unknown; message?: unknown };
+  // A spent daily budget carries a plain sentence for the rep to read as it is.
+  if (body.error === 'daily_limit' && typeof body.message === 'string') return body.message;
   if (Array.isArray(body.issues)) {
     const first = body.issues[0] as { message?: unknown } | undefined;
     if (first && typeof first.message === 'string' && first.message) return first.message;
   }
   return 'error' in body ? String(body.error) : fallback;
+}
+
+/** The message of a daily-budget refusal (429), or null for any other failure. */
+export function dailyLimitMessage(caught: unknown): string | null {
+  if (
+    caught instanceof ApiError &&
+    caught.status === 429 &&
+    caught.message.startsWith('Daily limit')
+  ) {
+    return caught.message;
+  }
+  return null;
 }
 
 function assertSameOrigin(path: string): void {

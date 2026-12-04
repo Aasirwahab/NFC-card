@@ -6,7 +6,7 @@
 /** Longest the rep waits for a search before being told to type it in. */
 export const LOOKUP_TIMEOUT_MS = 10_000;
 
-export type LookupFailure = 'timeout' | 'rate_limited' | 'unavailable';
+export type LookupFailure = 'timeout' | 'rate_limited' | 'daily_limit' | 'unavailable';
 
 /** Thrown by `withTimeout` when the search is too slow. */
 export class LookupTimeoutError extends Error {
@@ -37,11 +37,14 @@ export function classifyFailure(caught: unknown): LookupFailure {
   if (caught instanceof LookupTimeoutError) return 'timeout';
   const status = (caught as { status?: unknown } | null)?.status;
   const code = caught instanceof Error ? caught.message : '';
+  if (status === 429 && code.startsWith('Daily limit')) return 'daily_limit';
   return status === 429 || code === 'rate_limited' ? 'rate_limited' : 'unavailable';
 }
 
 export function failureText(kind: LookupFailure): string {
   if (kind === 'timeout') return 'Taking too long. Type it in, or try again.';
+  if (kind === 'daily_limit')
+    return 'Daily search limit reached. It resets at midnight UTC. Type it in.';
   if (kind === 'rate_limited') return 'Too many searches. Wait a minute or type it in.';
   return 'Search is not working right now. Type it in.';
 }

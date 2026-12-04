@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { modelFor } from '@/lib/ai/models';
 import { extractNote } from '@/lib/capture/note';
 import { checkRateLimit } from '@/lib/security/rate-limit';
@@ -31,6 +32,9 @@ export const POST = withRep(async (rep, request) => {
 
   const limit = await checkRateLimit('lookup', rep.userId);
   if (!limit.allowed) return fail('rate_limited', 429);
+
+  const over = await spendDailyBudget(rep.userId, 'noteReading');
+  if (over) return over;
 
   try {
     const fill = await extractNote({

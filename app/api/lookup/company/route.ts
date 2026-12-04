@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { jevClient } from '@/lib/jev/server';
 import { findCompanySite } from '@/lib/lookup/company';
 import { checkRateLimit } from '@/lib/security/rate-limit';
@@ -27,6 +28,9 @@ export const POST = withRep(async (rep, request) => {
 
   const limit = await checkRateLimit('lookup', rep.userId);
   if (!limit.allowed) return fail('rate_limited', 429);
+
+  const over = await spendDailyBudget(rep.userId, 'lookups');
+  if (over) return over;
 
   try {
     const lookup = await findCompanySite({

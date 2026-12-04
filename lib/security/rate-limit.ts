@@ -110,6 +110,53 @@ export async function checkRateLimit(name: LimitName, key: string): Promise<Rate
   }
 }
 
+const dailyLimiters = new Map<string, Ratelimit>();
+
+/**
+ * A per-key allowance that resets at midnight UTC (fixed one-day windows are
+ * aligned to the Unix epoch). Used for the per-user paid-work budgets in
+ * `budget.ts`. Fails open exactly like checkRateLimit; `degraded` tells the
+ * caller so it can raise an alert.
+ */
+export async function checkDailyBudget(
+  name: string,
+  key: string,
+  tokens: number,
+): Promise<RateLimitResult> {
+  if (!redis) return ALLOWED_DEGRADED;
+
+  const id = `${name}:${tokens}`;
+  let instance = dailyLimiters.get(id);
+  if (!instance) {
+    instance = new Ratelimit({
+      redis,
+      limiter: Ratelimit.fixedWindow(tokens, '1 d'),
+      prefix: `taplead:budget:${name}`,
+      analytics: false,
+    });
+    dailyLimiters.set(id, instance);
+  }
+
+  try {
+    const { success, remaining, reset } = await instance.limit(key);
+    return {
+      allowed: success,
+      degraded: false,
+      remaining,
+      retryAfter: Math.max(0, Math.ceil((reset - Date.now()) / 1000)),
+    };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'rate_limit_unavailable',
+        limit: name,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return ALLOWED_DEGRADED;
+  }
+}
+
 /**
  * Whether `key` still has budget on a limiter, WITHOUT spending any of it.
  *

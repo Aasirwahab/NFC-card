@@ -36,7 +36,7 @@ import {
 import type { SiteLookup } from '@/lib/lookup/company';
 import { profileBadge, profileSearchable } from '@/lib/lookup/picker-state';
 import type { ProfileLookup } from '@/lib/lookup/linkedin';
-import { ApiError, apiSend, apiUpload } from '@/lib/http/client';
+import { ApiError, apiSend, apiUpload, dailyLimitMessage } from '@/lib/http/client';
 import { hasNoFollowUpChannel } from '@/lib/schemas/sessions';
 
 /**
@@ -1101,11 +1101,13 @@ function CardScan({
     } catch (error) {
       const code = error instanceof ApiError ? error.message : '';
       setMessage(
-        code === 'rate_limited'
-          ? 'That is a lot of scans. Try again in a few minutes, or type it.'
-          : code === 'scan_unavailable' || code === 'scan_not_configured'
-            ? 'The card reader is not working right now. Type the details instead.'
-            : 'Could not read that card. Fill the form below instead.',
+        dailyLimitMessage(error)
+          ? `${dailyLimitMessage(error)} Type the details instead.`
+          : code === 'rate_limited'
+            ? 'That is a lot of scans. Try again in a few minutes, or type it.'
+            : code === 'scan_unavailable' || code === 'scan_not_configured'
+              ? 'The card reader is not working right now. Type the details instead.'
+              : 'Could not read that card. Fill the form below instead.',
       );
     } finally {
       setScanning(false);
@@ -1191,9 +1193,11 @@ function NoteBox({
     } catch (error) {
       const code = error instanceof ApiError ? error.message : '';
       setMessage(
-        code === 'model_not_configured' || code === 'ai_unavailable'
-          ? 'The AI isn’t available right now. Your words are still in the box: tap Save details to keep them.'
-          : 'Could not sort that. Your words are still in the box: tap Save details to keep them.',
+        dailyLimitMessage(error)
+          ? `${dailyLimitMessage(error)} Your words are still in the box: tap Save details to keep them.`
+          : code === 'model_not_configured' || code === 'ai_unavailable'
+            ? 'The AI isn’t available right now. Your words are still in the box: tap Save details to keep them.'
+            : 'Could not sort that. Your words are still in the box: tap Save details to keep them.',
       );
     } finally {
       setBusy(false);

@@ -86,3 +86,16 @@ describe('profileSearchable', () => {
     expect(profileSearchable('Sarah', 'A')).toBe(false);
   });
 });
+
+describe('daily limit', () => {
+  it('is its own failure, with a plain sentence', () => {
+    const caught = Object.assign(
+      new Error('Daily limit reached for searches. It resets at midnight UTC.'),
+      {
+        status: 429,
+      },
+    );
+    expect(classifyFailure(caught)).toBe('daily_limit');
+    expect(failureText('daily_limit')).toContain('midnight UTC');
+  });
+});
