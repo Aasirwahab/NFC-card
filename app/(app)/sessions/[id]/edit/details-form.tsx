@@ -12,7 +12,8 @@ import type { Niche } from '@/lib/db/rep';
 import type { Row } from '@/lib/db/types';
 import { LookupPicker, type LookupPickerApi } from '@/components/lookup-picker';
 import { shrinkToJpeg } from '@/lib/browser/image';
-import type { CardFields } from '@/lib/capture/card';
+import { readQrFromPhoto } from '@/lib/browser/qr-photo';
+import { NO_CARD, type CardFields } from '@/lib/capture/card-fields';
 import type { NoteFill } from '@/lib/capture/note';
 import {
   classifyLink,
@@ -21,6 +22,7 @@ import {
   withJobTitle,
   type CardConflict,
   type ReconciledField,
+  type ScanFields,
 } from '@/lib/capture/reconcile';
 import { serializeCaptureDraft } from '@/lib/capture/draft';
 import {
@@ -111,6 +113,7 @@ export function DetailsForm({
     website,
     email,
     phone,
+    linkedin,
     customProblems,
     problemCount: problems.length,
     selectedNiches,
@@ -122,6 +125,7 @@ export function DetailsForm({
       website,
       email,
       phone,
+      linkedin,
       customProblems,
       problemCount: problems.length,
       selectedNiches,
@@ -298,6 +302,7 @@ export function DetailsForm({
     else if (field === 'company') setCompany(value);
     else if (field === 'email') setEmail(value);
     else if (field === 'phone') setPhone(value);
+    else if (field === 'linkedin') setLinkedin(value);
     else setWebsite(value);
   }
 
@@ -317,13 +322,13 @@ export function DetailsForm({
 
   // A question about a value the rep has since edited is stale: drop it instead of overwriting their newer typing.
   const liveConflicts = cardConflicts.filter(
-    (c) => ({ name, company, email, phone, website })[c.field].trim() === c.typed,
+    (c) => ({ name, company, email, phone, website, linkedin })[c.field].trim() === c.typed,
   );
 
   const cardTick = (field: ReconciledField, label: string) =>
-    ({ name, company, email, phone, website })[field].trim() !== '' &&
+    ({ name, company, email, phone, website, linkedin })[field].trim() !== '' &&
     comparable(field, cardSnap[field] ?? '') !== '' &&
-    comparable(field, { name, company, email, phone, website }[field]) ===
+    comparable(field, { name, company, email, phone, website, linkedin }[field]) ===
       comparable(field, cardSnap[field] ?? '') &&
     !liveConflicts.some((c) => c.field === field)
       ? `${label} ✓ card`
@@ -654,7 +659,7 @@ export function DetailsForm({
 
       <CardScan
         scanEnabled={scanEnabled}
-        onScan={(card: CardFields) => {
+        onScan={(card: ScanFields) => {
           // Never overwrite typing: fill what is empty NOW, tick what agrees, ask about the rest.
           const now = latest.current;
           const result = reconcileCard(
@@ -664,6 +669,7 @@ export function DetailsForm({
               email: now.email,
               phone: now.phone,
               website: now.website,
+              linkedin: now.linkedin,
             },
             card,
           );
@@ -673,6 +679,7 @@ export function DetailsForm({
           if (f.email) setEmail(f.email);
           if (f.phone) setPhone(f.phone);
           if (f.website) setWebsite(f.website);
+          if (f.linkedin) setLinkedin(f.linkedin);
           if (card.title) {
             setMemorable((m) => withJobTitle(m, card.title));
             setMoreOpen(true);
@@ -686,7 +693,8 @@ export function DetailsForm({
             if (!card.website && !now.website.trim() && companyName.length >= 2) {
               siteLookup.current?.run({ name: companyName });
             }
-            if (profileSearchable(fullName, companyName)) {
+            // A QR code already gave us the link, so there is nothing to search for.
+            if (!card.linkedin && profileSearchable(fullName, companyName)) {
               profileLookup.current?.run({ name: fullName, company: companyName || undefined });
             }
           }
@@ -1081,7 +1089,7 @@ function CardScan({
   onScan,
 }: {
   scanEnabled: boolean;
-  onScan: (card: CardFields) => void;
+  onScan: (card: ScanFields) => void;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const [scanning, setScanning] = useState(false);
@@ -1094,8 +1102,23 @@ function CardScan({
     setScanning(true);
     setMessage(null);
     try {
+      // A QR code is read here, free, before any photo is uploaded.
+      const qr = await readQrFromPhoto(file);
+      if (qr.kind === 'linkedin') {
+        onScan({ ...NO_CARD, linkedin: qr.url });
+        setMessage('From their LinkedIn QR. Check it below.');
+        return;
+      }
+      if (qr.kind === 'vcard') {
+        onScan({ ...qr.card, linkedin: qr.linkedin });
+        setMessage('From their contact QR. Tap any field below to correct it.');
+        return;
+      }
       const blob = await shrinkToJpeg(file, 1400);
-      const card = await apiUpload<CardFields>('/api/capture/card', blob);
+      const read = await apiUpload<CardFields>('/api/capture/card', blob);
+      // A plain link in a QR is only a website to offer; the photo may still be a whole card.
+      const card =
+        qr.kind === 'link' ? { ...read, website: read.website ?? new URL(qr.url).hostname } : read;
       const found = [card.name, card.company, card.email, card.phone, card.website].filter(
         Boolean,
       ).length;
@@ -1131,7 +1154,7 @@ function CardScan({
         className={styles.scanButton}
       >
         <Camera className="h-5 w-5" aria-hidden="true" />
-        {scanning ? 'Reading card…' : 'Scan their card'}
+        {scanning ? 'Reading card…' : 'Scan card, badge or QR'}
       </button>
       <input
         ref={camera}
