@@ -190,45 +190,54 @@ export function wordCount(text: string): number {
 }
 
 /**
- * Display-time guard: a stored note can say "pick a time below" after the rep's booking
- * link went away. With no Book action on the page, point at the save-contact one instead.
- * The stored text is never changed.
- */
-export function withoutBookingPromise(text: string, hasBooking: boolean): string {
-  if (hasBooking) return text;
-  return text.replace(
-    /\b(pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(time|slot|call|meeting)(?:\s+that\s+suits\s+you)?\s+below\b/gi,
-    (match) =>
-      match[0] === match[0]!.toUpperCase() ? 'Save my contact below' : 'save my contact below',
-  );
-}
-
-/**
  * The note as display paragraphs: a trailing "— Sam" sign-off split off, and one long
  * paragraph broken at a sentence boundary near its middle, so it reads as two short ones.
  * Display only; the stored text is untouched.
  */
-export function pitchParagraphs(text: string): { body: string[]; signOff: string | null } {
-  let body = text.trim();
-  const sign = /(?:^|\n)\s*([—–-]\s[^\n]+)$/.exec(body);
-  const signOff = sign ? sign[1]!.trim() : null;
-  if (sign) body = body.slice(0, sign.index).trim();
+export function pitchParagraphs(
+  text: string,
+  signer: string,
+): { body: string[]; signOff: string | null } {
+  let body = text.replace(/\r\n?/g, '\n').trim();
+  // A last line that is just the rep's name after a dash, like "— Sam" or "- Sam Rivera".
+  const sign = /\n[ \t]*([—–-][ \t]+([^\n]{1,40}))$/.exec(body);
+  const first = signer.trim().toLowerCase();
+  const name = sign?.[2]!.trim().toLowerCase() ?? '';
+  const named =
+    sign !== null &&
+    first !== '' &&
+    (name === first || (/^\S+( \S+){1,2}$/.test(name) && name.startsWith(`${first} `)));
+  const signOff = named ? sign[1]!.trim() : null;
+  if (named) body = body.slice(0, sign.index).trim();
   let paragraphs = body
-    .split(/\n{2,}/)
+    .split(/\n(?:[ \t]*\n)+/)
     .map((p) => p.trim())
     .filter(Boolean);
   if (paragraphs.length === 1) {
-    const sentences = paragraphs[0]!
-      .match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)
-      ?.map((s) => s.trim());
-    if (sentences && sentences.length >= 4) {
-      // Break where the first part first reaches half the text.
-      const half = paragraphs[0]!.length / 2;
-      let cut = 0;
-      let length = 0;
-      while (cut < sentences.length - 1 && length < half) length += sentences[cut++]!.length + 1;
-      paragraphs = [sentences.slice(0, cut).join(' '), sentences.slice(cut).join(' ')];
+    const one = paragraphs[0]!;
+    const cuts = sentenceEnds(one);
+    if (cuts.length >= 3) {
+      // Break at the first sentence end that reaches half the text; slice the original.
+      const cut = cuts.find((index) => index >= one.length / 2) ?? cuts[cuts.length - 1]!;
+      paragraphs = [one.slice(0, cut).trim(), one.slice(cut).trim()];
     }
   }
   return { body: paragraphs, signOff };
+}
+
+const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|Ltd|Inc|Co|Mr|Mrs|Ms|Dr|St|vs|approx|No)\.$/i;
+
+/**
+ * Indexes just after a sentence end: . ! or ? then whitespace and a capital, not after
+ * an abbreviation or an initial ("J. Smith").
+ */
+function sentenceEnds(text: string): number[] {
+  const ends: number[] = [];
+  for (const match of text.matchAll(/[.!?]+["'”’)\]]*(?=\s+["'“‘(]?[A-Z0-9])/g)) {
+    const end = match.index + match[0].length;
+    const before = text.slice(Math.max(0, end - 10), end).replace(/["'”’)\]]+$/, '');
+    const initial = /(?:^|[\s(“"])[A-Z]\.$/.test(before) || /(?:[A-Za-z]\.){2,}$/.test(before);
+    if (!ABBREVIATIONS.test(before) && !initial) ends.push(end);
+  }
+  return ends;
 }

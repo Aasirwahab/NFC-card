@@ -12,7 +12,6 @@ import {
   publicEventName,
   relevantServices,
   templatePitch,
-  withoutBookingPromise,
 } from '@/lib/domain/pitch';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
@@ -161,11 +160,11 @@ export function ProspectView({
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
           {view.state === 'completed' ? (
-            <Pitch text={view.pitch} hasBooking={Boolean(bookingLink)} />
+            <Pitch text={view.pitch} signer={firstName(rep.fullName)} />
           ) : view.state === 'crafting' ? (
             <Crafting code={code} fallbackPitch={fallbackPitch} />
           ) : view.state === 'failed' ? (
-            <Pitch text={fallbackPitch} hasBooking={Boolean(bookingLink)} />
+            <Pitch text={fallbackPitch} signer={firstName(rep.fullName)} />
           ) : (
             <PendingBody
               eventName={publicEvent}
@@ -353,10 +352,10 @@ export function Header({
   );
 }
 
-function Pitch({ text, hasBooking }: { text: string; hasBooking: boolean }) {
+function Pitch({ text, signer }: { text: string; signer: string }) {
   // Two short paragraphs are enough to read at a glance; the rest opens on tap.
   // A trailing sign-off ("— Sam") stays visible.
-  const { body, signOff } = pitchParagraphs(withoutBookingPromise(text, hasBooking));
+  const { body, signOff } = pitchParagraphs(text, signer);
   const shown = body.slice(0, 2);
   const rest = body.slice(2);
   return (
