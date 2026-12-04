@@ -316,13 +316,13 @@ describe('review fixes, round 2', () => {
 
   it('blanks a CJK name written without spaces', () => {
     expect(redactNames('王小明是Solis的总监', ['王 小明'])).not.toMatch(/王小明/);
-    expect(redactNames('小明在Solis工作', ['王 小明'])).toBe(
-      '小明在Solis工作'.replace('小明', 'PERSON'),
-    );
+    expect(redactNames('山田太郎はSolisの部長', ['山田 太郎'])).not.toMatch(/山田太郎/);
   });
 
   it('keeps a one-character surname inside the company name', () => {
     expect(redactNames('总监 at 王氏集团', ['王 小明'])).toContain('王氏集团');
+    expect(redactNames('部長 at 太郎製作所', ['山田 太郎'])).toContain('太郎製作所');
+    expect(redactNames('店長 at 𠮷野家', ['𠮷 太郎'])).toContain('𠮷野家');
     expect(redactNames('Director at Alpha Ltd', ['Al Smith'])).toContain('Alpha');
   });
 

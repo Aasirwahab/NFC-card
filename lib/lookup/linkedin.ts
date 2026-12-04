@@ -359,28 +359,26 @@ export function redactNames(rawText: string, rawNames: string[]): string {
     .map((n) => n.replace(/\s+/g, ' ').trim())
     .flatMap((n) => (unspaced(n) ? [n, n.replace(/ /g, '')] : [n]))
     .filter((n) => n.length >= 3 || (n.length >= 2 && unspaced(n)));
-  // A first token on its own is blanked only when it is 2+ letters: one character is too
-  // often part of a company name (王 in 王氏集团), and blanking it would destroy the very
-  // employer evidence being judged. Accepted gap: a lone one-character given name can stay.
-  // In Chinese and Japanese order the given name comes LAST (王 小明), so every 2+ letter
-  // token of an unspaced-script name is blanked; spaced scripts blank the first name only.
+  // A name part on its own is blanked only in spaced scripts (first name, with letter
+  // boundaries). In unspaced scripts any part can also be part of a company name (王 in
+  // 王氏集团, 太郎 in 太郎製作所), and blanking it would destroy the very employer evidence being
+  // judged, so only the full name is blanked there. Accepted gap: a lone CJK name part in a
+  // snippet can reach Jev (which never sees the full name, emails or phone numbers).
   const firsts = names
-    .flatMap((n) => {
-      const tokens = normaliseName(n);
-      return unspaced(n) ? tokens : tokens.slice(0, 1);
-    })
+    .filter((n) => !unspaced(n))
+    .map((n) => normaliseName(n)[0])
     .filter((w): w is string => Boolean(w && w.length >= 2));
   let out = text;
   for (const phrase of [...new Set(phrases)].sort((a, b) => b.length - a.length)) {
     out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');
   }
   for (const first of new Set(firsts)) {
-    // Letter boundaries in any spaced script (\b only knows ASCII, so "Мария" would slip
-    // through, and "Al" must spare "Alpha"); unspaced scripts have no word edges at all.
-    const pattern = unspaced(first)
-      ? escapeRe(first)
-      : `(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`;
-    out = out.replace(new RegExp(pattern, 'giu'), 'PERSON');
+    // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through,
+    // and "Al" must spare "Alpha".
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`, 'giu'),
+      'PERSON',
+    );
   }
   return out;
 }
