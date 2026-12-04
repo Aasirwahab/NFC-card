@@ -382,3 +382,51 @@ describe('review fixes, round 2', () => {
     expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/exact');
   });
 });
+
+describe('romanised names written either way round', () => {
+  it('treats a reversed two-word romanisation as at most close', () => {
+    expect(nameRelation('Wang Xiaoming', 'Xiaoming Wang')).toBe('close');
+    expect(nameRelation('Wang Xiaoming', 'Wang Xiaoming')).toBe('same');
+  });
+
+  it('blanks every word of the romanisation, not just the first', () => {
+    const text = 'Xiaoming is a director at Solis';
+    expect(redactNames(text, ['王小明', 'Wang Xiaoming'])).toContain('Xiaoming');
+    expect(redactNames(text, ['王小明', 'Wang Xiaoming'], ['Wang Xiaoming'])).not.toMatch(
+      /Xiaoming/,
+    );
+  });
+
+  it('keeps Xiaoming Wang from reaching Jev and still finds him', async () => {
+    const queries: string[] = [];
+    const seen: string[] = [];
+    const lookup = await findLinkedInProfile({
+      search: async (q) => {
+        queries.push(q);
+        return [
+          {
+            url: 'https://www.linkedin.com/in/xiaoming-wang',
+            title: 'Xiaoming Wang - Director - Huawei | LinkedIn',
+            snippet: 'Xiaoming leads sales at Huawei.',
+          },
+        ];
+      },
+      jev: {
+        yes: async () => null,
+        pick: async ({ state }) => {
+          seen.push(state);
+          return { choice: 'same_company', confidence: 0.9, probabilities: {} } as never;
+        },
+      },
+      name: '王小明',
+      altName: 'Wang Xiaoming',
+      company: 'Huawei',
+    });
+    expect(lookup.candidates.length).toBeGreaterThan(0);
+    expect(lookup.candidates[0]!.label).not.toBe('no_match');
+    expect(seen.join(' ')).not.toMatch(/Xiaoming|Wang|王小明/);
+    expect(
+      queries.some((q) => q.startsWith('site:linkedin.com/in') && /Wang Xiaoming/.test(q)),
+    ).toBe(true);
+  });
+});
