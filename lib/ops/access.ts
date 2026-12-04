@@ -1,0 +1,101 @@
+import { z } from 'zod';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@/lib/db/types';
+
+/**
+ * Staff decisions on early access requests. PURE of auth and audit: the server
+ * actions check staff and write the audit row; this only talks to the table.
+ */
+
+type Db = SupabaseClient<Database>;
+
+export type AccessRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: string | null;
+  ref: string | null;
+  created_at: string;
+  approved_at: string | null;
+  approved_by: string | null;
+};
+
+export async function listAccessRequests(db: Db, limit = 500): Promise<AccessRow[]> {
+  const { data, error } = await db
+    .from('early_access_requests')
+    .select('id, name, email, role, ref, created_at, approved_at, approved_by')
+    // Waiting requests first, so a long list never hides someone to approve.
+    .order('approved_at', { ascending: false, nullsFirst: true })
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(`access list failed: ${error.message}`);
+  return data ?? [];
+}
+
+/** Returns the row's id when something changed, null when the row did not exist. */
+export async function setApproval(
+  db: Db,
+  id: string,
+  approve: boolean,
+  actor: string,
+): Promise<string | null> {
+  const { data, error } = await db
+    .from('early_access_requests')
+    .update(
+      approve
+        ? { approved_at: new Date().toISOString(), approved_by: actor.slice(0, 254) }
+        : { approved_at: null, approved_by: null },
+    )
+    .eq('id', id)
+    .select('id');
+  if (error) throw new Error(`access update failed: ${error.message}`);
+  return data?.[0]?.id ?? null;
+}
+
+export const inviteSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+});
+
+/**
+ * Approves an email directly. An existing request keeps the name the person gave;
+ * otherwise a new approved row is created from the staff's entry.
+ */
+export async function inviteByEmail(
+  db: Db,
+  input: { name: string; email: string },
+  actor: string,
+): Promise<string> {
+  const email = input.email;
+  const existing = await setApprovalByEmail(db, email, actor);
+  if (existing) return existing;
+
+  const { data, error } = await db
+    .from('early_access_requests')
+    .insert({
+      name: input.name,
+      email,
+      ref: 'invited',
+      approved_at: new Date().toISOString(),
+      approved_by: actor.slice(0, 254),
+    })
+    .select('id')
+    .single();
+  if (error) {
+    // Someone requested between the update and the insert: approve that row.
+    const raced = await setApprovalByEmail(db, email, actor);
+    if (raced) return raced;
+    throw new Error(`invite failed: ${error.message}`);
+  }
+  return data.id;
+}
+
+async function setApprovalByEmail(db: Db, email: string, actor: string): Promise<string | null> {
+  const { data, error } = await db
+    .from('early_access_requests')
+    .update({ approved_at: new Date().toISOString(), approved_by: actor.slice(0, 254) })
+    .eq('email', email)
+    .select('id');
+  if (error) throw new Error(`access update failed: ${error.message}`);
+  return data?.[0]?.id ?? null;
+}

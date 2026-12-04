@@ -2,6 +2,9 @@ import 'server-only';
 import { cache } from 'react';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { AWAITING_APPROVAL_PATH } from '@/lib/auth/access-copy';
+import { repMayUseApp } from '@/lib/auth/approval';
 import { env } from '@/lib/env';
 
 /**
@@ -44,6 +47,12 @@ export async function createAuthClient() {
 export type RepIdentity = {
   userId: string;
   email: string;
+  /**
+   * The email only once the person has confirmed it, else null. Approval is
+   * matched on this, never on `email`: otherwise anyone could sign up with an
+   * approved person's address and be let in before confirming it.
+   */
+  confirmedEmail?: string | null;
 };
 
 /**
@@ -58,7 +67,11 @@ async function loadRep(): Promise<RepIdentity | null> {
   } = await supabase.auth.getUser();
 
   if (error || !user) return null;
-  return { userId: user.id, email: user.email ?? '' };
+  return {
+    userId: user.id,
+    email: user.email ?? '',
+    confirmedEmail: user.email_confirmed_at ? (user.email ?? null) : null,
+  };
 }
 
 /**
@@ -69,12 +82,18 @@ async function loadRep(): Promise<RepIdentity | null> {
 export const getRep = cache(loadRep);
 
 /**
- * The same, but for routes that cannot proceed without a rep. Throws rather than
- * returning null so a missing check is a crash in development, not a silent
- * query scoped to `undefined`.
+ * The same, but for pages and actions that cannot proceed without a rep. Throws
+ * rather than returning null so a missing check is a crash in development, not a
+ * silent query scoped to `undefined`.
+ *
+ * Early access is invitation-only: a signed-in person who has not been approved
+ * (and is not staff) is sent to the "awaiting approval" page. This is the one
+ * place the page/action side checks it; `withRep` does the same for API routes.
+ * `getRep` stays a plain identity lookup so prospect-facing pages are untouched.
  */
 export async function requireRep(): Promise<RepIdentity> {
   const rep = await getRep();
   if (!rep) throw new Error('unauthenticated');
+  if (!(await repMayUseApp(rep.confirmedEmail ?? ''))) redirect(AWAITING_APPROVAL_PATH);
   return rep;
 }

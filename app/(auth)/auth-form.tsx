@@ -1,9 +1,11 @@
 'use client';
 
+import Link from 'next/link';
 import { useActionState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
+import { ACCESS_REQUEST_PATH } from '@/lib/auth/access-copy';
 import type { AuthFormState } from '@/lib/schemas/auth';
 
 type FieldSpec = {
@@ -61,6 +63,14 @@ export function AuthForm({
       {state.error ? (
         <p className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium" role="alert">
           {state.error}
+          {state.requestAccess ? (
+            <>
+              {' '}
+              <Link href={ACCESS_REQUEST_PATH} className="underline underline-offset-2">
+                Request access
+              </Link>
+            </>
+          ) : null}
         </p>
       ) : null}
 

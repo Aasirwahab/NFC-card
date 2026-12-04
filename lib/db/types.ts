@@ -308,6 +308,8 @@ export type Database = {
           ref: string | null;
           created_at: string;
           updated_at: string;
+          approved_at: string | null;
+          approved_by: string | null;
         };
         Insert: {
           id?: string;
@@ -318,6 +320,8 @@ export type Database = {
           ref?: string | null;
           created_at?: string;
           updated_at?: string;
+          approved_at?: string | null;
+          approved_by?: string | null;
         };
         Update: {
           id?: string;
@@ -328,6 +332,8 @@ export type Database = {
           ref?: string | null;
           created_at?: string;
           updated_at?: string;
+          approved_at?: string | null;
+          approved_by?: string | null;
         };
         Relationships: [];
       };
