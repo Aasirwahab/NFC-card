@@ -55,7 +55,10 @@ const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/'];
 
 export async function proxy(request: NextRequest) {
   const { pathname: path } = request.nextUrl;
-  if (isPublicPage(path) || SELF_AUTH_API.some((p) => path === p || path.startsWith(p))) {
+  if (
+    isPublicPage(path) ||
+    SELF_AUTH_API.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))
+  ) {
     return NextResponse.next();
   }
 

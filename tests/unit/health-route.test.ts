@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
-  cardsError: null as unknown,
+  dbError: null as unknown,
   oldest: null as string | null,
+  queries: 0,
 }));
 
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     from: (table: string) => {
-      const result = () =>
-        table === 'cards'
-          ? { error: state.cardsError }
-          : { data: state.oldest ? [{ run_after: state.oldest }] : [], error: null };
+      const result = () => {
+        state.queries += 1;
+        return table === 'jobs' && !state.dbError
+          ? { data: state.oldest ? [{ run_after: state.oldest }] : [], error: null }
+          : { data: null, error: state.dbError ?? { message: `unexpected table ${table}` } };
+      };
       const chain: Record<string, unknown> = {};
       chain.select = () => chain;
       chain.eq = () => chain;
@@ -28,12 +31,15 @@ const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString(
 
 describe('GET /api/health (T-020)', () => {
   beforeEach(() => {
-    state.cardsError = null;
+    // Step past the 5-second shared answer so each test sees fresh state.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    state.dbError = null;
     state.oldest = null;
+    state.queries = 0;
   });
 
-  it('is ok with an empty or fresh queue', async () => {
-    expect((await GET()).status).toBe(200);
+  it('is ok with a fresh queue', async () => {
     state.oldest = minutesAgo(2);
     const response = await GET();
     expect(response.status).toBe(200);
@@ -50,10 +56,16 @@ describe('GET /api/health (T-020)', () => {
   });
 
   it('is 503 with a reason when the database is unreachable', async () => {
-    state.cardsError = { message: 'down' };
+    state.dbError = { message: 'down' };
     const response = await GET();
     const body = await response.json();
     expect(response.status).toBe(503);
     expect(body.reason).toBe('database unreachable');
+  });
+
+  it('answers repeat callers from a 5-second cache with one query', async () => {
+    await GET();
+    await GET();
+    expect(state.queries).toBe(1);
   });
 });

@@ -14,44 +14,50 @@ export const dynamic = 'force-dynamic';
 
 const QUEUE_STALE_MINUTES = 10;
 
+// Anonymous callers share one answer for a few seconds, so health is not a cheap DB hammer.
+const CACHE_MS = 5_000;
+let cached: { at: number; body: object; status: number } | null = null;
+
 export async function GET() {
+  if (cached && Date.now() - cached.at < CACHE_MS) {
+    return NextResponse.json(cached.body, {
+      status: cached.status,
+      headers: { 'cache-control': 'no-store' },
+    });
+  }
   const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale'> = {};
   let reason: string | undefined;
 
   try {
-    // The cheapest query that proves the connection and the schema both exist.
-    const { error } = await serviceClient().from('cards').select('id').limit(1);
-    checks.database = error ? 'down' : 'ok';
-  } catch {
-    checks.database = 'down';
-  }
-  if (checks.database === 'down') reason = 'database unreachable';
-
-  if (checks.database === 'ok') {
-    // Oldest job that is due to run (run_after, so a backed-off retry is not "stale").
+    // One query proves the connection, the schema and the queue: the oldest job that
+    // is due to run (run_after, so a backed-off retry is not "stale").
     const { data, error } = await serviceClient()
       .from('jobs')
       .select('run_after')
       .eq('status', 'queued')
       .order('run_after', { ascending: true })
       .limit(1);
+    if (error) throw error;
+    checks.database = 'ok';
     const oldest = data?.[0]?.run_after;
     const ageMinutes = oldest ? (Date.now() - new Date(oldest).getTime()) / 60_000 : 0;
-    checks.queue = error ? 'down' : ageMinutes > QUEUE_STALE_MINUTES ? 'stale' : 'ok';
-    if (checks.queue === 'down') reason = 'queue unreadable';
+    checks.queue = ageMinutes > QUEUE_STALE_MINUTES ? 'stale' : 'ok';
     if (checks.queue === 'stale') {
       reason = `oldest queued job is ${Math.floor(ageMinutes)} minutes old (limit ${QUEUE_STALE_MINUTES})`;
     }
+  } catch {
+    checks.database = 'down';
+    reason = 'database unreachable';
   }
 
   checks.redis =
     process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
 
   const healthy = checks.database === 'ok' && checks.queue === 'ok';
+  const body = { status: healthy ? 'ok' : 'unhealthy', checks, ...(reason ? { reason } : {}) };
+  const status = healthy ? 200 : 503;
+  cached = { at: Date.now(), body, status };
 
   // TODO(T-020): alert channel
-  return NextResponse.json(
-    { status: healthy ? 'ok' : 'unhealthy', checks, ...(reason ? { reason } : {}) },
-    { status: healthy ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-  );
+  return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
