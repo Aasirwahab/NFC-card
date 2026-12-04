@@ -141,6 +141,23 @@ describe('the full page', () => {
     expect(at(noCal, 'Save Sam’s contact')).toBeLessThan(at(noCal, 'Connect with Sam on LinkedIn'));
   });
 
+  it('says booking is not set up when the pitch promises it but there is no link', () => {
+    const view = {
+      state: 'completed',
+      pitch: 'Tom, good to meet you.\n\nPick a time below.',
+    } as never;
+    const note = 'Booking isn’t set up yet. Save Sam’s contact or share your details below.';
+    const noCal = html(
+      createElement(ProspectView, { resolved: prospect({ view }, { bookingUrl: null }) }),
+    );
+    expect(noCal).toContain(note);
+    expect(html(createElement(ProspectView, { resolved: prospect({ view }) }))).not.toContain(note);
+    const plain = html(
+      createElement(ProspectView, { resolved: prospect({}, { bookingUrl: null }) }),
+    );
+    expect(plain).not.toContain(note);
+  });
+
   it('claims nothing about call length when the link does not say', () => {
     const generic = html(
       createElement(ProspectView, {

@@ -9,6 +9,7 @@ import { openingLine } from '@/lib/chat/assistant';
 import {
   midSentence,
   pitchParagraphs,
+  promisesBooking,
   publicEventName,
   relevantServices,
   templatePitch,
@@ -160,7 +161,15 @@ export function ProspectView({
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
           {view.state === 'completed' ? (
-            <Pitch text={view.pitch} signer={rep.fullName} />
+            <>
+              <Pitch text={view.pitch} signer={rep.fullName} />
+              {!bookingLink && promisesBooking(view.pitch) ? (
+                <p className="text-ink-2 mt-3 text-[13px]">
+                  Booking isn&rsquo;t set up yet. Save {first}&rsquo;s contact or share your details
+                  below.
+                </p>
+              ) : null}
+            </>
           ) : view.state === 'crafting' ? (
             <Crafting code={code} fallbackPitch={fallbackPitch} />
           ) : view.state === 'failed' ? (
