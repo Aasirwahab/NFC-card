@@ -259,4 +259,16 @@ describe('note display paragraphs', () => {
     expect(bullets.signOff).toBeNull();
     expect(bullets.body.join('\n')).toContain('- Email the team');
   });
+  it('takes only a line that is the rep name as the sign-off', () => {
+    expect(pitchParagraphs('A.\n\nB.\n\nC.\n- Share the same figures', 'Sam').signOff).toBeNull();
+    expect(pitchParagraphs('A.\n- Sam Rivera', 'Sam').signOff).toBe('- Sam Rivera');
+  });
+  it('treats CRLF and space-only blank lines as paragraph breaks', () => {
+    expect(pitchParagraphs('A.\r\n\r\nB.\n  \nC.', 'Sam').body).toEqual(['A.', 'B.', 'C.']);
+  });
+  it('does not split after a dotted initialism', () => {
+    const note =
+      'We serve the U.S. Midwest well. One more line. And another. Then a last one here.';
+    expect(pitchParagraphs(note, 'Sam').body[0]).toContain('U.S. Midwest');
+  });
 });

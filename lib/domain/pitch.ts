@@ -198,15 +198,19 @@ export function pitchParagraphs(
   text: string,
   signer: string,
 ): { body: string[]; signOff: string | null } {
-  let body = text.trim();
-  // A short last line after the body that names the rep, like "— Sam"; a final bullet stays.
-  const sign = /\n[ \t]*([—–-][ \t]+[^\n]{1,40})$/.exec(body);
+  let body = text.replace(/\r\n?/g, '\n').trim();
+  // A last line that is just the rep's name after a dash, like "— Sam" or "- Sam Rivera".
+  const sign = /\n[ \t]*([—–-][ \t]+([^\n]{1,40}))$/.exec(body);
+  const first = signer.trim().toLowerCase();
+  const name = sign?.[2]!.trim().toLowerCase() ?? '';
   const named =
-    sign && signer.trim() !== '' && sign[1]!.toLowerCase().includes(signer.trim().toLowerCase());
+    sign !== null &&
+    first !== '' &&
+    (name === first || (/^\S+( \S+){1,2}$/.test(name) && name.startsWith(`${first} `)));
   const signOff = named ? sign[1]!.trim() : null;
   if (named) body = body.slice(0, sign.index).trim();
   let paragraphs = body
-    .split(/\n{2,}/)
+    .split(/\n(?:[ \t]*\n)+/)
     .map((p) => p.trim())
     .filter(Boolean);
   if (paragraphs.length === 1) {
@@ -232,7 +236,8 @@ function sentenceEnds(text: string): number[] {
   for (const match of text.matchAll(/[.!?]+["'”’)\]]*(?=\s+["'“‘(]?[A-Z0-9])/g)) {
     const end = match.index + match[0].length;
     const before = text.slice(Math.max(0, end - 10), end).replace(/["'”’)\]]+$/, '');
-    if (!ABBREVIATIONS.test(before) && !/(?:^|[\s(“"])[A-Z]\.$/.test(before)) ends.push(end);
+    const initial = /(?:^|[\s(“"])[A-Z]\.$/.test(before) || /(?:[A-Za-z]\.){2,}$/.test(before);
+    if (!ABBREVIATIONS.test(before) && !initial) ends.push(end);
   }
   return ends;
 }
