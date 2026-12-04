@@ -85,5 +85,7 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
     console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
   }
 
-  return json({ ok: true });
+  // removed: false tells this browser only that it could not prove the record is its own,
+  // so the page never claims an erasure that did not happen.
+  return json({ ok: true, removed: proven });
 }

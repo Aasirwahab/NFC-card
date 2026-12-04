@@ -71,8 +71,8 @@ beforeEach(() => {
   state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: hash };
 });
 
-it('does nothing, with the normal answer, when only the code is known', async () => {
-  expect(await call()).toEqual([200, { ok: true }]);
+it('does nothing, and says nothing was removed, when only the code is known', async () => {
+  expect(await call()).toEqual([200, { ok: true, removed: false }]);
   expect(state.rpc).not.toHaveBeenCalled();
 });
 
@@ -87,7 +87,7 @@ it('does nothing for the wrong answers cookie, or when no answers were ever save
 
 it('deletes a physical card record for the browser that submitted details', async () => {
   state.jar.prospect_answers = TOKEN;
-  expect(await call()).toEqual([200, { ok: true }]);
+  expect(await call()).toEqual([200, { ok: true, removed: true }]);
   expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
 });
 

@@ -368,7 +368,7 @@ describe('remove my details', () => {
     set('ready');
     state.answersCookie = undefined;
     const res = await remove(post('/x'), params);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, removed: false });
     expect(state.rpc).not.toHaveBeenCalled();
   });
   it('still deletes a session without details', async () => {
@@ -382,7 +382,7 @@ describe('remove my details', () => {
   it('does nothing for an unverified card, and answers the same', async () => {
     set('unverified');
     const res = await remove(post('/x'), params);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, removed: false });
     expect(state.rpc).not.toHaveBeenCalled();
   });
   it.each(['ready', 'held'])('still deletes when %s', async (name) => {

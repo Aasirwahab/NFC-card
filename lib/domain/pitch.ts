@@ -242,4 +242,6 @@ function sentenceEnds(text: string): number[] {
 
 /** True when the pitch sends the reader "below" to book: stored pitches can outlive the rep's booking link. */
 export const promisesBooking = (text: string) =>
-  /below/i.test(text) && /\b(time|call|book\w*|slot)\b/i.test(text);
+  /\b(?:pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(?:time|slot|call|meeting)\b[^.!?\n]{0,30}\bbelow\b|\bbook(?:ing)?\b[^.!?\n]{0,40}\bbelow\b/i.test(
+    text,
+  );

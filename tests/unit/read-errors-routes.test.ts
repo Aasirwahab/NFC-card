@@ -265,7 +265,7 @@ describe('the remove route', () => {
   it('still answers ok without deleting when there is no record', async () => {
     tables = { cards: ok(null) };
     const res = await post();
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, removed: false });
     expect(rpcCalls).not.toContain('delete_session');
   });
 

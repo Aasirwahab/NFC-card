@@ -1,26 +1,48 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/insignar/pilot/route';
 
-const upsert = vi.hoisted(() => vi.fn(async () => ({ error: null })));
+const state = vi.hoisted(() => ({ inserted: null as { id: string } | null }));
+const upsert = vi.hoisted(() =>
+  vi.fn(() => ({
+    select: () => ({ maybeSingle: async () => ({ data: state.inserted, error: null }) }),
+  })),
+);
+const sendEmail = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from: () => ({ upsert }) }) }));
-vi.mock('@/lib/env', () => ({ env: { STAFF_EMAILS: [] } }));
-vi.mock('@/lib/email/mailer', () => ({ sendEmail: vi.fn() }));
+vi.mock('@/lib/env', () => ({ env: { STAFF_EMAILS: ['staff@insignar.test'] } }));
+vi.mock('@/lib/email/mailer', () => ({ sendEmail, emailConfigured: () => true }));
 vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
 }));
 
-it('ignores a repeat email instead of overwriting the earlier request', async () => {
-  const res = await POST(
+const submit = () =>
+  POST(
     new Request('https://x.test/api/insignar/pilot', {
       method: 'POST',
       body: JSON.stringify({ name: 'Maya', email: 'maya@calder.co', company: 'Calder' }),
     }),
   );
+
+beforeEach(() => {
+  upsert.mockClear();
+  sendEmail.mockClear();
+});
+
+it('ignores a repeat email instead of overwriting the earlier request, and sends no alert', async () => {
+  state.inserted = null;
+  const res = await submit();
   expect(res.status).toBe(200);
   expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ email: 'maya@calder.co' }), {
     onConflict: 'email',
     ignoreDuplicates: true,
   });
+  expect(sendEmail).not.toHaveBeenCalled();
+});
+
+it('alerts staff only for a new request', async () => {
+  state.inserted = { id: 'r1' };
+  expect((await submit()).status).toBe(200);
+  expect(sendEmail).toHaveBeenCalled();
 });

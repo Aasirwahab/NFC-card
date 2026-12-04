@@ -8,13 +8,19 @@ import { apiSend } from '@/lib/http/client';
  * emailing anyone. Two steps, because it cannot be undone.
  */
 export function RemoveDetails({ code }: { code: string }) {
-  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'error'>('idle');
+  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'unproven' | 'error'>(
+    'idle',
+  );
 
   async function remove() {
     setStep('busy');
     try {
-      await apiSend(`/api/landing/${code}/remove`, 'POST', {});
-      setStep('done');
+      const result = await apiSend<{ removed?: boolean }>(
+        `/api/landing/${code}/remove`,
+        'POST',
+        {},
+      );
+      setStep(result?.removed ? 'done' : 'unproven');
     } catch {
       setStep('error');
     }
@@ -24,6 +30,19 @@ export function RemoveDetails({ code }: { code: string }) {
     return (
       <p role="status" className="text-ink mt-4 text-[13px]">
         Done. Your details have been removed and this page no longer shows them.
+      </p>
+    );
+  }
+
+  if (step === 'unproven') {
+    return (
+      <p role="status" className="text-ink mt-4 text-[13px]">
+        We can&rsquo;t confirm from this browser that these details are yours, so nothing was
+        removed.{' '}
+        <a href="/privacy" className="underline underline-offset-2">
+          Ask for removal on the Privacy page
+        </a>
+        .
       </p>
     );
   }
