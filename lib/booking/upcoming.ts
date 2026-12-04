@@ -18,13 +18,12 @@ type BookingRow = {
 
 /**
  * Confirmed bookings that have not started, soonest first. A booking with no linked
- * session has no owner in the schema, so a rep sees it only when its email matches
- * one of their own leads; `seeAllUnlinked` (staff) shows the rest.
+ * session has no owner in the schema, so only staff (`seeAllUnlinked`) see it.
  */
 export function upcomingBookings(
   rows: BookingRow[],
   now: Date,
-  opts: { ownEmails: ReadonlySet<string>; seeAllUnlinked: boolean },
+  opts: { seeAllUnlinked: boolean },
 ): UpcomingBooking[] {
   return rows
     .filter(
@@ -32,9 +31,7 @@ export function upcomingBookings(
         r.status === 'confirmed' &&
         r.starts_at !== null &&
         Date.parse(r.starts_at) >= now.getTime() &&
-        (r.session_id !== null ||
-          opts.seeAllUnlinked ||
-          (r.prospect_email !== null && opts.ownEmails.has(r.prospect_email.toLowerCase()))),
+        (r.session_id !== null || opts.seeAllUnlinked),
     )
     .sort((a, b) => Date.parse(a.starts_at!) - Date.parse(b.starts_at!))
     .map((r) => ({

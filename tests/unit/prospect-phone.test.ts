@@ -10,6 +10,8 @@ describe('normalisePhone', () => {
     ['00353 1 234 5678', '+35312345678'],
     ['+1 415 555 0123', '+14155550123'],
     ['4155550123', '4155550123'],
+    // A French mobile typed without +33 is not UK-shaped, so it is not turned into +44.
+    ['06 12 34 56 78', '0612345678'],
   ])('accepts %j as %j', (input, out) => {
     expect(normalisePhone(input)).toBe(out);
   });
@@ -39,5 +41,15 @@ describe('card lead phone', () => {
       consent: true,
     });
     expect(lead?.phone).toBe('+34612345678');
+  });
+});
+
+import { looksLikeRequestContact } from '@/lib/domain/prospect-requests-view';
+
+describe('browser check for a call request', () => {
+  it('accepts landlines and international numbers for a call, UK mobiles only for a text', () => {
+    expect(looksLikeRequestContact('call', '020 7946 0958')).toBe(true);
+    expect(looksLikeRequestContact('call', '+33 6 12 34 56 78')).toBe(true);
+    expect(looksLikeRequestContact('call', '12345')).toBe(false);
   });
 });

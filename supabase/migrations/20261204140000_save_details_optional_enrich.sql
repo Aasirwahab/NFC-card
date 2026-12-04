@@ -35,8 +35,13 @@ begin
          prospect_website = nullif(p_details->>'prospect_website', ''),
          details_revision      = s.details_revision + 1,
          details_completed_at  = now(),
-         enrichment_status     = case when p_enqueue then 'queued' else 'failed' end,
-         enrichment_last_error = case when p_enqueue then null else 'daily_budget' end
+         -- Over budget: a pitch that already exists stays; otherwise the template shows.
+         enrichment_status     = case when p_enqueue then 'queued'
+                                      when s.enrichment_status = 'completed' then 'completed'
+                                      else 'failed' end,
+         enrichment_last_error = case when p_enqueue then null
+                                      when s.enrichment_status = 'completed' then s.enrichment_last_error
+                                      else 'daily_budget' end
    where s.id = p_session_id
      and s.user_id = p_user_id
      and s.status = 'active'

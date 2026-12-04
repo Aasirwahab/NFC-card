@@ -31,14 +31,14 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
 
   // Saving a lead always succeeds. The enrichment budget gates only the job: over
   // budget, the details are saved and the page falls back to the template pitch.
-  // A session that already has an enrich job (queued, running or done) has paid.
+  // A job already queued or running has paid; a new pitch after an edit pays again.
   const db = serviceClient();
   const { data: existing, error: existingError } = await db
     .from('jobs')
     .select('id')
     .eq('session_id', id)
     .eq('type', 'enrich')
-    .in('status', ['queued', 'running', 'succeeded'])
+    .in('status', ['queued', 'running'])
     .limit(1);
   if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
   const enqueue =

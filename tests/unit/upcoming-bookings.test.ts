@@ -11,7 +11,7 @@ const row = (id: string, over: Record<string, unknown> = {}) => ({
   status: 'confirmed',
   ...over,
 });
-const none = { ownEmails: new Set<string>(), seeAllUnlinked: false };
+const none = { seeAllUnlinked: false };
 
 describe('upcomingBookings', () => {
   it('keeps linked bookings, drops past, cancelled and undated ones, soonest first', () => {
@@ -25,10 +25,8 @@ describe('upcomingBookings', () => {
     expect(upcomingBookings(rows, now, none).map((b) => b.id)).toEqual(['soon', 'late']);
   });
 
-  it('shows an unlinked booking only to the rep whose lead email matches, or to staff', () => {
+  it('shows an unlinked booking only to staff, never to a rep by email match', () => {
     const rows = [row('ann'), row('bob')];
-    const own = { ownEmails: new Set(['ann@x.co']), seeAllUnlinked: false };
-    expect(upcomingBookings(rows, now, own).map((b) => b.id)).toEqual(['ann']);
     expect(upcomingBookings(rows, now, none)).toEqual([]);
     expect(upcomingBookings(rows, now, { ...none, seeAllUnlinked: true })).toHaveLength(2);
   });
