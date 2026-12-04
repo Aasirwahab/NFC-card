@@ -76,8 +76,19 @@ export function profileBadge(isLikely: boolean, label: string): string | undefin
   return undefined;
 }
 
-/** Enough to look for someone's LinkedIn: a first and last name, or a first name and the company. PURE. */
+/** Names in these scripts are written without spaces, so one token is already a full name. */
+const UNSPACED_NAME =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+/**
+ * Enough to look for someone's LinkedIn: a first and last name, a first name and the company,
+ * or a single Han/Japanese/Korean/Thai token of 2+ characters (王小明). PURE.
+ */
 export function profileSearchable(name: string, company: string): boolean {
   const n = name.trim();
-  return /\S+\s+\S+/.test(n) || (n.length >= 2 && company.trim().length >= 2);
+  return (
+    /\S+\s+\S+/.test(n) ||
+    (n.length >= 2 && company.trim().length >= 2) ||
+    ([...n].length >= 2 && UNSPACED_NAME.test(n))
+  );
 }
