@@ -46,14 +46,16 @@ export const DELETE = withRep(
     const code = normaliseCode((await context.params).code);
     if (!isValidCode(code)) return fail('invalid_request', 400);
 
-    const { error } = await serviceClient()
+    // Only an unassigned card is voided; `closed: false` tells the app a scan won the race.
+    const { data, error } = await serviceClient()
       .from('cards')
       .update({ status: 'voided' })
       .eq('code', code)
       .eq('user_id', rep.userId)
       .eq('status', 'available')
-      .not('screen_issued_at', 'is', null);
+      .not('screen_issued_at', 'is', null)
+      .select('id');
     if (error) return fail('temporarily_unavailable', 503);
-    return json({ closed: true }, { headers: { 'cache-control': 'no-store' } });
+    return json({ closed: data.length > 0 }, { headers: { 'cache-control': 'no-store' } });
   },
 );

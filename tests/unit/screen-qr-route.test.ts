@@ -26,8 +26,7 @@ vi.mock('@/lib/env', () => ({
 }));
 vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
-  checkRateLimit: async () => ({ allowed: true, degraded: true }),
-  peekRateLimit: async () => true,
+  checkRateLimit: async (name: string) => ({ allowed: name !== 'landingMiss', degraded: true }),
 }));
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
@@ -51,7 +50,7 @@ vi.mock('@/lib/db/service', () => ({
           Object.assign(query, {
             then: (resolve: (v: unknown) => void) => {
               if (row) Object.assign(row, patch);
-              resolve({ error: null });
+              resolve({ data: row ? [{ id: 'x' }] : [], error: null });
             },
           }),
       };
@@ -185,4 +184,17 @@ it('never voids a card that was already bound', async () => {
   state.card.status = 'assigned';
   expect((await DELETE(statusRequest, context)).ok).toBe(true);
   expect(state.card.status).toBe('assigned');
+});
+
+it('reports closed:false instead of voiding when the scan already bound the card', async () => {
+  state.card.status = 'assigned';
+  expect(await (await DELETE(statusRequest, context)).json()).toEqual({ closed: false });
+  state.card.status = 'available';
+  expect(await (await DELETE(statusRequest, context)).json()).toEqual({ closed: true });
+});
+
+it('serves a valid code even when the IP has used up its miss allowance', async () => {
+  state.rep = null;
+  const response = await scan(scanRequest(), context);
+  expect(response.status).toBe(307);
 });

@@ -19,6 +19,7 @@ import { OwnerCard } from './owner-card';
 import { ProspectView } from './prospect-view';
 import { RepView } from './rep-view';
 import { Programmed, StaffTapBanner } from './programmed';
+import { OtherBrowser } from './other-browser';
 import { Unavailable } from './unavailable';
 
 /**
@@ -110,6 +111,8 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     // and the card with it.
     return <Unavailable />;
   }
+
+  if (resolved.audience === 'missing' && resolved.otherBrowser) return <OtherBrowser />;
 
   if (resolved.audience === 'missing') {
     // Byte-identical to an unknown code: nothing distinguishes "no such card"
