@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import { Button } from '@/components/ui/button';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { PhotoUpload } from './photo-upload';
@@ -125,7 +126,11 @@ export function ProfileForm({
 
         <Field
           label="Booking link"
-          hint="Your booking link. Prospects book straight from their page; leave it blank to hide booking."
+          hint={
+            profile?.booking_url && !parseBookingUrl(profile.booking_url)
+              ? 'Your saved link is not a cal.com link, so prospects cannot book from their page. Paste a cal.com link, or clear it, before saving.'
+              : 'Your booking link. Prospects book straight from their page; leave it blank to hide booking.'
+          }
           htmlFor="booking_url"
         >
           <Input

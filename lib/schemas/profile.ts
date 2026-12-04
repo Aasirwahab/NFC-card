@@ -36,7 +36,7 @@ export const profileSchema = z.object({
   // The rep's Cal.com event, embedded on every prospect page (§19.1).
   booking_url: blank(300).refine(
     (v) => v === null || parseBookingUrl(v) !== null,
-    'Paste your Cal.com link, e.g. https://cal.com/you/15min',
+    'Paste your Cal.com link, e.g. https://cal.com/you/15min. Only cal.com and app.cal.com links are supported.',
   ),
   // On the vCard a prospect saves from the page. Optional, and deliberately not
   // the sign-in address, which is not the rep's to publish by default.

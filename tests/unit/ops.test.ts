@@ -118,6 +118,9 @@ describe('shared profile schema (rep settings and ops edit)', () => {
       profileSchema.safeParse({ full_name: 'Adam', booking_url: 'http://cal.com/adam/15min' })
         .success,
     ).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Adam', booking_url: 'https://cal.eu/adam' }).success,
+    ).toBe(false);
     expect(profileSchema.safeParse({ full_name: 'Adam', contact_email: 'nope' }).success).toBe(
       false,
     );
