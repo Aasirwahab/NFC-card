@@ -201,12 +201,10 @@ export function pitchParagraphs(
   let body = text.replace(/\r\n?/g, '\n').trim();
   // A last line that is just the rep's name after a dash, like "— Sam" or "- Sam Rivera".
   const sign = /\n[ \t]*([—–-][ \t]+([^\n]{1,40}))$/.exec(body);
-  const first = signer.trim().toLowerCase();
-  const name = sign?.[2]!.trim().toLowerCase() ?? '';
-  const named =
-    sign !== null &&
-    first !== '' &&
-    (name === first || (/^\S+( \S+){1,2}$/.test(name) && name.startsWith(`${first} `)));
+  // signer is the rep's full name; the line must be exactly it or its first word.
+  const full = signer.trim().toLowerCase().replace(/\s+/g, ' ');
+  const name = sign?.[2]!.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
+  const named = sign !== null && full !== '' && (name === full || name === full.split(' ')[0]);
   const signOff = named ? sign[1]!.trim() : null;
   if (named) body = body.slice(0, sign.index).trim();
   let paragraphs = body
