@@ -41,6 +41,8 @@ vi.mock('@/lib/security/once', () => ({ claimOnce: async () => true }));
 vi.mock('@/lib/alert', () => ({ alert: () => {} }));
 vi.mock('@/lib/security/rate-limit', () => ({
   checkDailyBudget: async () => ({ allowed: true, degraded: false, remaining: 299, retryAfter: 0 }),
+  readStrikes: async () => 0,
+  addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
   peekRateLimit: async () => true,

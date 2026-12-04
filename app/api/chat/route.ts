@@ -27,7 +27,21 @@ import { emailConfigured } from '@/lib/email/mailer';
 import { snapshotSchema } from '@/lib/enrich/snapshot';
 import { env } from '@/lib/env';
 import { spendDailyBudget } from '@/lib/security/budget';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import {
+  IP_STRIKE_LIMIT,
+  SESSION_STRIKE_LIMIT,
+  lockedReply,
+  newCanary,
+  preFilter,
+  sanitiseInput,
+} from '@/lib/chat/guard';
+import {
+  addStrike,
+  checkRateLimit,
+  clientIp,
+  peekRateLimit,
+  readStrikes,
+} from '@/lib/security/rate-limit';
 
 /**
  * POST /api/chat — the prospect page's assistant (spec §18).
@@ -52,6 +66,8 @@ export const maxDuration = 60;
 
 const HISTORY_TURNS = 8;
 const MODEL_TIMEOUT_MS = 20_000;
+const SESSION_STRIKE_TTL = 24 * 60 * 60;
+const IP_STRIKE_TTL = 60 * 60;
 
 const requestSchema = z.object({
   code: z.string().trim().min(1).max(32),
@@ -64,6 +80,10 @@ export async function POST(request: Request) {
 
   const parsed = requestSchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
+  // Invisible characters (tag, bidi, zero-width) are removed before anything reads, stores
+  // or sends the message.
+  const message = sanitiseInput(parsed.data.message);
+  if (!message) return fail('invalid_request', 400);
 
   const code = normaliseCode(parsed.data.code);
   const ip = clientIp(await headers());
@@ -113,12 +133,68 @@ export async function POST(request: Request) {
 
   const actions = availableActions(snapshot.data, { emailEnabled: emailConfigured() });
   const context = chatContext(snapshot.data, actions);
-  const intent = routeKnownIntent(parsed.data.message, actions);
+  const strikeKeys = {
+    session: `session:${session.id}`,
+    ip: ip === 'unknown' ? null : `ip:${ip}`,
+  };
+  /** One strike for this session and IP; logs `chat_locked` the moment either closes the chat. */
+  const strike = async (reason: string) => {
+    const [sessionCount, ipCount] = await Promise.all([
+      addStrike(strikeKeys.session, SESSION_STRIKE_TTL),
+      strikeKeys.ip ? addStrike(strikeKeys.ip, IP_STRIKE_TTL) : Promise.resolve(0),
+    ]);
+    const scopes = [
+      ...(sessionCount === SESSION_STRIKE_LIMIT ? ['session'] : []),
+      ...(ipCount === IP_STRIKE_LIMIT ? ['ip'] : []),
+    ];
+    if (scopes.length > 0) {
+      console.warn(
+        JSON.stringify({
+          event: 'chat_locked',
+          sessionId: session.id,
+          scope: scopes.join('+'),
+          reason,
+        }),
+      );
+    }
+  };
+
+  // Closed after two strikes: fixed message, no model call, nothing else spent.
+  const [sessionStrikes, ipStrikes] = await Promise.all([
+    readStrikes(strikeKeys.session),
+    strikeKeys.ip ? readStrikes(strikeKeys.ip) : Promise.resolve(0),
+  ]);
+  if (sessionStrikes >= SESSION_STRIKE_LIMIT || ipStrikes >= IP_STRIKE_LIMIT) {
+    return json({
+      reply: lockedReply(context.repFirstName),
+      remaining: 0,
+      locked: true,
+    });
+  }
+
   // What we keep never contains a phone number or email the visitor typed.
-  const storedQuestion = redactContacts(parsed.data.message);
+  const storedQuestion = redactContacts(message);
+
+  // Known attack phrases: the fixed injection reply, no model call, no claim on the five.
+  const attack = preFilter(parsed.data.message);
+  if (attack.hit) {
+    await strike(`prefilter:${attack.rule}`);
+    const reply = fallbackReply(context, 'injection');
+    // Not stored: a blocked message must never come back as history. No message text logged.
+    console.warn(
+      JSON.stringify({ event: 'chat_blocked', sessionId: session.id, rule: attack.rule }),
+    );
+    return json({
+      reply,
+      outcome: 'injection',
+      remaining: Math.max(0, CHAT_CAP - session.chat_response_count),
+    });
+  }
+
+  const intent = routeKnownIntent(message, actions);
 
   // A greeting or thanks is answered with fixed text and spends nothing (§18.1).
-  const smallTalk = smallTalkReply(parsed.data.message, context.repFirstName, context.businessName);
+  const smallTalk = smallTalkReply(message, context.repFirstName, context.businessName);
   if (smallTalk !== null || intent !== null) {
     // Once the five are used, a greeting must not invite another question.
     const remaining = Math.max(0, CHAT_CAP - session.chat_response_count);
@@ -187,14 +263,49 @@ export async function POST(request: Request) {
     return fail('chat_unavailable', 502);
   }
 
+  // Turns answered with the injection fallback never go back to the model as history.
+  const injectionReply = fallbackReply(context, 'injection');
+  const turns: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of (history ?? []).slice().reverse()) {
+    const role = m.role as 'user' | 'assistant';
+    if (role === 'assistant' && m.content === injectionReply) {
+      if (turns.at(-1)?.role === 'user') turns.pop();
+      continue;
+    }
+    turns.push({ role, content: m.content });
+  }
+
+  // Split-turn attacks: screen the recent visitor turns joined to the new message.
+  const joined = [...turns.filter((t) => t.role === 'user').map((t) => t.content), message].join(
+    ' ',
+  );
+  const split = preFilter(joined);
+  const [sessionNow, ipNow] = await Promise.all([
+    readStrikes(strikeKeys.session),
+    strikeKeys.ip ? readStrikes(strikeKeys.ip) : Promise.resolve(0),
+  ]);
+  const lockedNow = sessionNow >= SESSION_STRIKE_LIMIT || ipNow >= IP_STRIKE_LIMIT;
+  if (split.hit || lockedNow) {
+    const rule = split.hit ? split.rule : 'locked';
+    await db.rpc('release_chat_response', { p_session_id: session.id });
+    if (lockedNow) {
+      return json({ reply: lockedReply(context.repFirstName), remaining: 0, locked: true });
+    }
+    await strike(`prefilter_joined:${rule}`);
+    console.warn(JSON.stringify({ event: 'chat_blocked', sessionId: session.id, rule }));
+    return json({
+      reply: injectionReply,
+      outcome: 'injection',
+      remaining: Math.max(0, CHAT_CAP - session.chat_response_count),
+    });
+  }
+
   const messages: ModelMessage[] = [
-    ...(history ?? [])
-      .slice()
-      .reverse()
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: redactContacts(m.content) })),
-    { role: 'user', content: redactContacts(parsed.data.message) },
+    ...turns.map((t) => ({ role: t.role, content: redactContacts(t.content) })),
+    { role: 'user', content: redactContacts(message) },
   ];
 
+  const canary = newCanary();
   let reply: ModelReply | null = null;
   let modelFailed = false;
   let refunded = false;
@@ -202,7 +313,7 @@ export async function POST(request: Request) {
   try {
     const result = await generateText({
       model: modelFor('chat').model,
-      instructions: chatInstructions(context),
+      instructions: chatInstructions(context, canary),
       messages,
       output: Output.object({ schema: modelReplySchema }),
       abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
@@ -225,7 +336,11 @@ export async function POST(request: Request) {
     reply = { outcome: 'unknown', reply: fallbackReply(context), action: null };
   }
 
-  const checked = checkReply(reply, context);
+  const checked = checkReply(reply, context, canary);
+  // The model calling it an injection, or its reply echoing the prompt, is a strike.
+  if (!modelFailed && checked.outcome === 'injection') {
+    await strike(checked.ok ? 'model_outcome' : 'reply_replaced');
+  }
   if (!checked.ok) {
     console.warn(
       JSON.stringify({
