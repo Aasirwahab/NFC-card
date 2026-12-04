@@ -1,4 +1,5 @@
 import { fail, withRep } from '@/lib/api';
+import { readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { printedCode } from '@/lib/cards/issue-batch';
 import { env } from '@/lib/env';
@@ -16,27 +17,34 @@ export const GET = withRep(async (rep, _request, context: { params: Promise<{ id
   const { id } = await context.params;
   const db = serviceClient();
 
-  const { data: batch } = await db
-    .from('card_batches')
-    .select('id, label, created_at')
-    .eq('id', id)
-    .eq('user_id', rep.userId)
-    .maybeSingle();
+  // A failed read throws, so withRep answers 500 rather than a short list of tags.
+  const batch = readOne(
+    'batch read',
+    await db
+      .from('card_batches')
+      .select('id, label, created_at')
+      .eq('id', id)
+      .eq('user_id', rep.userId)
+      .maybeSingle(),
+  );
 
   if (!batch) return fail('batch_not_found', 404);
 
-  const { data: cards } = await db
-    .from('cards')
-    .select('code, status')
-    .eq('batch_id', batch.id)
-    .eq('user_id', rep.userId)
-    .order('created_at', { ascending: true });
+  const cards = readMany(
+    'batch cards read',
+    await db
+      .from('cards')
+      .select('code, status')
+      .eq('batch_id', batch.id)
+      .eq('user_id', rep.userId)
+      .order('created_at', { ascending: true }),
+  );
 
   const origin = env.NEXT_PUBLIC_APP_URL;
 
   const rows = [
     'code,url,qr_url,status,print_code',
-    ...(cards ?? []).map(
+    ...cards.map(
       (card) =>
         `${card.code},${tagUrl(origin, card.code)},${qrUrl(origin, card.code)},${card.status},${printedCode(card.code)}`,
     ),

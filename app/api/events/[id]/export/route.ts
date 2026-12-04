@@ -1,4 +1,5 @@
 import { fail, withRep } from '@/lib/api';
+import { readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { leadsCsv, type LeadRow } from '@/lib/domain/leads-csv';
 
@@ -10,31 +11,40 @@ export const GET = withRep(async (rep, _request, context: { params: Promise<{ id
   const { id } = await context.params;
   const db = serviceClient();
 
-  const { data: event } = await db
-    .from('events')
-    .select('id, name')
-    .eq('id', id)
-    .eq('user_id', rep.userId)
-    .maybeSingle();
+  // A failed read throws, so withRep answers 500 rather than a partial file or a 404.
+  const event = readOne(
+    'export event read',
+    await db.from('events').select('id, name').eq('id', id).eq('user_id', rep.userId).maybeSingle(),
+  );
   if (!event) return fail('event_not_found', 404);
 
-  const { data: sessions } = await db
-    .from('sessions')
-    .select(
-      'id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at',
-    )
-    .eq('event_id', id)
-    .eq('user_id', rep.userId)
-    .eq('status', 'active')
-    .order('event_sequence_number', { ascending: true });
+  const sessions = readMany(
+    'export sessions read',
+    await db
+      .from('sessions')
+      .select(
+        'id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at',
+      )
+      .eq('event_id', id)
+      .eq('user_id', rep.userId)
+      .eq('status', 'active')
+      .order('event_sequence_number', { ascending: true }),
+  );
 
-  const ids = (sessions ?? []).map((s) => s.id);
-  const { data: bookings } = ids.length
-    ? await db.from('bookings').select('session_id').in('session_id', ids).eq('status', 'confirmed')
-    : { data: [] };
-  const booked = new Set((bookings ?? []).map((b) => b.session_id));
+  const ids = sessions.map((s) => s.id);
+  const bookings = ids.length
+    ? readMany(
+        'export bookings read',
+        await db
+          .from('bookings')
+          .select('session_id')
+          .in('session_id', ids)
+          .eq('status', 'confirmed'),
+      )
+    : [];
+  const booked = new Set(bookings.map((b) => b.session_id));
 
-  const rows: LeadRow[] = (sessions ?? []).map((s) => ({ ...s, booked: booked.has(s.id) }));
+  const rows: LeadRow[] = sessions.map((s) => ({ ...s, booked: booked.has(s.id) }));
   const slug = event.name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')

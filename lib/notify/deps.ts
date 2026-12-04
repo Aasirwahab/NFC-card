@@ -1,4 +1,5 @@
 import 'server-only';
+import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { primaryProblem } from '@/lib/domain/pitch';
 import { sendEmail } from '@/lib/email/mailer';
@@ -11,21 +12,27 @@ export function productionNotifyTapDeps(): NotifyTapDeps {
 
   return {
     async load(sessionId): Promise<TapAlertData | null> {
-      const { data: session } = await db
-        .from('sessions')
-        .select(
-          'status, user_id, event_id, prospect_name, prospect_company, problems, custom_problems',
-        )
-        .eq('id', sessionId)
-        .maybeSingle();
+      const session = readOne(
+        'tap alert session read',
+        await db
+          .from('sessions')
+          .select(
+            'status, user_id, event_id, prospect_name, prospect_company, problems, custom_problems',
+          )
+          .eq('id', sessionId)
+          .maybeSingle(),
+      );
       if (!session) return null;
 
-      const [{ data: profile }, { data: event }, { data: user }] = await Promise.all([
+      const [profileRes, eventRes, userRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', session.user_id).maybeSingle(),
         db.from('events').select('name').eq('id', session.event_id).maybeSingle(),
         // The rep's own sign-in address: the alert is private to them.
         db.auth.admin.getUserById(session.user_id),
       ]);
+      const profile = readOne('tap alert profile read', profileRes);
+      const event = readOne('tap alert event read', eventRes);
+      const user = readOne('tap alert user read', userRes);
 
       const fullName = profile?.full_name?.trim() || 'there';
 

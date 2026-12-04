@@ -1,4 +1,5 @@
 import 'server-only';
+import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { sendEmail } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
@@ -10,38 +11,47 @@ export function productionEventDigestDeps(): EventDigestDeps {
 
   return {
     async load(eventId, userId): Promise<EventDigestData | null> {
-      const { data: event } = await db
-        .from('events')
-        .select('name')
-        .eq('id', eventId)
-        .eq('user_id', userId)
-        .maybeSingle();
+      const event = readOne(
+        'digest event read',
+        await db
+          .from('events')
+          .select('name')
+          .eq('id', eventId)
+          .eq('user_id', userId)
+          .maybeSingle(),
+      );
       if (!event) return null;
 
-      const { data: sessions } = await db
-        .from('sessions')
-        .select(
-          'id, event_sequence_number, colour_tag, prospect_name, details_completed_at, first_viewed_at, linkedin_url, prospect_email',
-        )
-        .eq('event_id', eventId)
-        .eq('user_id', userId)
-        .eq('status', 'active')
-        .order('event_sequence_number', { ascending: true });
-      const rows = sessions ?? [];
+      const rows = readMany(
+        'digest sessions read',
+        await db
+          .from('sessions')
+          .select(
+            'id, event_sequence_number, colour_tag, prospect_name, details_completed_at, first_viewed_at, linkedin_url, prospect_email',
+          )
+          .eq('event_id', eventId)
+          .eq('user_id', userId)
+          .eq('status', 'active')
+          .order('event_sequence_number', { ascending: true }),
+      );
 
       const ids = rows.map((s) => s.id);
-      const [{ count: booked }, { data: profile }, { data: user }] = await Promise.all([
+      const [bookedRes, profileRes, userRes] = await Promise.all([
         ids.length
           ? db
               .from('bookings')
               .select('id', { count: 'exact', head: true })
               .in('session_id', ids)
               .eq('status', 'confirmed')
-          : Promise.resolve({ count: 0 }),
+          : Promise.resolve({ count: 0, error: null }),
         db.from('profiles').select('full_name').eq('id', userId).maybeSingle(),
         // The rep's own sign-in address: the digest is private to them.
         db.auth.admin.getUserById(userId),
       ]);
+      if (bookedRes.error) throw new DbReadError('digest bookings read', bookedRes.error.message);
+      const booked = bookedRes.count;
+      const profile = readOne('digest profile read', profileRes);
+      const user = readOne('digest user read', userRes);
 
       const fullName = profile?.full_name?.trim() || 'there';
 

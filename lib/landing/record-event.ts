@@ -46,7 +46,11 @@ export async function recordLandingEvent(raw: string, type: LandingEventType): P
   const gate = await pageGate(code);
   const offered = gate.kind === 'ready' || (gate.kind === 'held' && type === 'linkedin_opened');
   if (!offered) {
-    if (gate.kind !== 'held') await checkRateLimit('landingMiss', ip);
+    // 'unavailable' is a failed read (or a rep with no profile), never a miss: it must
+    // not spend the visitor's miss budget. 'held' is a page that does exist.
+    if (gate.kind !== 'held' && gate.kind !== 'unavailable') {
+      await checkRateLimit('landingMiss', ip);
+    }
     return done();
   }
   const { session } = gate;
