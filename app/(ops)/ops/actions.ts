@@ -108,7 +108,7 @@ export async function resetCardAction(formData: FormData): Promise<void> {
 
   const { data } = await serviceClient()
     .from('cards')
-    .update({ written_at: null, verified_at: null })
+    .update({ written_at: null, verified_at: null, tag_uid: null })
     .eq('code', parsed.data.code)
     .eq('status', 'available')
     .is('screen_issued_at', null)

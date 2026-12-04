@@ -51,6 +51,11 @@ export default async function BatchPage({ params, searchParams }: PageProps<'/op
   const voided = (cards ?? []).filter((c) => c.status === 'voided');
   const verified = list.filter((c) => c.verified_at).length;
   const current = list.find((c) => !c.verified_at && c.status === 'available');
+  const groups: [string, typeof list][] = [
+    ['Programmed (verified)', list.filter((c) => c.verified_at)],
+    ['Not programmed yet', list.filter((c) => !c.verified_at)],
+    ['Voided', voided],
+  ];
   const currentProgress = current ? cardProgress(current) : null;
 
   return (
@@ -180,19 +185,30 @@ export default async function BatchPage({ params, searchParams }: PageProps<'/op
         Open QR label sheet
       </Link>
 
-      <ul className="mt-6 flex flex-col gap-1.5">
-        {[...list, ...voided].map((c) => (
-          <li
-            key={c.code}
-            className="border-line-soft flex items-center justify-between border-b py-2 font-mono text-[13px]"
-          >
-            <Link href={`/ops/cards/${c.code}`} className="text-ink">
-              {printedCode(c.code)}
-            </Link>
-            <span className="text-ink-3 text-[12px]">{describeCard(c).label.toLowerCase()}</span>
-          </li>
-        ))}
-      </ul>
+      {groups.map(([title, group]) =>
+        group.length > 0 ? (
+          <section key={title} className="mt-6">
+            <h2 className="text-ink-3 font-mono text-[11px] tracking-[0.08em] uppercase">
+              {title} · {group.length}
+            </h2>
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {group.map((c) => (
+                <li
+                  key={c.code}
+                  className="border-line-soft flex items-center justify-between border-b py-2 font-mono text-[13px]"
+                >
+                  <Link href={`/ops/cards/${c.code}`} className="text-ink">
+                    {printedCode(c.code)}
+                  </Link>
+                  <span className="text-ink-3 text-[12px]">
+                    {describeCard(c).label.toLowerCase()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null,
+      )}
     </div>
   );
 }

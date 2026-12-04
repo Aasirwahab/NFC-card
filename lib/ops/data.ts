@@ -68,7 +68,7 @@ export async function listReps(): Promise<OpsRep[]> {
         createdAt: u.created_at,
         lowStockAt,
         stock: s,
-        lowStock: isLowStock(s.inStock, lowStockAt),
+        lowStock: isLowStock(s.ready, lowStockAt),
         openOrders: openOrders.get(u.id) ?? 0,
         readiness: repReadiness({
           profile: profile ?? null,

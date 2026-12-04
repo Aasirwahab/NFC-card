@@ -66,6 +66,14 @@ export function isUnverifiedSticker(
   return Boolean(card && card.status === 'available' && card.written_at && !card.verified_at);
 }
 
+/** Only a verified sticker (or a Phone Card, which has no sticker) may be registered as a live lead. PURE. */
+export function cardMayGoLive(card: {
+  screen_issued_at: string | null;
+  verified_at: string | null;
+}): boolean {
+  return Boolean(card.screen_issued_at || card.verified_at);
+}
+
 export function viewForSession(
   session: {
     enrichment_status: string;

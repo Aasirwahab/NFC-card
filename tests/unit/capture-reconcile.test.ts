@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { classifyLink, reconcileCard, withJobTitle, type FormValues } from '@/lib/capture/reconcile';
+import {
+  classifyLink,
+  reconcileCard,
+  withJobTitle,
+  type FormValues,
+} from '@/lib/capture/reconcile';
 import { NO_CARD } from '@/lib/capture/card';
 
 const empty: FormValues = { name: '', company: '', email: '', phone: '', website: '' };
