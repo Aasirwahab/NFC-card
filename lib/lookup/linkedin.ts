@@ -251,7 +251,7 @@ export async function findLinkedInProfile(input: {
     const settled = await Promise.all(
       loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
     );
-    if (settled.some((r) => r.status === 'timeout')) incomplete = true;
+    if (settled.some((r) => r.status !== 'fulfilled')) incomplete = true;
     results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
   }
 
@@ -290,8 +290,12 @@ export async function findLinkedInProfile(input: {
 
   // Every result is kept until here, so a name match from the looser searches cannot be
   // crowded out; then profiles bearing the person's name go first (stable) and the pool is cut.
-  const rank: Record<NameRelation, number> = { same: 0, alias: 1, close: 2, different: 3 };
-  const pool = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]).slice(0, POOL);
+  const rank: Record<NameRelation, number> = { same: 0, alias: 0, close: 1, different: 2 };
+  const ordered = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]);
+  const pool = ordered.slice(0, POOL);
+  // A profile bearing the person's name that did not fit in the pool was never judged, so
+  // it could be the other half of a tie: no recommendation then (the rep picks).
+  if (ordered.slice(POOL).some((p) => p.relation !== 'different')) incomplete = true;
 
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {
@@ -347,7 +351,11 @@ export function redactNames(rawText: string, rawNames: string[]): string {
   const flat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const text = flat(rawText);
   const names = rawNames.map(flat);
-  const phrases = names.map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => n.length >= 3);
+  const ascii = (w: string) => /^[\x00-\x7f]*$/.test(w);
+  // Short non-ASCII names (小王) are whole names too.
+  const phrases = names
+    .map((n) => n.replace(/\s+/g, ' ').trim())
+    .filter((n) => n.length >= 3 || (n.length > 0 && !ascii(n)));
   const firsts = names
     .map((n) => normaliseName(n)[0])
     // One letter is too short to blank in Latin text, but one CJK character is a whole name.
@@ -358,10 +366,12 @@ export function redactNames(rawText: string, rawNames: string[]): string {
   }
   // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through.
   for (const first of new Set(firsts)) {
-    out = out.replace(
-      new RegExp(`(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`, 'giu'),
-      'PERSON',
-    );
+    // Scripts written without spaces (小在Solis工作) have no word edges: blank every occurrence
+    // of a non-ASCII name; ASCII names keep letter boundaries so "Al" spares "Alpha".
+    const pattern = ascii(first)
+      ? `(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`
+      : escapeRe(first);
+    out = out.replace(new RegExp(pattern, 'giu'), 'PERSON');
   }
   return out;
 }

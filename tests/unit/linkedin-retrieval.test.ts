@@ -314,6 +314,50 @@ describe('review fixes, round 2', () => {
     expect(redactNames('小 works at Solis', ['小 王'])).not.toMatch(/小/);
   });
 
+  it('blanks a CJK name written without spaces', () => {
+    expect(redactNames('小在Solis工作', ['小 王'])).not.toMatch(/小/);
+    expect(redactNames('王小明是Solis的总监', ['王小明'])).not.toMatch(/王小明/);
+  });
+
+  it('recommends nothing when a name match was cut from the pool (possible tie)', async () => {
+    const roberts = Array.from({ length: 15 }, (_, i) =>
+      prof(`rob-${i}`, `Robert Park - Analyst - Other ${i} | LinkedIn`),
+    );
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [
+          prof('rob-solis', 'Robert Park - Director - Solis Energy | LinkedIn'),
+          ...roberts.slice(0, 9),
+        ],
+        [
+          ...roberts.slice(9),
+          prof('bob-solis', 'Bob Park - Head of Sales - Solis Energy | LinkedIn'),
+        ],
+      ),
+      jev: judge,
+      name: 'Robert Park',
+      company: 'Solis Energy',
+    });
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('recommends nothing when a loose search failed', async () => {
+    const search: SearchFn = async (q) => {
+      if (q.includes('LinkedIn') && !q.startsWith('site:')) return [];
+      if (q.startsWith('site:') && q.includes('" "')) return [];
+      if (q.toLowerCase().includes('"zameer"')) throw new Error('down');
+      return [prof('zaidh', 'Zaidh Zameer - Founder - Webvoxel | LinkedIn')];
+    };
+    const found = await findLinkedInProfile({
+      search,
+      jev: judge,
+      name: 'Zaidh Zameer',
+      company: 'Webvoxel',
+    });
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/zaidh');
+    expect(found.likelyUrl).toBeNull();
+  });
+
   it('puts exact-name profiles ahead of near ones in the pool', async () => {
     const near = Array.from({ length: 15 }, (_, i) =>
       prof(`near-${i}`, `Zaidh Zameer Khan ${i} - Analyst - Other | LinkedIn`),
