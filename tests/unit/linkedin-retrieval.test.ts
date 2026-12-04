@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import type { JevClient } from '@/lib/jev/client';
+import { findLinkedInProfile, nameRelation } from '@/lib/lookup/linkedin';
+import type { SearchFn, SearchResult } from '@/lib/search/types';
+
+/**
+ * Regressions for the retrieval bugs found in the 2026-12-04 review (Codex + Antigravity):
+ * a namesake from the plain search hid the scoped results; only the first five links were
+ * scored; "formerly" anywhere blanked a current employer; non-Latin and compound names failed.
+ */
+
+const prof = (slug: string, title: string, snippet = ''): SearchResult => ({
+  url: `https://www.linkedin.com/in/${slug}`,
+  title,
+  snippet,
+});
+
+/** Answers by query shape: the plain query and the site: query see different results. */
+const byShape =
+  (plain: SearchResult[], scoped: SearchResult[], loose: SearchResult[] = []): SearchFn =>
+  async (query) =>
+    query.startsWith('site:') ? (query.includes('" "') ? scoped : loose) : plain;
+
+/** Same company when the (name-free) text names the target's first word. */
+const judge: JevClient = {
+  yes: async () => null,
+  pick: async ({ state }) => {
+    const target = (state.match(/Target company: (.+?)\. Text from/)?.[1] ?? '').toLowerCase();
+    const text = (state.split('Text from')[1] ?? '').toLowerCase();
+    const word = target.split(/\s+/)[0] ?? '';
+    const same = word.length > 2 && text.includes(word);
+    return {
+      choice: same ? 'same_company' : 'not_stated',
+      probabilities: { same_company: same ? 0.95 : 0.05 },
+    } as never;
+  },
+};
+
+describe('LinkedIn retrieval fixes', () => {
+  it('keeps the scoped results when the plain search returned only a namesake', async () => {
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [prof('sarah-nurse', 'Sarah Jones - Nurse - NHS | LinkedIn')],
+        [prof('sarah-fd', 'Sarah Jones - Finance Director - Northgate Group | LinkedIn')],
+      ),
+      jev: judge,
+      name: 'Sarah Jones',
+      company: 'Northgate Group',
+    });
+    expect(found.candidates.map((c) => c.url)).toContain('https://www.linkedin.com/in/sarah-fd');
+    expect(found.likelyUrl).toBe('https://www.linkedin.com/in/sarah-fd');
+  });
+
+  it('scores more than five links, so the right one ranked sixth is found', async () => {
+    const others = Array.from({ length: 6 }, (_, i) =>
+      prof(`other-${i}`, `Sam Lee - Engineer - Firm ${i} | LinkedIn`),
+    );
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [...others, prof('sam-right', 'Sam Lee - Director - Harbour Estates | LinkedIn')],
+        [],
+      ),
+      jev: judge,
+      name: 'Sam Lee',
+      company: 'Harbour Estates',
+    });
+    expect(found.candidates).toHaveLength(5);
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/sam-right');
+    expect(found.likelyUrl).toBe('https://www.linkedin.com/in/sam-right');
+  });
+
+  it('judges a tie across the whole pool, not only the five shown', async () => {
+    const filler = Array.from({ length: 5 }, (_, i) =>
+      prof(`f-${i}`, `Ann Park - Analyst - Other ${i} | LinkedIn`),
+    );
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [
+          prof('ann-1', 'Ann Park - Director - Solis Energy | LinkedIn'),
+          ...filler,
+          prof('ann-2', 'Ann Park - Head of Sales - Solis Energy | LinkedIn'),
+        ],
+        [],
+      ),
+      jev: judge,
+      name: 'Ann Park',
+      company: 'Solis Energy',
+    });
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('merges snippets of one profile found by two queries', async () => {
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [prof('tb', 'Tom Bexley | LinkedIn', 'Professional profile.')],
+        [prof('tb', 'Tom Bexley | LinkedIn', 'Director at Bexley & Sons.')],
+      ),
+      jev: judge,
+      name: 'Tom Bexley',
+      company: 'Bexley & Sons',
+    });
+    expect(found.candidates).toHaveLength(1);
+    expect(found.candidates[0]!.snippet).toContain('Director at Bexley');
+    expect(found.candidates[0]!.label).toBe('exact_match');
+  });
+
+  it('counts a current employer beside a past one, but never as Likely on its own', async () => {
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [
+          prof(
+            'mo',
+            'Mo Ali - Director - Tidal Foods | LinkedIn',
+            'Director at Tidal Foods. Formerly at Harbour Estates.',
+          ),
+        ],
+        [],
+      ),
+      jev: judge,
+      name: 'Mo Ali',
+      company: 'Tidal Foods',
+    });
+    expect(found.candidates[0]!.label).toBe('exact_match');
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('still refuses a former employee when the judge says the company is not current', async () => {
+    const notCurrent: JevClient = {
+      yes: async () => null,
+      pick: async () =>
+        ({ choice: 'different_company', probabilities: { same_company: 0.05 } }) as never,
+    };
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [
+          prof(
+            'tb',
+            'Tom Bexley - Former Director - Bexley & Sons | LinkedIn',
+            'Now a consultant.',
+          ),
+        ],
+        [],
+      ),
+      jev: notCurrent,
+      name: 'Tom Bexley',
+      company: 'Bexley & Sons',
+    });
+    expect(found.candidates[0]!.label).toBe('ambiguous');
+    expect(found.likelyUrl).toBeNull();
+  });
+
+  it('runs the looser searches when only namesakes with other names came back', async () => {
+    const found = await findLinkedInProfile({
+      search: byShape(
+        [prof('x', 'Someone Else - CEO - Webvoxel | LinkedIn')],
+        [],
+        [prof('zaidh', 'Zaidh Zameer - Founder - Webvoxel | LinkedIn')],
+      ),
+      jev: judge,
+      name: 'Zaid Zameer',
+      company: 'Webvoxel',
+    });
+    expect(found.candidates.map((c) => c.url)).toContain('https://www.linkedin.com/in/zaidh');
+  });
+
+  it('reports the search unavailable only when both first searches fail', async () => {
+    const down: SearchFn = async () => {
+      throw new Error('down');
+    };
+    await expect(
+      findLinkedInProfile({ search: down, jev: judge, name: 'Ann Park', company: 'Solis' }),
+    ).rejects.toThrow('down');
+
+    const half: SearchFn = async (q) => {
+      if (q.startsWith('site:')) throw new Error('down');
+      return [prof('ann', 'Ann Park - Director - Solis Energy | LinkedIn')];
+    };
+    const found = await findLinkedInProfile({
+      search: half,
+      jev: judge,
+      name: 'Ann Park',
+      company: 'Solis Energy',
+    });
+    expect(found.candidates[0]!.url).toBe('https://www.linkedin.com/in/ann');
+  });
+});
+
+describe('names in any script and compound surnames', () => {
+  it('compares non-Latin names instead of erasing them', () => {
+    expect(nameRelation('Мария Иванова', 'Мария Иванова')).toBe('same');
+    expect(nameRelation('Мария Иванова', 'Ольга Иванова')).toBe('different');
+    expect(nameRelation('张 伟', '张 伟')).toBe('same');
+  });
+
+  it('matches a compound surname written in full on one side only', () => {
+    expect(nameRelation('Maria Garcia Lopez', 'María García')).toBe('same');
+    expect(nameRelation('Maria Garcia', 'María García López')).toBe('same');
+    expect(nameRelation('Maria Garcia', 'Maria Fernandez')).toBe('different');
+  });
+});

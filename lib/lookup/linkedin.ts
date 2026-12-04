@@ -60,20 +60,23 @@ const ALIASES: readonly (readonly string[])[] = [
 ];
 
 export function normaliseName(text: string): string[] {
-  return text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z\s'-]/g, ' ')
-    .split(/\s+/)
-    .map((t) => t.replace(/^['-]+|['-]+$/g, ''))
-    .filter(
-      (t) =>
-        t.length > 0 &&
-        !['mr', 'mrs', 'ms', 'dr', 'prof', 'sir', 'mba', 'cfa', 'frics', 'mrics', 'phd'].includes(
-          t,
-        ),
-    );
+  return (
+    text
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      // Any script's letters survive (Zhang Wei, Мария, محمد); accents were dropped above.
+      .replace(/[^\p{L}\s'-]/gu, ' ')
+      .split(/\s+/)
+      .map((t) => t.replace(/^['-]+|['-]+$/g, ''))
+      .filter(
+        (t) =>
+          t.length > 0 &&
+          !['mr', 'mrs', 'ms', 'dr', 'prof', 'sir', 'mba', 'cfa', 'frics', 'mrics', 'phd'].includes(
+            t,
+          ),
+      )
+  );
 }
 
 /** True when a and b differ by at most one inserted, dropped or changed letter. */
@@ -107,7 +110,10 @@ export function nameRelation(typed: string, candidateName: string): NameRelation
   // Only a first name typed (with the company): a matching first name is at most "close",
   // so it can be suggested but never becomes "Likely" on its own.
   if (t.length === 1) return sameFirst(tFirst, cFirst) === 'different' ? 'different' : 'close';
-  if (tLast !== cLast) return 'different';
+  // Compound surnames: "María García López" typed, "Maria Garcia" on the profile (or the
+  // reverse) is the same surname; any surname token of one appearing in the other's counts.
+  const lastOk = tLast === cLast || t.slice(1).includes(cLast) || c.slice(1).includes(tLast);
+  if (!lastOk) return 'different';
   return sameFirst(tFirst, cFirst);
 }
 
@@ -132,7 +138,10 @@ export function splitHeadline(title: string): { name: string; rest: string } {
   return { name: (first ?? '').trim(), rest: rest.join(' - ').trim() };
 }
 
+/** Shown to the rep. */
 const MAX_CANDIDATES = 5;
+/** Scored before cutting to MAX_CANDIDATES, so the right person ranked 6th by the search is not lost. */
+const POOL = 15;
 
 /** "Bluewave Logistics Limited" -> "Bluewave Logistics": profiles rarely carry the legal suffix. */
 export function searchCompany(company: string): string {
@@ -167,33 +176,28 @@ export async function findLinkedInProfile(input: {
   const startedAt = Date.now();
   const company = input.company?.trim() ? searchCompany(input.company.trim()) : null;
   // Two shapes, measured on 8 well-known people (2026-09-29): the plain phrase query
-  // found more profiles than the site: operator, which returned lookalikes and
-  // colleagues. Try the plain one; only if it yields no profile at all, the site: one.
+  // found more profiles; the site: one finds others. Both run together and BOTH are kept:
+  // keeping only the plain one let a single namesake hide the right person (review 2026-12-04).
   const plain = `"${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`;
   const scoped = `site:linkedin.com/in "${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''}`;
-  // Both searches start together, but the answer waits only as long as it must: the
-  // plain one usually finds a profile, and the slower scoped one is then ignored.
-  const plainPending = input.search(plain, { count: 10 });
-  const scopedPending = input.search(scoped, { count: 10 });
-  scopedPending.catch(() => undefined);
   // A failure of one query must not sink the lookup: the other still answers. Only when
-  // both failed is the search "unavailable"; if the plain one answered with no profile,
-  // a failing scoped one just means "nothing found".
-  let results: Awaited<typeof plainPending>;
-  try {
-    const plainResults = await plainPending;
-    results = plainResults.some((r) => profileUrl(r.url))
-      ? plainResults
-      : await scopedPending.catch(() => plainResults);
-  } catch {
-    results = await scopedPending;
-  }
+  // both failed is the search "unavailable".
+  const first = await Promise.allSettled([
+    input.search(plain, { count: 10 }),
+    input.search(scoped, { count: 10 }),
+  ]);
+  if (first.every((r) => r.status === 'rejected')) throw (first[0] as PromiseRejectedResult).reason;
+  let results = first.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
 
-  // Nothing yet (a nickname, a typo, a company the profile does not mention, or a
-  // different spelling of it): ask two looser questions at once. One drops the company;
-  // the other keeps only the surname exact, so Tom finds Thomas and Zaid finds Zaidh.
-  // Skipped when the first wave was already slow: the route stops at 30s and searches cost money.
-  if (!results.some((r) => profileUrl(r.url)) && Date.now() - startedAt < 9_000) {
+  // No profile with this person's name yet (a nickname, a typo, a company the profile does
+  // not mention, or a different spelling of it): ask looser questions at once. One drops
+  // the company; the other keeps only the surname exact, so Tom finds Thomas and Zaid finds
+  // Zaidh. Skipped when the first wave was already slow: the route stops at 30s and searches cost money.
+  const nameFound = results.some(
+    (r) =>
+      profileUrl(r.url) && nameRelation(input.name, splitHeadline(r.title).name) !== 'different',
+  );
+  if (!nameFound && Date.now() - startedAt < 9_000) {
     const nameTokens = normaliseName(input.name.replace(/'/g, ''));
     const first = nameTokens[0];
     const last = nameTokens.length > 1 ? nameTokens[nameTokens.length - 1] : null;
@@ -206,10 +210,10 @@ export async function findLinkedInProfile(input: {
       loose.push(`site:linkedin.com/in "${last}" ${first}${company ? ` ${phrase(company)}` : ''}`);
     }
     const settled = await Promise.allSettled(loose.map((q) => input.search(q, { count: 10 })));
-    results = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
   }
 
-  const seen = new Set<string>();
+  const byUrl = new Map<string, number>();
   const parsed: {
     url: string;
     headline: string;
@@ -220,8 +224,18 @@ export async function findLinkedInProfile(input: {
   }[] = [];
   for (const r of results) {
     const url = profileUrl(r.url);
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    if (!url) continue;
+    const at = byUrl.get(url);
+    if (at !== undefined) {
+      // The same profile from another query: keep its extra snippet text as evidence.
+      const known = parsed[at]!;
+      if (r.snippet && !known.snippet.includes(r.snippet)) {
+        known.snippet = `${known.snippet} ${r.snippet}`.trim().slice(0, 600);
+      }
+      continue;
+    }
+    if (parsed.length === POOL) continue;
+    byUrl.set(url, parsed.length);
     const { name, rest } = splitHeadline(r.title);
     parsed.push({
       url,
@@ -231,7 +245,6 @@ export async function findLinkedInProfile(input: {
       rest,
       candidateName: name,
     });
-    if (parsed.length === MAX_CANDIDATES) break;
   }
 
   const candidates = await Promise.all(
@@ -258,13 +271,14 @@ export async function findLinkedInProfile(input: {
 
   candidates.sort((a, b) => b.score - a.score);
 
+  // Ties are judged across the whole pool, not just the five shown.
   const exact = candidates.filter((c) => c.label === 'exact_match' && c.score >= LIKELY_MIN);
   // Two strong matches (a big company with two people of that name) is a tie: recommend nothing.
   const likely =
     exact.length === 1 && candidates.filter((c) => c.label === 'exact_match').length === 1
       ? exact[0]!
       : null;
-  return { candidates, likelyUrl: likely?.url ?? null };
+  return { candidates: candidates.slice(0, MAX_CANDIDATES), likelyUrl: likely?.url ?? null };
 }
 
 // ------------------------------------------------------------ judgement
@@ -309,7 +323,11 @@ async function companyRelation(
   const text = redactNames(`${employerText}. ${snippet}`.trim(), names);
   // "Former Director at X" is not "works at X": the strongest signal for a likely
   // match must be a CURRENT employer (found in the labelled test: 1 false match).
-  if (PAST_ROLE.test(text)) return { relation: 'not_stated', sameProbability: null };
+  // But "Director at X. Formerly at Y" is a current role at X, so a past-role word no
+  // longer blanks the text: Jev is asked about the CURRENT employer, and a match that
+  // sits beside past-role words is capped below "Likely" so the rep confirms it.
+  const pastRole = PAST_ROLE.test(text);
+  if (pastRole && !jev) return { relation: 'not_stated', sameProbability: null };
   if (!jev) {
     // No judge: a plain substring test is the only evidence, and it can only say "same".
     return text.toLowerCase().includes(company.toLowerCase())
@@ -321,17 +339,24 @@ async function companyRelation(
     // The person's name is blanked out here on purpose: Jev judges the employer text only.
     state: `Target company: ${company}. Text from a search result about a person (name removed): ${text || '(nothing)'}`,
     question:
-      'Does the text say the person works for the target company? Choose same_company only if the employer named is that company; similar_name_different_company if a differently named but similar company is named; different_company if another company is named; not_stated if no employer is named.',
+      'Does the text say the person CURRENTLY works for the target company? Choose same_company only if the current employer named is that company (a past employer does not count); similar_name_different_company if a differently named but similar company is named; different_company if another company is the current employer; not_stated if no current employer is named.',
     options: {
-      same_company: 'The employer named is the target company',
+      same_company: 'The current employer named is the target company',
       similar_name_different_company: 'A similarly named but different company is the employer',
-      different_company: 'A clearly different company is the employer',
-      not_stated: 'No employer is named',
+      different_company: 'A clearly different company is the current employer',
+      not_stated: 'No current employer is named',
     },
   });
   if (!pick) return { relation: 'not_stated', sameProbability: null };
   const relation = (pick.choice === 'other' ? 'not_stated' : pick.choice) as CompanyRelation;
-  return { relation, sameProbability: pick.probabilities['same_company'] ?? null };
+  const p = pick.probabilities['same_company'] ?? null;
+  if (pastRole) {
+    // Past-role words in the text: only a current match counts, and never as "Likely" alone.
+    return relation === 'same_company'
+      ? { relation, sameProbability: Math.min(p ?? 0.6, (LIKELY_MIN - 0.01) / 0.95) }
+      : { relation: 'not_stated', sameProbability: null };
+  }
+  return { relation, sameProbability: p };
 }
 
 /** Does the (name-free) headline text fit the industry or problems the rep picked? 0 to 1, or null. */
