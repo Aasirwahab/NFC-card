@@ -355,10 +355,13 @@ export function redactNames(rawText: string, rawNames: string[]): string {
   const unspaced = (w: string) =>
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(w);
   // Full names: as typed, and (for unspaced scripts) with the spaces taken out: 王 小明 -> 王小明.
+  // "王小明, CPA" -> "王小明": credentials after a comma are not part of the name. Korean is
+  // spaced but often written closed up (김 철수 / 김철수), so it gets both forms too.
+  const closedUp = (w: string) => unspaced(w) || /\p{Script=Hangul}/u.test(w);
   const phrases = names
-    .map((n) => n.replace(/\s+/g, ' ').trim())
-    .flatMap((n) => (unspaced(n) ? [n, n.replace(/ /g, '')] : [n]))
-    .filter((n) => n.length >= 3 || (n.length >= 2 && unspaced(n)));
+    .map((n) => n.split(',')[0]!.replace(/\s+/g, ' ').trim())
+    .flatMap((n) => (closedUp(n) ? [n, n.replace(/ /g, '')] : [n]))
+    .filter((n) => n.length >= 3 || (n.length >= 2 && closedUp(n)));
   // A name part on its own is blanked only in spaced scripts (first name, with letter
   // boundaries). In unspaced scripts any part can also be part of a company name (王 in
   // 王氏集团, 太郎 in 太郎製作所), and blanking it would destroy the very employer evidence being
