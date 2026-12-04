@@ -351,26 +351,35 @@ export function redactNames(rawText: string, rawNames: string[]): string {
   const flat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const text = flat(rawText);
   const names = rawNames.map(flat);
-  const ascii = (w: string) => /^[\x00-\x7f]*$/.test(w);
-  // Short non-ASCII names (小王) are whole names too.
+  // Chinese, Japanese and Thai are written without spaces between words.
+  const unspaced = (w: string) =>
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(w);
+  // Full names: as typed, and (for unspaced scripts) with the spaces taken out: 王 小明 -> 王小明.
   const phrases = names
     .map((n) => n.replace(/\s+/g, ' ').trim())
-    .filter((n) => n.length >= 3 || (n.length > 0 && !ascii(n)));
+    .flatMap((n) => (unspaced(n) ? [n, n.replace(/ /g, '')] : [n]))
+    .filter((n) => n.length >= 3 || (n.length >= 2 && unspaced(n)));
+  // A first token on its own is blanked only when it is 2+ letters: one character is too
+  // often part of a company name (王 in 王氏集团), and blanking it would destroy the very
+  // employer evidence being judged. Accepted gap: a lone one-character given name can stay.
+  // In Chinese and Japanese order the given name comes LAST (王 小明), so every 2+ letter
+  // token of an unspaced-script name is blanked; spaced scripts blank the first name only.
   const firsts = names
-    .map((n) => normaliseName(n)[0])
-    // One letter is too short to blank in Latin text, but one CJK character is a whole name.
-    .filter((w): w is string => Boolean(w && (w.length >= 2 || !/^[a-z]$/.test(w))));
+    .flatMap((n) => {
+      const tokens = normaliseName(n);
+      return unspaced(n) ? tokens : tokens.slice(0, 1);
+    })
+    .filter((w): w is string => Boolean(w && w.length >= 2));
   let out = text;
-  for (const phrase of phrases.sort((a, b) => b.length - a.length)) {
+  for (const phrase of [...new Set(phrases)].sort((a, b) => b.length - a.length)) {
     out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');
   }
-  // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through.
   for (const first of new Set(firsts)) {
-    // Scripts written without spaces (小在Solis工作) have no word edges: blank every occurrence
-    // of a non-ASCII name; ASCII names keep letter boundaries so "Al" spares "Alpha".
-    const pattern = ascii(first)
-      ? `(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`
-      : escapeRe(first);
+    // Letter boundaries in any spaced script (\b only knows ASCII, so "Мария" would slip
+    // through, and "Al" must spare "Alpha"); unspaced scripts have no word edges at all.
+    const pattern = unspaced(first)
+      ? escapeRe(first)
+      : `(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`;
     out = out.replace(new RegExp(pattern, 'giu'), 'PERSON');
   }
   return out;

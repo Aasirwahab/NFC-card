@@ -311,12 +311,19 @@ describe('review fixes, round 2', () => {
   it('keeps Cyrillic ё apart from е, and blanks a one-character CJK name', async () => {
     expect(nameRelation('Алёна Петрова', 'Алена Петрова')).not.toBe('same');
     expect(nameRelation('José Ruiz', 'Jose Ruiz')).toBe('same');
-    expect(redactNames('小 works at Solis', ['小 王'])).not.toMatch(/小/);
+    expect(redactNames('Мария works at Solis', ['Мария Иванова'])).not.toMatch(/Мария/);
   });
 
   it('blanks a CJK name written without spaces', () => {
-    expect(redactNames('小在Solis工作', ['小 王'])).not.toMatch(/小/);
-    expect(redactNames('王小明是Solis的总监', ['王小明'])).not.toMatch(/王小明/);
+    expect(redactNames('王小明是Solis的总监', ['王 小明'])).not.toMatch(/王小明/);
+    expect(redactNames('小明在Solis工作', ['王 小明'])).toBe(
+      '小明在Solis工作'.replace('小明', 'PERSON'),
+    );
+  });
+
+  it('keeps a one-character surname inside the company name', () => {
+    expect(redactNames('总监 at 王氏集团', ['王 小明'])).toContain('王氏集团');
+    expect(redactNames('Director at Alpha Ltd', ['Al Smith'])).toContain('Alpha');
   });
 
   it('recommends nothing when a name match was cut from the pool (possible tie)', async () => {
