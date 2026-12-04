@@ -180,40 +180,49 @@ describe('chat_unanswered', () => {
   });
 
   it('lets only the owner read and resolve, without rewriting question or owner', async () => {
+    // T-017 revoked every authenticated table grant, including the narrow one the
+    // original migration gave. The app does not use it (it reads and resolves
+    // through the service role), so restore it here only to keep proving the RLS
+    // policy and column grant are still correct should it ever be wanted again.
+    await db.exec(`grant select, update (resolved_at) on public.chat_unanswered to authenticated`);
     const owner = await question();
     const stranger = await question();
-    await asRep(owner.userId, async () => {
-      expect((await db.query(`select id from public.chat_unanswered`)).rows).toEqual([
-        { id: owner.id },
-      ]);
-      expect(
-        (
-          await db.query(
-            `update public.chat_unanswered set resolved_at = now() where id = $1 returning id`,
-            [stranger.id],
-          )
-        ).rows,
-      ).toEqual([]);
-      expect(
-        (
-          await db.query(
-            `update public.chat_unanswered set resolved_at = now() where id = $1 returning id`,
-            [owner.id],
-          )
-        ).rows,
-      ).toEqual([{ id: owner.id }]);
-      await expect(
-        db.query(`update public.chat_unanswered set user_id = $1 where id = $2`, [
-          stranger.userId,
-          owner.id,
-        ]),
-      ).rejects.toThrow(/permission denied/);
-      await expect(
-        db.query(`update public.chat_unanswered set question = 'changed' where id = $1`, [
-          owner.id,
-        ]),
-      ).rejects.toThrow(/permission denied/);
-    });
+    try {
+      await asRep(owner.userId, async () => {
+        expect((await db.query(`select id from public.chat_unanswered`)).rows).toEqual([
+          { id: owner.id },
+        ]);
+        expect(
+          (
+            await db.query(
+              `update public.chat_unanswered set resolved_at = now() where id = $1 returning id`,
+              [stranger.id],
+            )
+          ).rows,
+        ).toEqual([]);
+        expect(
+          (
+            await db.query(
+              `update public.chat_unanswered set resolved_at = now() where id = $1 returning id`,
+              [owner.id],
+            )
+          ).rows,
+        ).toEqual([{ id: owner.id }]);
+        await expect(
+          db.query(`update public.chat_unanswered set user_id = $1 where id = $2`, [
+            stranger.userId,
+            owner.id,
+          ]),
+        ).rejects.toThrow(/permission denied/);
+        await expect(
+          db.query(`update public.chat_unanswered set question = 'changed' where id = $1`, [
+            owner.id,
+          ]),
+        ).rejects.toThrow(/permission denied/);
+      });
+    } finally {
+      await db.exec(`revoke all on public.chat_unanswered from authenticated`);
+    }
   });
 
   it('grants insertion and sequence usage only to the service role; denies API deletes', async () => {
