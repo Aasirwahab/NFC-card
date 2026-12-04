@@ -9,6 +9,7 @@ import {
   contactToken,
   contactTokenHash,
   noStore,
+  prospectAnswerHash,
   prospectContactAccess,
   queueContactAlert,
 } from '@/lib/landing/contact';
@@ -30,7 +31,11 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
   const { session, code } = resolved;
 
   const tokenHash = contactTokenHash(cookieStore.get('prospect_requests')?.value);
-  const answerHash = contactTokenHash(cookieStore.get('prospect_answers')?.value);
+  const answerHash = prospectAnswerHash(
+    code,
+    resolved.screenQr ? session.id : undefined,
+    cookieStore,
+  );
   if (action !== 'read' && !request.headers.get('content-type')?.startsWith('application/json'))
     return fail('invalid_request', 400);
 

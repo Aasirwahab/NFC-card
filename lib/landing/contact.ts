@@ -4,6 +4,7 @@ import { cookies, headers } from 'next/headers';
 import { after } from 'next/server';
 import { fail } from '@/lib/api';
 import { alert } from '@/lib/alert';
+import { screenCookieName } from '@/lib/cards/screen-access';
 import { getStaff } from '@/lib/auth/staff';
 import { resolveCode } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
@@ -24,6 +25,17 @@ export function contactTokenHash(token: string | undefined) {
   return token && /^[a-f0-9]{64}$/.test(token)
     ? createHash('sha256').update(token).digest('hex')
     : null;
+}
+
+export function prospectAnswerHash(
+  code: string,
+  screenSessionId: string | undefined,
+  cookieStore: Awaited<ReturnType<typeof cookies>>,
+) {
+  return contactTokenHash(
+    cookieStore.get(screenSessionId ? screenCookieName(code, screenSessionId) : 'prospect_answers')
+      ?.value,
+  );
 }
 
 export async function prospectContactAccess(raw: string, submission: boolean) {

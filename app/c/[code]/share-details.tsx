@@ -51,7 +51,9 @@ export function ShareDetails({ code, first }: { code: string; first: string }) {
             ? 'Too many attempts. Please try again later.'
             : status === 403
               ? 'This is your own card, so there is nobody to send details to.'
-              : 'Could not send your details. Please try again in a moment.',
+              : status === 409
+                ? 'Reload this page to check your shared details.'
+                : 'Could not send your details. Please try again in a moment.',
       );
     } finally {
       setBusy(false);

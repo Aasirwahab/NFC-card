@@ -74,6 +74,7 @@ export async function markWrittenAction(formData: FormData): Promise<void> {
     .update({ written_at: new Date().toISOString() })
     .eq('code', parsed.data.code)
     .eq('status', 'available')
+    .is('screen_issued_at', null)
     .is('written_at', null)
     .select('code');
   if (data?.length)
@@ -110,6 +111,7 @@ export async function resetCardAction(formData: FormData): Promise<void> {
     .update({ written_at: null, verified_at: null })
     .eq('code', parsed.data.code)
     .eq('status', 'available')
+    .is('screen_issued_at', null)
     .select('code');
   if (data?.length)
     await audit({ actor: staff.email, action: 'reset_card', code: parsed.data.code });

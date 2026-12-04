@@ -5,6 +5,7 @@ import { listProspectRequests } from '@/lib/db/requests';
 import { z } from 'zod';
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
+import { ShowQr } from '@/components/show-qr';
 import { CardCodeLookup } from '@/components/card-code-lookup';
 import { FirstRunChecklist } from '@/components/first-run-checklist';
 import { TapGuide } from '@/components/tap-guide';
@@ -74,6 +75,16 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </p>
       </div>
 
+      <section className="mt-4 mb-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ShowQr />
+          <p className="text-ink-2 text-sm">
+            With a physical card? Tap it or enter its printed code.
+          </p>
+        </div>
+        <CardCodeLookup className={styles.cardLookup} />
+      </section>
+
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
 
       <SharedDetailsList initial={sharedDetails} />
@@ -89,9 +100,6 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       ) : requests.length === 0 ? (
         <p className={styles.headline}>All caught up.</p>
       ) : null}
-
-      <p className="text-ink-2 mt-4 text-sm">Add a contact: tap your card, or type its code.</p>
-      <CardCodeLookup className={styles.cardLookup} />
 
       {!progress.booking ? (
         <aside className={styles.bookingWarning}>

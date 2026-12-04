@@ -226,7 +226,12 @@ export function ProspectView({
         ) : null}
 
         {!preview && rep.contactForm.enabled ? (
-          <LeaveDetails code={code} first={first} config={rep.contactForm} />
+          <LeaveDetails
+            code={code}
+            first={first}
+            config={rep.contactForm}
+            canEdit={!resolved.screenQr}
+          />
         ) : null}
         {!preview ? <ProspectRequest code={code} first={first} /> : null}
 

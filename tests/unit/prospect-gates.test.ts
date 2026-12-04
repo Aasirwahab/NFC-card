@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   generateText: vi.fn(),
   sendEmail: vi.fn(),
   website: null as string | null,
+  screenCookie: undefined as string | undefined,
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -30,13 +31,19 @@ vi.mock('ai', async (importOriginal) => ({
 }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 iPhone' }),
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({
+    get: (name: string) =>
+      name.startsWith('phone_card_ABCDEFGH_') ? { value: state.screenCookie } : undefined,
+  }),
 }));
 vi.mock('@/lib/ai/models', () => ({ modelFor: () => ({ model: 'test' }) }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => null }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => true, sendEmail: state.sendEmail }));
 vi.mock('@/lib/env', () => ({
-  env: { CHAT_ENABLED: true, NEXT_PUBLIC_APP_URL: 'https://app.example' },
+  env: {
+    CHAT_ENABLED: true,
+    NEXT_PUBLIC_APP_URL: 'https://app.example',
+  },
 }));
 vi.mock('@/lib/security/once', () => ({ claimOnce: async () => true }));
 vi.mock('@/lib/alert', () => ({ alert: () => {} }));
@@ -76,6 +83,7 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
+import { screenSessionId } from '@/lib/cards/screen-access';
 import { contactForCode, pageGate, resolveCode } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
 import { GET as status } from '@/app/api/landing/[code]/status/route';
@@ -152,6 +160,7 @@ const ask = () => chat(post('/api/chat', { code: CODE, message: 'How long does s
 beforeEach(() => {
   vi.clearAllMocks();
   state.inserts = [];
+  state.screenCookie = undefined;
   state.generateText.mockResolvedValue({
     output: { outcome: 'answered', reply: 'Zaid can tell you more.', action: null },
   });
@@ -385,6 +394,7 @@ describe('click events (booking and LinkedIn)', () => {
     await click(linkedinOpened);
     expect(state.inserts).toHaveLength(1);
     state.inserts = [];
+    state.screenCookie = undefined;
     set('ready');
     await click(bookingOpened);
     await click(linkedinOpened);
@@ -393,4 +403,47 @@ describe('click events (booking and LinkedIn)', () => {
       'linkedin_opened',
     ]);
   });
+});
+
+describe('Phone Card browser access', () => {
+  beforeEach(() => {
+    set('ready');
+    state.card = { ...baseCard, screen_issued_at: '2026-12-04T12:00:00Z' };
+    state.session = { ...baseSession, id: screenSessionId(CODE, 'a'.repeat(64)) };
+  });
+
+  it('blocks the brief, contact, status, chat, clicks and removal without the scan credential', async () => {
+    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+    expect(await contactForCode(CODE)).toBeNull();
+    expect((await status(new Request('https://example.com'), params)).status).toBe(404);
+    expect((await ask()).status).toBe(404);
+    expect((await email(post('/email', { email: 't@example.com' }), params)).status).toBe(404);
+    expect((await bookingOpened(post('/booking-opened'), params)).status).toBe(200);
+    expect(state.inserts).toEqual([]);
+    await remove(post('/remove'), params);
+    expect(state.rpc).not.toHaveBeenCalled();
+    expect(state.generateText).not.toHaveBeenCalled();
+    expect(state.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('opens the brief only in the browser with the credential for this session', async () => {
+    state.screenCookie = 'b'.repeat(64);
+    expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+    state.screenCookie = 'a'.repeat(64);
+    expect(await resolveCode(CODE, null)).toMatchObject({
+      audience: 'prospect',
+      view: { pitch: 'Hello Tom.' },
+    });
+    expect((await status(new Request('https://example.com'), params)).status).toBe(200);
+  });
+});
+
+it('returns portfolio status for a bound Phone Card while the rep adds details', async () => {
+  set('no details');
+  state.card = { ...baseCard, screen_issued_at: '2026-12-04T12:00:00Z' };
+  state.session = { ...state.session, id: screenSessionId(CODE, 'a'.repeat(64)) };
+  expect((await status(new Request('https://example.com'), params)).status).toBe(404);
+  state.screenCookie = 'a'.repeat(64);
+  const res = await status(new Request('https://example.com'), params);
+  expect(await res.json()).toEqual({ status: 'portfolio' });
 });

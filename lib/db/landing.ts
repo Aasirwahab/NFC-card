@@ -10,6 +10,7 @@ import {
 import type { ContactCard } from '@/lib/domain/vcard';
 import { publicEventName, templatePitch } from '@/lib/domain/pitch';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
+import { mayOpenCard } from '@/lib/cards/screen-access';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from './service';
@@ -148,6 +149,7 @@ export type Resolved =
        * visitor shares are stored as a lead for the owner, marked unverified.
        */
       unverified: boolean;
+      screenQr?: true;
       cardStatus: Row<'cards'>['status'];
       /** A live session with no details yet: the tap counts, the page stays the portfolio. */
       sessionId: string | null;
@@ -164,6 +166,7 @@ export type Resolved =
       audience: 'prospect';
       code: string;
       session: ProspectSession;
+      screenQr?: true;
       view: ProspectView;
       /** Held for the rep's review: nothing of the pitch may leave (page, email). */
       held: boolean;
@@ -199,7 +202,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
 
   const { data: card, error: cardError } = await db
     .from('cards')
-    .select('id, user_id, status, written_at, verified_at')
+    .select('id, user_id, status, written_at, verified_at, screen_issued_at')
     .eq('code', code)
     .maybeSingle();
 
@@ -215,7 +218,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
   // or file a tap: no session, no view, nothing recorded. Chat, status and click
   // counts stay off (see pageGate). The signed-in owner of an unchecked sticker keeps
   // the neutral page, as before.
-  if (card && isUnverifiedSticker(card)) {
+  if (card && !card.screen_issued_at && isUnverifiedSticker(card)) {
     if (decideAudience(card, repId) === 'rep') return { audience: 'unavailable' };
     const face = await repFace(card.user_id);
     return face
@@ -257,6 +260,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
         .maybeSingle<RepSession>(),
     );
 
+    if (card.screen_issued_at && !repSession) return { audience: 'missing' };
     return { audience: 'rep', code, cardStatus: card.status, session: repSession ?? null };
   }
 
@@ -270,6 +274,8 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
       .eq('status', 'active')
       .maybeSingle<ProspectSession>(),
   );
+
+  if (!(await mayOpenCard(card, code, session))) return { audience: 'missing' };
 
   // A known card with no live session is the rep's own business card (2026-09-25
   // review). This deliberately relaxes §22.2's "byte-identical to an unknown
@@ -289,6 +295,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
           ownerId: card.user_id,
           cardId: card.id,
           unverified: false,
+          ...(card.screen_issued_at ? { screenQr: true as const } : {}),
           cardStatus: card.status,
           sessionId: session?.id ?? null,
           ...face,
@@ -298,7 +305,9 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
         { audience: 'unavailable' };
   }
 
-  return prospectView(code, session);
+  const resolved = await prospectView(code, session);
+  if (card.screen_issued_at && resolved.audience === 'prospect') resolved.screenQr = true;
+  return resolved;
 }
 
 /**
@@ -316,7 +325,8 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
  */
 export type PageGate =
   | { kind: 'missing' | 'unverified' | 'no_session' | 'unavailable' }
-  | { kind: 'no_details' | 'held' | 'ready'; session: ProspectSession };
+  | { kind: 'no_details'; session: ProspectSession; screenQr: boolean }
+  | { kind: 'held' | 'ready'; session: ProspectSession };
 
 export async function pageGate(code: string): Promise<PageGate> {
   try {
@@ -337,12 +347,12 @@ async function readGate(code: string): Promise<PageGate> {
     'gate card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
       .eq('code', code)
       .maybeSingle(),
   );
   if (!card) return { kind: 'missing' };
-  if (isUnverifiedSticker(card)) return { kind: 'unverified' };
+  if (!card.screen_issued_at && isUnverifiedSticker(card)) return { kind: 'unverified' };
 
   const session = readOne(
     'gate session read',
@@ -353,8 +363,10 @@ async function readGate(code: string): Promise<PageGate> {
       .eq('status', 'active')
       .maybeSingle<ProspectSession>(),
   );
+  if (!(await mayOpenCard(card, code, session))) return { kind: 'missing' };
   if (!session) return { kind: 'no_session' };
-  if (!session.details_completed_at) return { kind: 'no_details', session };
+  if (!session.details_completed_at)
+    return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
 
   const profile = readOne(
     'gate profile read',
@@ -538,24 +550,26 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     'contact card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
       .eq('code', code)
       .maybeSingle(),
   );
   if (!card) return null;
   // A written-but-unverified sticker has no live prospect to speak of: the contact is
   // the owner's own, with no session or event read at all.
-  const live = isUnverifiedSticker(card)
-    ? null
-    : readOne(
-        'contact session read',
-        await db
-          .from('sessions')
-          .select('user_id, event_id')
-          .eq('card_id', card.id)
-          .eq('status', 'active')
-          .maybeSingle(),
-      );
+  const live =
+    !card.screen_issued_at && isUnverifiedSticker(card)
+      ? null
+      : readOne(
+          'contact session read',
+          await db
+            .from('sessions')
+            .select('id, user_id, event_id')
+            .eq('card_id', card.id)
+            .eq('status', 'active')
+            .maybeSingle(),
+        );
+  if (!(await mayOpenCard(card, code, live))) return null;
   // No live prospect: the card is the rep's own business card, so the contact
   // is still theirs — just without "Met at {event}".
   const session = live ?? { user_id: card.user_id, event_id: null };
