@@ -85,6 +85,8 @@ export async function POST(request: Request) {
   // sticker, a card without details and a held page all get the page's own "not ready"
   // answer, before any claim on the five-question budget or any model call.
   const gate = await pageGate(code);
+  // A failed read is not a miss: tell the widget to retry, and spend nothing.
+  if (gate.kind === 'unavailable') return fail('chat_unavailable', 502);
   if (gate.kind === 'held') return fail('not_ready', 409);
   if (gate.kind !== 'ready') return miss();
   const { session } = gate;
@@ -160,7 +162,7 @@ export async function POST(request: Request) {
     return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
   }
 
-  const { data: history } = await db
+  const { data: history, error: historyError } = await db
     .from('chat_messages')
     .select('role, content')
     .eq('session_id', session.id)
@@ -168,6 +170,13 @@ export async function POST(request: Request) {
     // A question and its reply share one timestamp; the id keeps them in order.
     .order('id', { ascending: false })
     .limit(HISTORY_TURNS * 2);
+
+  // Never answer without the conversation so far: hand the claimed question back.
+  if (historyError) {
+    await db.rpc('release_chat_response', { p_session_id: session.id });
+    console.error(JSON.stringify({ event: 'chat_history_failed', sessionId: session.id }));
+    return fail('chat_unavailable', 502);
+  }
 
   const messages: ModelMessage[] = [
     ...(history ?? [])

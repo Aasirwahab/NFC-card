@@ -69,6 +69,10 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
 
   // The page's own gate: only a held or ready page has a status to report.
   const gate = await pageGate(code);
+  // A failed read is not a miss: no 404, no miss spent, and never a guess at the status.
+  if (gate.kind === 'unavailable') {
+    return NextResponse.json({ error: 'status_unavailable' }, { status: 503 });
+  }
   if (gate.kind !== 'held' && gate.kind !== 'ready') return miss();
 
   return NextResponse.json(

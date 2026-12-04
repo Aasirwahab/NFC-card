@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
 import { contactForCode } from '@/lib/db/landing';
+import { DbReadError } from '@/lib/db/read';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { buildVCard, vCardFilename } from '@/lib/domain/vcard';
 import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
@@ -38,7 +39,15 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
     });
   }
 
-  const contact = await contactForCode(code);
+  let contact;
+  try {
+    contact = await contactForCode(code);
+  } catch (error) {
+    // A failed read is not a miss: no 404, no miss spent, and the visitor may retry.
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'contact_unavailable', error: error.message }));
+    return new Response('Try again in a minute', { status: 503, headers: { 'retry-after': '30' } });
+  }
   if (!contact) {
     await checkRateLimit('landingMiss', ip);
     return notFound();

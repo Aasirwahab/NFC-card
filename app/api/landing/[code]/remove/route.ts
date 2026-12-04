@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
+import { DbReadError, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { isUnverifiedSticker } from '@/lib/domain/render-state';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
@@ -28,33 +29,48 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
-  const { data: card } = await db
-    .from('cards')
-    .select('id, status, written_at, verified_at')
-    .eq('code', code)
-    .maybeSingle();
+  // A failed read must not look like "nothing to remove": answering ok without
+  // deleting would tell the prospect their details are gone when they are not.
+  let card, session;
+  try {
+    card = readOne(
+      'remove card read',
+      await db
+        .from('cards')
+        .select('id, status, written_at, verified_at')
+        .eq('code', code)
+        .maybeSingle(),
+    );
+    session =
+      card && !isUnverifiedSticker(card)
+        ? readOne(
+            'remove session read',
+            await db
+              .from('sessions')
+              .select('id, user_id')
+              .eq('card_id', card.id)
+              .eq('status', 'active')
+              .maybeSingle(),
+          )
+        : null;
+  } catch (error) {
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+    return fail('internal_error', 500);
+  }
 
   // A written-but-unverified sticker is the neutral page: nothing here, same answer.
-  if (card && !isUnverifiedSticker(card)) {
-    const { data: session } = await db
-      .from('sessions')
-      .select('id, user_id')
-      .eq('card_id', card.id)
-      .eq('status', 'active')
-      .maybeSingle();
-
-    if (session) {
-      const { error } = await db.rpc('delete_session', {
-        p_session_id: session.id,
-        p_user_id: session.user_id,
-      });
-      if (error) {
-        console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
-        return fail('internal_error', 500);
-      }
-      // No personal data in the log: only that a prospect used the control.
-      console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
+  if (session) {
+    const { error } = await db.rpc('delete_session', {
+      p_session_id: session.id,
+      p_user_id: session.user_id,
+    });
+    if (error) {
+      console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+      return fail('internal_error', 500);
     }
+    // No personal data in the log: only that a prospect used the control.
+    console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
   }
 
   return json({ ok: true });

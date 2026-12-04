@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   history: [] as { role: string; content: string }[],
   bookingUrl: null as string | null,
   responseCount: 0,
+  failTable: null as string | null,
 }));
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
@@ -44,6 +45,7 @@ beforeEach(() => {
   mocks.history = [];
   mocks.bookingUrl = null;
   mocks.responseCount = 0;
+  mocks.failTable = null;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.generateText.mockResolvedValue({
@@ -72,8 +74,14 @@ beforeEach(() => {
       order() {
         return this;
       },
-      maybeSingle: async () => ({ data }),
-      limit: async () => ({ data: mocks.history }),
+      maybeSingle: async () =>
+        mocks.failTable === table
+          ? { data: null, error: { message: 'blip' } }
+          : { data, error: null },
+      limit: async () =>
+        mocks.failTable === table
+          ? { data: null, error: { message: 'blip' } }
+          : { data: mocks.history, error: null },
     };
   });
   mocks.rpc.mockImplementation(async (name: string) => {
@@ -284,4 +292,26 @@ it('handles actual SDK schema failure without returning an error or logging a kn
   expect(console.error).toHaveBeenCalledWith(
     JSON.stringify({ event: 'chat_structured_output_failed', sessionId }),
   );
+});
+
+describe('chat route: a failed read is not a miss', () => {
+  it.each(['cards', 'sessions'])(
+    'answers 502 chat_unavailable when the %s read fails',
+    async (t) => {
+      mocks.failTable = t;
+      const response = await ask();
+      expect(response.status).toBe(502);
+      expect((await response.json()).error).toBe('chat_unavailable');
+      expect(mocks.generateText).not.toHaveBeenCalled();
+      expect(mocks.rpc).not.toHaveBeenCalledWith('claim_chat_response', expect.anything());
+    },
+  );
+
+  it('answers 502 and hands the question back when the history read fails', async () => {
+    mocks.failTable = 'chat_messages';
+    const response = await ask();
+    expect(response.status).toBe(502);
+    expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledWith('release_chat_response', { p_session_id: sessionId });
+  });
 });

@@ -88,19 +88,29 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   }
 
   const db = serviceClient();
-  const { count } = await db
+  const { count, error: countError } = await db
     .from('session_events')
     .select('id', { count: 'exact', head: true })
     .eq('session_id', session.id)
     .eq('type', 'page_emailed')
     .gte('occurred_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-  if ((count ?? 0) >= PER_CARD_PER_DAY) return fail('rate_limited', 429);
+  // A failed count must not read as zero: that would bypass the per-card daily limit.
+  if (countError || count === null) {
+    console.error(JSON.stringify({ event: 'page_email_count_failed', sessionId: session.id }));
+    return fail('email_unavailable', 503);
+  }
+  if (count >= PER_CARD_PER_DAY) return fail('rate_limited', 429);
 
-  const { data: profile } = await db
+  // A failed profile read must not silently drop the rep's reply-to address.
+  const { data: profile, error: profileError } = await db
     .from('profiles')
     .select('contact_email')
     .eq('id', session.user_id)
     .maybeSingle();
+  if (profileError) {
+    console.error(JSON.stringify({ event: 'page_email_profile_failed', sessionId: session.id }));
+    return fail('email_unavailable', 503);
+  }
 
   const email = pitchEmail({
     prospectName: session.prospect_name,
