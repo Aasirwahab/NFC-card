@@ -1,4 +1,5 @@
 import 'server-only';
+import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
 import {
   isHeld,
@@ -8,6 +9,7 @@ import {
 } from '@/lib/domain/render-state';
 import type { ContactCard } from '@/lib/domain/vcard';
 import { publicEventName, templatePitch } from '@/lib/domain/pitch';
+import { publicWebsiteHref } from '@/lib/domain/public-profile';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from './service';
@@ -104,6 +106,7 @@ export type RepProfile = {
   linkedinUrl: string | null;
   /** The rep reviews each pitch before a prospect sees it (Setup). */
   reviewBeforeLive: boolean;
+  contactForm: ContactForm;
 };
 
 export type BusinessProfile = {
@@ -138,6 +141,13 @@ export type Resolved =
       code: string;
       /** The card's owner, so a first tap can be filed under their account. */
       ownerId: string;
+      cardId: string;
+      /**
+       * Written but not yet checked (T-028). The portfolio shows, but nothing is
+       * recorded and nothing is claimed: no tap, no session, no chat. Details a
+       * visitor shares are stored as a lead for the owner, marked unverified.
+       */
+      unverified: boolean;
       cardStatus: Row<'cards'>['status'];
       /** A live session with no details yet: the tap counts, the page stays the portfolio. */
       sessionId: string | null;
@@ -201,10 +211,25 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
   }
 
   // A sticker that has been written but not yet checked is still on the desk.
-  // Whoever taps it (a staff phone that is not signed in, say) must not claim the
-  // card or file a lead, so it shows the neutral page and records nothing.
-  if (isUnverifiedSticker(card)) {
-    return { audience: 'unavailable' };
+  // Whoever taps it sees the owner's portfolio (T-028), but must not claim the card
+  // or file a tap: no session, no view, nothing recorded. Chat, status and click
+  // counts stay off (see pageGate). The signed-in owner of an unchecked sticker keeps
+  // the neutral page, as before.
+  if (card && isUnverifiedSticker(card)) {
+    if (decideAudience(card, repId) === 'rep') return { audience: 'unavailable' };
+    const face = await repFace(card.user_id);
+    return face
+      ? {
+          audience: 'owner',
+          code,
+          ownerId: card.user_id,
+          cardId: card.id,
+          unverified: true,
+          cardStatus: card.status,
+          sessionId: null,
+          ...face,
+        }
+      : { audience: 'unavailable' };
   }
 
   // The audience is decided before the session is read, so each audience costs
@@ -262,6 +287,8 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
           audience: 'owner',
           code,
           ownerId: card.user_id,
+          cardId: card.id,
+          unverified: false,
           cardStatus: card.status,
           sessionId: session?.id ?? null,
           ...face,
@@ -415,7 +442,9 @@ async function repFace(
   const [profileRes, businessRes] = await Promise.all([
     db
       .from('profiles')
-      .select('full_name, title, photo_url, booking_url, linkedin_url, review_before_live')
+      .select(
+        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form',
+      )
       .eq('id', userId)
       .maybeSingle(),
     db
@@ -437,6 +466,7 @@ async function repFace(
       bookingUrl: profile.booking_url,
       linkedinUrl: profile.linkedin_url,
       reviewBeforeLive: profile.review_before_live,
+      contactForm: parseContactForm(profile.contact_form),
     },
     business: business
       ? {
@@ -496,9 +526,10 @@ export async function previewForRep(
  * The rep behind a card, for "Save the rep's contact". Only the REP's own details
  * are read — the vCard route never touches the prospect's (§ Phase 5).
  *
- * Same visibility as the page: an unverified (written, not checked) sticker returns
- * null. A verified card with no live session serves the rep's contact, without the
- * event note.
+ * Same visibility as the page: an unverified (written, not checked) sticker shows the
+ * owner's portfolio, which offers Save contact, so it serves the owner's contact too
+ * (never a session's, and without the event note). A verified card with no live
+ * session serves the rep's contact, also without the event note.
  */
 export async function contactForCode(code: string): Promise<ContactCard | null> {
   const db = serviceClient();
@@ -512,18 +543,19 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
       .maybeSingle(),
   );
   if (!card) return null;
-  // The page shows the neutral page for a written-but-unverified sticker; so does this.
-  if (isUnverifiedSticker(card)) return null;
-
-  const live = readOne(
-    'contact session read',
-    await db
-      .from('sessions')
-      .select('user_id, event_id')
-      .eq('card_id', card.id)
-      .eq('status', 'active')
-      .maybeSingle(),
-  );
+  // A written-but-unverified sticker has no live prospect to speak of: the contact is
+  // the owner's own, with no session or event read at all.
+  const live = isUnverifiedSticker(card)
+    ? null
+    : readOne(
+        'contact session read',
+        await db
+          .from('sessions')
+          .select('user_id, event_id')
+          .eq('card_id', card.id)
+          .eq('status', 'active')
+          .maybeSingle(),
+      );
   // No live prospect: the card is the rep's own business card, so the contact
   // is still theirs — just without "Met at {event}".
   const session = live ?? { user_id: card.user_id, event_id: null };
@@ -555,7 +587,7 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     phone: profile.phone,
     email: profile.contact_email,
     linkedinUrl: profile.linkedin_url,
-    website: business?.website ?? null,
+    website: publicWebsiteHref(business?.website),
     note: publicEventName(event?.name) ? `Met at ${publicEventName(event?.name)}` : null,
   };
 }

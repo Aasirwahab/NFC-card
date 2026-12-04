@@ -18,6 +18,8 @@ export function SessionRow({ session }: { session: SessionListItem }) {
   const hex = COLOUR_HEX[session.colour_tag as ColourTag] ?? '#6F685F';
   const who = [session.prospect_name, session.prospect_company].filter(Boolean).join(' · ');
 
+  const sharedContact = session.prospect_submitted_email ?? session.prospect_submitted_phone;
+
   return (
     <Link href={`/sessions/${session.id}/edit`} className={styles.sessionRow}>
       <span aria-hidden="true" className={styles.miniCard} style={{ borderColor: hex }}>
@@ -32,6 +34,9 @@ export function SessionRow({ session }: { session: SessionListItem }) {
           Card {session.event_sequence_number} · {session.colour_tag}
           {session.cards ? ` · ${printedCode(session.cards.code)}` : ''}
         </p>
+        {sharedContact ? (
+          <p className="text-ink-2 mt-1 text-sm wrap-anywhere">Shared {sharedContact}</p>
+        ) : null}
       </div>
 
       <div className="flex max-w-[30%] shrink-0 flex-col items-end gap-1">

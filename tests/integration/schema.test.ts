@@ -32,6 +32,7 @@ describe('migrations', () => {
       'bookings',
       'business_profiles',
       'card_batches',
+      'card_leads',
       'card_orders',
       'cards',
       'chat_messages',
@@ -45,9 +46,12 @@ describe('migrations', () => {
       'pitch_ratings',
       'playbook_entries',
       'profiles',
+      'prospect_requests',
+      'screen_card_codes',
       'session_events',
       'sessions',
       'staff_audit_log',
+      'weekly_digests',
     ]);
   });
 

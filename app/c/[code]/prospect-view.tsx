@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
-import { ChevronRight, UserPlus } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
+import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
 import { openingLine } from '@/lib/chat/assistant';
 import { midSentence, publicEventName, relevantServices, templatePitch } from '@/lib/domain/pitch';
 import { emailConfigured } from '@/lib/email/mailer';
@@ -18,6 +19,10 @@ import { LinkedInConnect } from './linkedin-connect';
 import { RemoveDetails } from './remove-details';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
+import { LeaveDetails } from './leave-details';
+import { SaveContact } from './save-contact';
+import { TrustStrip } from './trust-strip';
+import { ProspectRequest } from './prospect-request';
 
 /**
  * The prospect landing page (spec §16). THIS IS THE PRODUCT — everything else
@@ -75,25 +80,33 @@ export function ProspectView({
   const services = relevantServices(business?.services ?? [], [...topics, customTopic ?? '']);
 
   const first = firstName(rep.fullName);
+  const tagline = business?.tagline?.trim() || null;
+  const primaryCta = choosePrimaryCta({ hasBooking: Boolean(bookingLink) });
+  const bookText = bookingLink ? bookLabel(bookingLink.calLink, first) : null;
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
   // claim about when it will be ready. Removing details and the privacy links stay.
   if (held) {
     return (
-      <div className={`${styles.surface} ${styles.publicPage}`}>
+      <div className={`${styles.surface} ${styles.publicPage} ${styles.prospectPage}`}>
         <Header rep={rep} business={business} />
         <main className="flex-1">
           {!preview ? <HeldWatcher code={code} /> : null}
           <h1 className={styles.headline}>{first} is preparing this page</h1>
-          <p className={styles.companyLine}>It is not ready to show yet.</p>
+          <p className={styles.companyLine}>
+            It is not ready to show yet. You can save {first}&rsquo;s contact in the meantime.
+          </p>
           <div className={styles.cta}>
-            <SaveContact code={code} repName={first} primary />
+            <StickyAction enabled={!preview}>
+              <SaveContact code={code} repName={first} primary />
+            </StickyAction>
             <div className={styles.quietActions}>
               {linkedin ? (
                 <LinkedInConnect code={code} href={linkedin} repName={first} preview={preview} />
               ) : null}
             </div>
           </div>
+          <TrustStrip first={first} website={business?.website} />
         </main>
         <Footer removeCode={preview ? undefined : code} />
       </div>
@@ -116,9 +129,11 @@ export function ProspectView({
         </h1>
         {/* Only what the system knows: whose card this is, and the place if the rep named one. */}
         <p className={styles.metaLine}>
-          {publicEvent ? `A note from ${first}, after ${publicEvent}` : `A note from ${first}`}
+          {publicEvent ? `Great meeting you at ${publicEvent}` : `A note from ${first}`}
         </p>
         <div className={styles.arrive}>
+          {/* The rep's own one-line promise, from their business profile. Nothing is made up. */}
+          {tagline ? <p className={styles.outcomeLine}>{tagline}</p> : null}
           {prospectFirst && lead ? (
             <h2 className={styles.topicLine}>About {midSentence(lead)}</h2>
           ) : null}
@@ -154,44 +169,36 @@ export function ProspectView({
         </section>
 
         <section className={styles.cta}>
-          {bookingLink ? (
+          {primaryCta === 'book' && bookingLink && bookText ? (
             <Booking
               code={code}
               sessionId={session.id}
               prospectName={session.prospect_name}
               link={bookingLink}
-              repName={first}
+              label={bookText}
               preview={preview}
             />
-          ) : linkedin ? (
-            // No calendar: LinkedIn is the one action, kept in thumb reach while reading.
-            <StickyAction enabled={!preview}>
-              <LinkedInConnect
-                code={code}
-                href={linkedin}
-                repName={first}
-                preview={Boolean(preview)}
-                primary
-              />
-            </StickyAction>
           ) : (
+            // No calendar: saving the contact is the one action, docked in thumb reach.
             <StickyAction enabled={!preview}>
-              <SaveContact
-                code={code}
-                repName={first}
-                primary
-                label={
-                  lead
-                    ? `Save ${first}’s contact to follow up about ${midSentence(lead)}`
-                    : undefined
-                }
-              />
+              <SaveContact code={code} repName={first} primary />
             </StickyAction>
           )}
           {/* Quiet alternatives: one main action, these never compete with it. */}
           <div className={styles.quietActions}>
-            {bookingLink || linkedin ? <SaveContact code={code} repName={first} /> : null}
-            {bookingLink && linkedin ? (
+            {primaryCta === 'book' ? (
+              <SaveContact
+                code={code}
+                repName={first}
+                preview={preview}
+                bookLabel={
+                  offerBookAfterSave({ hasBooking: Boolean(bookingLink) })
+                    ? (bookText ?? undefined)
+                    : undefined
+                }
+              />
+            ) : null}
+            {linkedin ? (
               <LinkedInConnect
                 code={code}
                 href={linkedin}
@@ -201,6 +208,7 @@ export function ProspectView({
             ) : null}
           </div>
         </section>
+        <TrustStrip first={first} website={business?.website} />
 
         {playbook && view.state !== 'pending' ? (
           <PlaybookBlock playbook={playbook} repName={first} />
@@ -209,6 +217,11 @@ export function ProspectView({
         {business && services.length > 0 && view.state !== 'crafting' ? (
           <SolutionPoints services={services} companyName={business.companyName} />
         ) : null}
+
+        {!preview && rep.contactForm.enabled ? (
+          <LeaveDetails code={code} first={first} config={rep.contactForm} />
+        ) : null}
+        {!preview ? <ProspectRequest code={code} first={first} /> : null}
 
         <div className={styles.chatRegion}>
           <ChatWidget
@@ -404,37 +417,6 @@ function SolutionPoints({ services, companyName }: { services: string[]; company
         ))}
       </ul>
     </details>
-  );
-}
-
-/**
- * "Save the rep's contact" (Phase 5). A plain link to a vCard, which both iOS
- * and Android open straight into "Add contact". It is a real, working button —
- * the rule for this page is that nothing on it pretends to work.
- */
-export function SaveContact({
-  code,
-  repName,
-  compact = false,
-  primary = false,
-  label,
-}: {
-  code: string;
-  repName: string;
-  compact?: boolean;
-  primary?: boolean;
-  /** Overrides the default text, e.g. to name the topic on the page's one main action. */
-  label?: string;
-}) {
-  return (
-    <a
-      id="page-action-save-contact"
-      href={`/c/${code}/contact`}
-      className={primary ? styles.primaryAction : compact ? styles.compactSave : styles.saveContact}
-    >
-      <UserPlus className="h-4 w-4" aria-hidden="true" />
-      {label ?? (compact ? 'Save contact' : <>Save {repName}&rsquo;s contact</>)}
-    </a>
   );
 }
 

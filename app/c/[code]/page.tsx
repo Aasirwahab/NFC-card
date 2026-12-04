@@ -137,20 +137,24 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     // "One card, two jobs": a real card with no live prospect is the rep's own
     // business card, or a card whose brief is not ready. The page is the portfolio;
     // a first tap by a prospect still files the lead so the rep can complete it.
-    const userAgent = requestHeaders.get('user-agent');
-    const deviceCookie = (await cookies()).get(REP_DEVICE_COOKIE)?.value;
-    after(() =>
-      recordOwnerCardTap({
-        code,
-        ownerId: resolved.ownerId,
-        cardStatus: resolved.cardStatus,
-        sessionId: resolved.sessionId,
-        userAgent,
-        ip,
-        src,
-        deviceCookie,
-      }),
-    );
+    // A written-but-unverified sticker (T-028) shows the portfolio and nothing more: no
+    // tap, no session, nothing claimed. The owner has not checked the card yet.
+    if (!resolved.unverified) {
+      const userAgent = requestHeaders.get('user-agent');
+      const deviceCookie = (await cookies()).get(REP_DEVICE_COOKIE)?.value;
+      after(() =>
+        recordOwnerCardTap({
+          code,
+          ownerId: resolved.ownerId,
+          cardStatus: resolved.cardStatus,
+          sessionId: resolved.sessionId,
+          userAgent,
+          ip,
+          src,
+          deviceCookie,
+        }),
+      );
+    }
     return <OwnerCard resolved={resolved} />;
   }
 

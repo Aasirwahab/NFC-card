@@ -1,3 +1,8 @@
+import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
+import { SharedDetailsList } from '@/components/shared-details';
+import { listCardLeads } from '@/lib/db/card-leads';
+import { listProspectRequests } from '@/lib/db/requests';
+import { z } from 'zod';
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
 import { CardCodeLookup } from '@/components/card-code-lookup';
@@ -36,24 +41,27 @@ export const dynamic = 'force-dynamic';
 export default async function DashboardPage({ searchParams }: PageProps<'/dashboard'>) {
   const rep = await requireRep();
   const { event } = await searchParams;
-  const eventId = typeof event === 'string' ? event : undefined;
+  const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress] = await Promise.all([
+  const [events, sessions, allFollowups, progress, requests, sharedDetails] = await Promise.all([
     listEvents(rep.userId),
     listSessions(rep.userId, { eventId }),
     listFollowups(rep.userId),
     getSetupProgress(rep.userId),
+    listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
+    listCardLeads(rep.userId).catch(() => []),
   ]);
   const shown = new Set(sessions.map((s) => s.id));
-  const followups = allFollowups.filter((f) => shown.has(f.sessionId));
+  const requested = new Set(requests.map((request) => request.sessionId));
+  const followups = allFollowups.filter(
+    (f) => shown.has(f.sessionId) && !requested.has(f.sessionId),
+  );
 
   const needsDetails = sessions.filter((s) => !s.details_completed_at);
-  const noChannel = sessions.filter(
-    (s) => s.details_completed_at && !s.linkedin_url && !s.prospect_email,
-  );
-  const rest = sessions.filter(
-    (s) => s.details_completed_at && (s.linkedin_url || s.prospect_email),
-  );
+  const hasContact = (s: SessionListItem) =>
+    s.linkedin_url || s.prospect_email || s.prospect_submitted_email || s.prospect_submitted_phone;
+  const noChannel = sessions.filter((s) => s.details_completed_at && !hasContact(s));
+  const rest = sessions.filter((s) => s.details_completed_at && hasContact(s));
 
   const tapped = sessions.filter((s) => s.first_viewed_at).length;
 
@@ -66,6 +74,10 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </p>
       </div>
 
+      <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
+
+      <SharedDetailsList initial={sharedDetails} />
+
       {needsDetails.length > 0 ? (
         <>
           <p className={styles.headline}>
@@ -74,9 +86,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
           </p>
           <p className="text-ink-3 mt-3 text-sm">Say it now, while you still remember the room.</p>
         </>
-      ) : (
+      ) : requests.length === 0 ? (
         <p className={styles.headline}>All caught up.</p>
-      )}
+      ) : null}
 
       <p className="text-ink-2 mt-4 text-sm">Add a contact: tap your card, or type its code.</p>
       <CardCodeLookup className={styles.cardLookup} />

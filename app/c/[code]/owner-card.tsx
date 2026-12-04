@@ -4,8 +4,13 @@ import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
+import { bookLabel } from '@/lib/landing/cta';
 import { LinkedInConnect } from './linkedin-connect';
-import { Footer, Header, SaveContact } from './prospect-view';
+import { Footer, Header } from './prospect-view';
+import { SaveContact } from './save-contact';
+import { ShareDetails } from './share-details';
+import { StickyAction } from './sticky-action';
+import { TrustStrip } from './trust-strip';
 
 /**
  * "One card, two jobs" (2026-09-25 review).
@@ -35,7 +40,9 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
     .slice(0, 8);
 
   return (
-    <div className={`${styles.surface} ${styles.publicPage} ${styles.ownerPage}`}>
+    <div
+      className={`${styles.surface} ${styles.publicPage} ${styles.ownerPage} ${styles.prospectPage}`}
+    >
       <Header rep={rep} business={business} />
 
       <main className="flex-1">
@@ -43,27 +50,31 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         {tagline ? <p className={`${styles.tagline} mt-3`}>{tagline}</p> : null}
 
         <div className={styles.ownerActions}>
-          {booking ? (
-            // A plain link, not the embed: there is no session to attach a
-            // booking to, and the rep's Cal.com page stands on its own.
-            <a
-              href={`${booking.calOrigin}/${booking.calLink}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={styles.primaryAction}
-            >
-              <CalendarDays className="h-4 w-4" aria-hidden="true" />
-              Book a meeting with {first}
-            </a>
-          ) : (
-            <SaveContact code={code} repName={first} primary />
-          )}
+          {/* One dominant action, docked in the thumb zone: the calendar, else the contact. */}
+          <StickyAction>
+            {booking ? (
+              // A plain link, not the embed: there is no session to attach a
+              // booking to, and the rep's Cal.com page stands on its own.
+              <a
+                href={`${booking.calOrigin}/${booking.calLink}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.primaryAction}
+              >
+                <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                {bookLabel(booking.calLink, first)}
+              </a>
+            ) : (
+              <SaveContact code={code} repName={first} primary />
+            )}
+          </StickyAction>
+          {booking ? <SaveContact code={code} repName={first} /> : null}
           {linkedin ? (
             // preview: no session to count against, so never recorded.
             <LinkedInConnect code={code} href={linkedin} repName={first} preview />
           ) : null}
-          {booking ? <SaveContact code={code} repName={first} /> : null}
         </div>
+        <TrustStrip first={first} website={business?.website} />
 
         {services.length > 0 ? (
           <section className={styles.ownerSection}>
@@ -79,6 +90,8 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
             Happy to talk about what you&rsquo;re looking for.
           </p>
         )}
+
+        <ShareDetails code={code} first={first} />
 
         {company || website ? (
           <section className={styles.ownerSection}>

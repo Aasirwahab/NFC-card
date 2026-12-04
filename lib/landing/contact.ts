@@ -1,0 +1,80 @@
+import 'server-only';
+import { createHash, randomBytes } from 'node:crypto';
+import { cookies, headers } from 'next/headers';
+import { after } from 'next/server';
+import { fail } from '@/lib/api';
+import { alert } from '@/lib/alert';
+import { getStaff } from '@/lib/auth/staff';
+import { resolveCode } from '@/lib/db/landing';
+import { getRep } from '@/lib/db/server';
+import { serviceClient } from '@/lib/db/service';
+import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
+import { isValidCode, normaliseCode } from '@/lib/domain/codes';
+import { emailConfigured } from '@/lib/email/mailer';
+import { kickWorkers } from '@/lib/jobs/kick';
+import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+
+export const noStore = { headers: { 'cache-control': 'no-store' } };
+
+export function contactToken() {
+  return randomBytes(32).toString('hex');
+}
+
+export function contactTokenHash(token: string | undefined) {
+  return token && /^[a-f0-9]{64}$/.test(token)
+    ? createHash('sha256').update(token).digest('hex')
+    : null;
+}
+
+export async function prospectContactAccess(raw: string, submission: boolean) {
+  const code = normaliseCode(raw);
+  const ip = clientIp(await headers());
+  const miss = async () => {
+    await checkRateLimit('landingMiss', ip);
+    return fail('not_found', 404);
+  };
+  if (!isValidCode(code)) return miss();
+
+  const [ipLimit, cardLimit, missesLeft] = await Promise.all([
+    checkRateLimit('prospectAnswers', `ip:${ip}`),
+    checkRateLimit('prospectAnswers', `card:${code}`),
+    peekRateLimit('landingMiss', ip),
+  ]);
+  if (!ipLimit.allowed || !cardLimit.allowed || !missesLeft) return fail('rate_limited', 429);
+  if (submission && !(await checkRateLimit('prospectContact', `card:${code}`)).allowed)
+    return fail('rate_limited', 429);
+
+  const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
+  const resolved = await resolveCode(code, rep?.userId ?? null);
+  if (resolved.audience === 'unavailable') return fail('unavailable', 503);
+  if (resolved.audience === 'rep') return fail('owner_preview', 403);
+  if (resolved.audience !== 'prospect') return miss();
+  if (
+    cookieStore.get(REP_DEVICE_COOKIE)?.value === resolved.session.user_id ||
+    (rep && (await getStaff()))
+  )
+    return fail('owner_preview', 403);
+  if (resolved.held) return fail('not_ready', 409);
+  return { resolved, cookieStore, db: serviceClient() };
+}
+
+export async function queueContactAlert(sessionId: string, userId: string) {
+  if (!emailConfigured()) return;
+  const { error } = await serviceClient().from('jobs').insert({
+    type: 'notify_contact',
+    session_id: sessionId,
+    user_id: userId,
+  });
+  // A live job reads the latest submission when it runs.
+  if (error && !(error.code === '23505' && error.message.includes('jobs_one_live_per_session'))) {
+    alert('contact_alert_enqueue_failed', { sessionId, code: error.code });
+    return;
+  }
+  after(async () => {
+    try {
+      await kickWorkers();
+    } catch {
+      console.error(JSON.stringify({ event: 'kick_failed', sessionId }));
+    }
+  });
+}

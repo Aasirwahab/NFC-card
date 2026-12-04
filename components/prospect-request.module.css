@@ -1,0 +1,99 @@
+.section {
+  border-top: 1px solid var(--color-line);
+  margin-block: 1rem;
+  padding-top: 0.75rem;
+}
+
+.label {
+  color: var(--color-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--color-ink-2);
+  font-size: 0.875rem;
+  margin-top: 0.375rem;
+}
+
+.link {
+  color: var(--color-accent);
+  min-height: 44px;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.input {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border: 1px solid var(--color-ink-3);
+  border-radius: 6px;
+  display: block;
+  font-size: 1rem;
+  margin-top: 0.375rem;
+  min-height: 44px;
+  padding: 0.625rem 0.75rem;
+  width: 100%;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.375rem;
+}
+
+.choice {
+  overflow-wrap: anywhere;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-surface);
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.choice[aria-pressed='true'],
+.choice:has(:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.submit {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-radius: 6px;
+  margin-top: 0.75rem;
+  min-height: 44px;
+  padding: 0.625rem 1rem;
+  cursor: pointer;
+}
+
+.submit:disabled,
+.link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sheet {
+  position: fixed;
+  inset: auto 0 max(0.75rem, env(safe-area-inset-bottom)) 0;
+  width: calc(100% - 1.5rem);
+  max-width: 30rem;
+  max-height: calc(100dvh - 2rem);
+  margin-inline: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  padding: 1.25rem;
+}
+
+.sheet::backdrop {
+  background: color-mix(in srgb, var(--color-ink) 35%, transparent);
+}
