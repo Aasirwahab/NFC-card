@@ -66,21 +66,38 @@ export function noteInstructions(niches: NoteNiche[]): string {
 
 const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Scripts written without spaces: a token is found by plain containment, not as a whole word. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+
+/**
+ * Does every word of a name or company really appear in the rep's line? No invented text
+ * gets through. Whole words only ("Eve" is not in "software developer"), except in scripts
+ * written without spaces, where 田中太郎 sits inside 田中太郎はトヨタの部長. Punctuation around a
+ * word ("Acme!", "(Acme)") is not part of it. PURE.
+ */
+export function appearsIn(value: string, line: string): boolean {
+  const lower = line.toLowerCase();
+  const has = (word: string) =>
+    new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(word)}($|[^\\p{L}\\p{N}])`, 'iu').test(lower);
+  const words = value
+    .split(/\s+/)
+    .map((word) => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, ''))
+    .filter(Boolean);
+  return (
+    words.length > 0 &&
+    words.every((word) => (UNSPACED.test(word) ? lower.includes(word.toLowerCase()) : has(word)))
+  );
+}
+
 /** Whatever the model returned, cut down to what the event actually contains. PURE. */
 export function cleanFill(
   raw: z.infer<typeof outputSchema>,
   niches: NoteNiche[],
   line: string,
 ): NoteFill {
-  const lower = line.toLowerCase();
-  // A name or company must actually appear in the line: no invented text gets through.
   const inLine = (value: string | null): string | null => {
     const v = value?.trim();
-    if (!v) return null;
-    // Whole words only: "Eve" is not in "software developer".
-    const has = (word: string) =>
-      new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(word)}($|[^\\p{L}\\p{N}])`, 'iu').test(lower);
-    return v.split(/\s+/).every((word) => has(word.replace(/[.,]$/, ''))) ? v : null;
+    return v && appearsIn(v, line) ? v : null;
   };
 
   const niche =

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
-import { cleanFill, extractNote, noteInstructions } from '@/lib/capture/note';
+import { appearsIn, cleanFill, extractNote, noteInstructions } from '@/lib/capture/note';
 
 const niches = [
   {
@@ -88,7 +88,15 @@ describe('noteInstructions', () => {
 import { cleanCard } from '@/lib/capture/card';
 
 describe('cleanCard', () => {
-  const base = { name: null, title: null, company: null, email: null, phone: null, website: null };
+  const base = {
+    name: null,
+    name_latin: null,
+    title: null,
+    company: null,
+    email: null,
+    phone: null,
+    website: null,
+  };
 
   it('normalises what was printed', () => {
     expect(
@@ -145,5 +153,37 @@ describe('readCard failures', () => {
     await expect(
       readCard({ model: broken, jpeg: new Uint8Array([0xff, 0xd8, 0xff]) }),
     ).rejects.toBeInstanceOf(CardReaderUnavailableError);
+  });
+});
+
+describe('appearsIn', () => {
+  it('finds names and companies in unspaced scripts by containment', () => {
+    const line = '田中太郎はトヨタの部長';
+    expect(appearsIn('田中太郎', line)).toBe(true);
+    expect(appearsIn('トヨタ', line)).toBe(true);
+    expect(appearsIn('山田花子', line)).toBe(false);
+  });
+
+  it('ignores punctuation around a word', () => {
+    const line = 'Sarah Whitlock; (Whitlock Homes)! really?';
+    expect(appearsIn('Sarah; Whitlock:', line)).toBe(true);
+    expect(appearsIn('"Whitlock Homes!"', line)).toBe(true);
+    expect(appearsIn('(Whitlock) Homes)', line)).toBe(true);
+  });
+
+  it('still refuses invented words, partial words and empty values', () => {
+    expect(appearsIn('Eve', 'software developer')).toBe(false);
+    expect(appearsIn('Sarah Jones', 'Sarah Whitlock')).toBe(false);
+    expect(appearsIn('...', 'Sarah')).toBe(false);
+  });
+
+  it('is what cleanFill uses for names in any script', () => {
+    const fill = cleanFill(
+      raw({ name: '田中太郎', company: 'トヨタ' }),
+      niches,
+      '田中太郎はトヨタの部長',
+    );
+    expect(fill.name).toBe('田中太郎');
+    expect(fill.company).toBe('トヨタ');
   });
 });

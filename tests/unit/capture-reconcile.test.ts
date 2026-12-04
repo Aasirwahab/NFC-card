@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyLink,
+  latinNameFor,
   reconcileCard,
   withJobTitle,
   type FormValues,
@@ -74,6 +75,26 @@ describe('reconcileCard edge cases', () => {
   });
 });
 
+describe('international phone numbers', () => {
+  const match = (a: string, b: string) =>
+    reconcileCard({ ...empty, phone: a }, { ...NO_CARD, phone: b }).matched.length === 1;
+
+  it('does not equate two different country codes with the same national digits', () => {
+    expect(match('+49 30 123456', '+33 30 123456')).toBe(false);
+    expect(match('0049 30 123456', '+33 30 123456')).toBe(false);
+  });
+
+  it('still equates the same international number written differently', () => {
+    expect(match('+49 30 123456', '0049 30 123456')).toBe(true);
+    expect(match('+44 (0) 7700 900123', '+44 7700 900123')).toBe(true);
+  });
+
+  it('keeps the last-10 rule when either side has no international prefix', () => {
+    expect(match('07700 900123', '+44 7700 900123')).toBe(true);
+    expect(match('+44 7700 900123', '07700 900123')).toBe(true);
+  });
+});
+
 describe('classifyLink', () => {
   it('routes LinkedIn profiles, with or without a scheme', () => {
     expect(classifyLink('https://uk.linkedin.com/in/zaid-z/?trk=x')).toEqual({
@@ -119,5 +140,18 @@ describe('withJobTitle', () => {
     expect(withJobTitle('x', null)).toBe('x');
     const full = 'a'.repeat(495);
     expect(withJobTitle(full, 'Director')).toBe(full);
+  });
+});
+
+describe('latinNameFor', () => {
+  const card = { name: '王小明', name_latin: 'Wang Xiaoming' };
+
+  it('brings the romanisation back when the card name is taken', () => {
+    expect(latinNameFor('王小明', card)).toEqual({ forName: '王小明', alt: 'Wang Xiaoming' });
+  });
+
+  it('gives none for a different typed name, or a card without one', () => {
+    expect(latinNameFor('李明', card)).toBeNull();
+    expect(latinNameFor('王小明', { name: '王小明', name_latin: null })).toBeNull();
   });
 });

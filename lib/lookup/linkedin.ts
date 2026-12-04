@@ -112,6 +112,9 @@ export function nameRelation(typed: string, candidateName: string): NameRelation
   // Only a first name typed (with the company): a matching first name is at most "close",
   // so it can be suggested but never becomes "Likely" on its own.
   if (t.length === 1) return sameFirst(tFirst, cFirst) === 'different' ? 'different' : 'close';
+  // A romanised name written the other way round (Wang Xiaoming / Xiaoming Wang): the same two
+  // words, but family and given name swapped can also be two different people, so at most "close".
+  if (t.length === 2 && c.length === 2 && tFirst === cLast && tLast === cFirst) return 'close';
   if (tLast !== cLast) {
     // Compound surnames: "María García López" typed, "Maria Garcia" on the profile (or the
     // reverse). The shared token may just as well be a MIDDLE name ("John James Smith" vs
@@ -198,6 +201,8 @@ export async function findLinkedInProfile(input: {
   search: SearchFn;
   jev: JevClient | null;
   name: string;
+  /** The standard romanisation of a non-Latin name from a card scan: profiles are often in Latin. */
+  altName?: string | null;
   company?: string | null;
   /** The industry and problems picked on the capture screen: they help order namesakes. */
   context?: LeadContext;
@@ -216,8 +221,20 @@ export async function findLinkedInProfile(input: {
   // neither answered is the search "unavailable". Each query gets the same time limit, so
   // neither vendor can hold the whole lookup; but a query that was cut off may have held a
   // second person of that name, so then nothing is recommended as "Likely" (the rep picks).
+  const alt = input.altName?.trim();
+  const altName = alt && alt.toLowerCase() !== input.name.trim().toLowerCase() ? alt : null;
+  const names = altName ? [input.name, altName] : [input.name];
+  const queries = [plain, scoped];
+  if (altName)
+    queries.push(`"${phrase(altName)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`);
+  // The best relation of the profile's name to ANY name we hold for the person.
+  const order: NameRelation[] = ['same', 'alias', 'close', 'different'];
+  const relationTo = (candidate: string): NameRelation =>
+    names
+      .map((n) => nameRelation(n, candidate))
+      .reduce((best, r) => (order.indexOf(r) < order.indexOf(best) ? r : best), 'different');
   const firstWave = await Promise.all(
-    [plain, scoped].map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+    queries.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
   );
   if (!firstWave.some((r) => r.status === 'fulfilled')) {
     const failed = firstWave.find((r) => r.status === 'rejected');
@@ -233,7 +250,7 @@ export async function findLinkedInProfile(input: {
   // route stops at 30s and searches cost money.
   const nameFound = results.some((r) => {
     if (!profileUrl(r.url)) return false;
-    const rel = nameRelation(input.name, splitHeadline(r.title).name);
+    const rel = relationTo(splitHeadline(r.title).name);
     return rel === 'same' || rel === 'alias';
   });
   if (!nameFound && Date.now() - startedAt < 9_000) {
@@ -247,6 +264,18 @@ export async function findLinkedInProfile(input: {
     ];
     if (first && last) {
       loose.push(`site:linkedin.com/in "${last}" ${first}${company ? ` ${phrase(company)}` : ''}`);
+    }
+    // The romanised spelling gets the same looser searches (profiles are often in Latin).
+    if (altName) {
+      loose.push(`site:linkedin.com/in "${phrase(altName)}"`);
+      const altTokens = normaliseName(altName.replace(/'/g, ''));
+      const altFirst = altTokens[0];
+      const altLast = altTokens.length > 1 ? altTokens[altTokens.length - 1] : null;
+      if (altFirst && altLast) {
+        loose.push(
+          `site:linkedin.com/in "${altLast}" ${altFirst}${company ? ` ${phrase(company)}` : ''}`,
+        );
+      }
     }
     const settled = await Promise.all(
       loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
@@ -282,7 +311,7 @@ export async function findLinkedInProfile(input: {
       url,
       headline: r.title,
       snippet: r.snippet,
-      relation: nameRelation(input.name, name),
+      relation: relationTo(name),
       rest,
       candidateName: name,
     });
@@ -299,10 +328,14 @@ export async function findLinkedInProfile(input: {
 
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {
-      const company$ = await companyRelation(input.jev, company, p.rest, p.snippet, [
-        input.name,
-        p.candidateName,
-      ]);
+      const company$ = await companyRelation(
+        input.jev,
+        company,
+        p.rest,
+        p.snippet,
+        [...names, p.candidateName],
+        altName ? [altName] : [],
+      );
       const base = classify(p.relation, company$);
       // Only a nudge for ordering: when the company text settles nothing, a headline that
       // fits the picked industry ranks above one that does not. It never makes a "Likely".
@@ -311,7 +344,11 @@ export async function findLinkedInProfile(input: {
         const fit = await industryFit(
           input.jev,
           input.context,
-          redactNames(`${p.rest}. ${p.snippet}`, [input.name, p.candidateName]),
+          redactNames(
+            `${p.rest}. ${p.snippet}`,
+            [...names, p.candidateName],
+            altName ? [altName] : [],
+          ),
         );
         if (fit !== null) score = Math.min(LIKELY_MIN - 0.01, score + 0.25 * fit);
       }
@@ -346,9 +383,15 @@ const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * often part of the company ("Whitlock Homes") and blanking it would destroy the
  * very evidence Jev is asked to judge. PURE; exported for tests.
  */
-export function redactNames(rawText: string, rawNames: string[]): string {
+export function redactNames(
+  rawText: string,
+  rawNames: string[],
+  /** Names whose every word (2+ letters) is blanked, not just the first: a romanisation may be written either way round. */
+  everyWord: string[] = [],
+): string {
   // Accents are dropped from both sides so "René" and "Rene" are the same person.
-  const flat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const flat = (t: string) =>
+    t.normalize('NFD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1');
   const text = flat(rawText);
   const names = rawNames.map(flat);
   // Chinese, Japanese and Thai are written without spaces between words.
@@ -371,11 +414,28 @@ export function redactNames(rawText: string, rawNames: string[]): string {
     .filter((n) => !unspaced(n))
     .map((n) => normaliseName(n)[0])
     .filter((w): w is string => Boolean(w && w.length >= 2));
+  // "Li, Wei" (family name first, a comma) is a name, not a name plus credentials: every word goes.
+  // A Thai name is written first name, space, family name, and each part is blanked on its own.
+  const CREDENTIAL = new Set(['cpa', 'jr', 'sr', 'md', 'esq', 'ii', 'iii', 'pe']);
+  const reversed = names
+    .filter((n) => /^[^,\s]{2,40},\s*[^,]{2,40}$/.test(n.trim()) && !unspaced(n.split(',')[0]!))
+    .flatMap((n) => n.split(',').flatMap((part) => normaliseName(part)))
+    .filter((w) => !CREDENTIAL.has(w));
+  const thai = names
+    .filter((n) => /\p{Script=Thai}/u.test(n) && /\s/.test(n.trim()))
+    .flatMap((n) => n.split(/[\s,]+/));
+  const each = [...everyWord.flatMap((n) => normaliseName(flat(n))), ...reversed].filter(
+    (w) => w.length >= 2 && !unspaced(w),
+  );
   let out = text;
   for (const phrase of [...new Set(phrases)].sort((a, b) => b.length - a.length)) {
     out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');
   }
-  for (const first of new Set(firsts)) {
+  // Thai has no letter boundaries to test, so its name parts are blanked wherever they stand.
+  for (const part of new Set(thai.filter((w) => w.length >= 2))) {
+    out = out.replace(new RegExp(escapeRe(part), 'giu'), 'PERSON');
+  }
+  for (const first of new Set([...firsts, ...each])) {
     // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through,
     // and "Al" must spare "Alpha".
     out = out.replace(
@@ -392,9 +452,10 @@ async function companyRelation(
   employerText: string,
   snippet: string,
   names: string[],
+  everyWord: string[] = [],
 ): Promise<{ relation: CompanyRelation; sameProbability: number | null }> {
   if (!company) return { relation: 'not_stated', sameProbability: null };
-  const text = redactNames(`${employerText}. ${snippet}`.trim(), names);
+  const text = redactNames(`${employerText}. ${snippet}`.trim(), names, everyWord);
   // "Former Director at X" is not "works at X": the strongest signal for a likely
   // match must be a CURRENT employer (found in the labelled test: 1 false match).
   // But "Director at X. Formerly at Y" is a current role at X, so a past-role word no

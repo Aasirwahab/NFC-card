@@ -160,3 +160,45 @@ describe('LinkedIn lookup recall', () => {
     expect(nameRelation('Zaid Zameer', 'Zaidh Zameer')).toBe('close');
   });
 });
+
+describe('LinkedIn lookup with a romanised name', () => {
+  it('finds a Latin-headline profile for a Chinese-script name and never shows Jev either name', async () => {
+    const seen: string[] = [];
+    const queries: string[] = [];
+    const corpus = [
+      p('wang-xiaoming-3', 'Wang Xiaoming - Director - Huawei | LinkedIn', 'Director at Huawei.'),
+    ];
+    const lookup = await findLinkedInProfile({
+      search: async (q) => {
+        queries.push(q);
+        return /Wang Xiaoming/.test(q) ? corpus : [];
+      },
+      jev: {
+        yes: async () => null,
+        pick: async ({ state }) => {
+          seen.push(state);
+          return { choice: 'same_company', probabilities: { same_company: 0.9 } } as never;
+        },
+      },
+      name: '王小明',
+      altName: 'Wang Xiaoming',
+      company: 'Huawei',
+    });
+    expect(queries.some((q) => q.includes('Wang Xiaoming'))).toBe(true);
+    const hit = lookup.candidates.find((c) => c.url.endsWith('/wang-xiaoming-3'));
+    expect(hit?.label).toBe('exact_match');
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join(' ')).not.toMatch(/王小明|Wang|Xiaoming/);
+  });
+
+  it('searches only the typed name when there is no altName', async () => {
+    const queries: string[] = [];
+    await findLinkedInProfile({
+      search: async (q) => (queries.push(q), []),
+      jev: null,
+      name: '王小明',
+      company: 'Huawei',
+    });
+    expect(queries.some((q) => /Wang/.test(q))).toBe(false);
+  });
+});

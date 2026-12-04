@@ -12,17 +12,34 @@ import type { Niche } from '@/lib/db/rep';
 import type { Row } from '@/lib/db/types';
 import { LookupPicker, type LookupPickerApi } from '@/components/lookup-picker';
 import { shrinkToJpeg } from '@/lib/browser/image';
-import type { CardFields } from '@/lib/capture/card';
+import { readQrFromPhoto } from '@/lib/browser/qr-photo';
+import { cleanWebsite, NO_CARD, type CardFields } from '@/lib/capture/card-fields';
 import type { NoteFill } from '@/lib/capture/note';
 import {
   classifyLink,
-  comparable,
+  latinNameFor,
   reconcileCard,
+  sameValue,
   withJobTitle,
   type CardConflict,
   type ReconciledField,
+  type ScanFields,
 } from '@/lib/capture/reconcile';
-import { serializeCaptureDraft } from '@/lib/capture/draft';
+import {
+  draftAction,
+  sameDraft,
+  serializeCaptureDraft,
+  restorableDraft,
+  type CaptureDraft,
+} from '@/lib/capture/draft';
+import {
+  CARD_UPLOAD_TIMEOUT_MS,
+  isSaved,
+  mergeNoteProblems,
+  resyncForEvent,
+  SAVE_TIMEOUT_MS,
+  saveFailureMessage,
+} from '@/lib/capture/form-state';
 import {
   chipProblemsAllAreas,
   FALLBACK_NICHE,
@@ -35,9 +52,13 @@ import {
   visibleChips,
 } from '@/lib/capture/chips';
 import type { SiteLookup } from '@/lib/lookup/company';
-import { profileBadge, profileSearchable } from '@/lib/lookup/picker-state';
+import {
+  LINKEDIN_LOOKUP_TIMEOUT_MS,
+  profileBadge,
+  profileSearchable,
+} from '@/lib/lookup/picker-state';
 import type { ProfileLookup } from '@/lib/lookup/linkedin';
-import { ApiError, apiSend, apiUpload, dailyLimitMessage } from '@/lib/http/client';
+import { ApiError, apiSend, apiUpload, dailyLimitMessage, NetworkError } from '@/lib/http/client';
 import { hasNoFollowUpChannel } from '@/lib/schemas/sessions';
 
 /**
@@ -99,9 +120,41 @@ export function DetailsForm({
   // After a card scan: fields that agree with the card, and ones that differ (the rep decides).
   const [cardSnap, setCardSnap] = useState<Partial<Record<ReconciledField, string | null>>>({});
   const [cardConflicts, setCardConflicts] = useState<CardConflict[]>([]);
+  // The romanised form of a scanned non-Latin name; only valid while the name is still the scanned one.
+  const [latinName, setLatinName] = useState<{ forName: string; alt: string } | null>(null);
+  // The card's romanisation, kept so taking the card's name from a conflict brings it back.
+  const [cardNames, setCardNames] = useState<{ name: string | null; name_latin: string | null }>({
+    name: null,
+    name_latin: null,
+  });
+  const altNameFor = (n: string) =>
+    latinName && latinName.forName === n.trim() ? latinName.alt : undefined;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  // The form as it was when last saved. "Saved" holds only while the form still matches it.
+  const [savedJson, setSavedJson] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
+  const [contactsOpen, setContactsOpen] = useState(false);
+
+  const formJson = JSON.stringify({
+    name,
+    company,
+    website,
+    email,
+    phone,
+    linkedin,
+    niche,
+    problems,
+    customProblems,
+    memorable,
+  });
+  const formRef = useRef(formJson);
+  useEffect(() => {
+    formRef.current = formJson;
+  });
+
+  const saved = isSaved(savedJson, formJson);
 
   // The newest field values, for callbacks that finish later (a scan, a lookup): a
   // callback made at click time would otherwise see the form as it was then.
@@ -111,8 +164,10 @@ export function DetailsForm({
     website,
     email,
     phone,
+    linkedin,
     customProblems,
     problemCount: problems.length,
+    problems,
     selectedNiches,
   });
   useEffect(() => {
@@ -122,8 +177,10 @@ export function DetailsForm({
       website,
       email,
       phone,
+      linkedin,
       customProblems,
       problemCount: problems.length,
+      problems,
       selectedNiches,
     };
   });
@@ -132,36 +189,50 @@ export function DetailsForm({
   // face on LinkedIn, or the tab being reclaimed. Kept on this phone only, never the
   // private note, and cleared once the lead is saved.
   const draftKey = `insignar:draft:${session.id}`;
+  // What the form held when the lead was last saved (or opened): the draft is the difference.
+  const [baseline, setBaseline] = useState<CaptureDraft>({
+    name,
+    company,
+    website,
+    email,
+    phone,
+    linkedin,
+    niche,
+    problems,
+    customProblems,
+  });
   const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (session.details_completed_at) return;
     try {
       const raw = window.localStorage.getItem(draftKey);
       if (!raw) return;
-      const d = JSON.parse(raw) as Record<string, unknown>;
-      // A draft older than 12 hours is dropped: it holds a prospect's details.
-      if (typeof d.savedAt !== 'number' || Date.now() - d.savedAt > 12 * 60 * 60 * 1000) {
+      let d: Record<string, unknown>;
+      try {
+        d = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        window.localStorage.removeItem(draftKey);
+        return;
+      }
+      // Brought back field by field, only where the server still holds what the rep started
+      // from. Anything else is deleted at once: it holds a prospect's details.
+      const v = restorableDraft(d, baseline, Date.now());
+      if (!v) {
         window.localStorage.removeItem(draftKey);
         return;
       }
       startTransition(() => {
-        if (typeof d.name === 'string') setName(d.name);
-        if (typeof d.company === 'string') setCompany(d.company);
-        if (typeof d.website === 'string') setWebsite(d.website);
-        if (typeof d.email === 'string') setEmail(d.email);
-        if (typeof d.phone === 'string') setPhone(d.phone);
-        if (typeof d.linkedin === 'string') setLinkedin(d.linkedin);
-        if (typeof d.niche === 'string' && d.niche)
-          setSelectedNiches(parseNicheList(d.niche, niches));
-        if (Array.isArray(d.problems))
-          setProblems(d.problems.filter((p): p is string => typeof p === 'string'));
-        // Older drafts kept the quick note apart as `line`: fold it into the one note box.
-        const kept = [d.customProblems, d.line].filter(
-          (x): x is string => typeof x === 'string' && x.trim() !== '',
-        );
-        if (kept.length > 0) setCustomProblems(kept.join('\n'));
-        if (d.niche || kept.length > 0 || (Array.isArray(d.problems) && d.problems.length > 0))
+        setName(v.name);
+        setCompany(v.company);
+        setWebsite(v.website);
+        setEmail(v.email);
+        setPhone(v.phone);
+        setLinkedin(v.linkedin);
+        if (v.niche !== baseline.niche) setSelectedNiches(parseNicheList(v.niche, niches));
+        setProblems(v.problems);
+        setCustomProblems(v.customProblems);
+        if (v.niche !== baseline.niche || v.customProblems.trim() || v.problems.length > 0)
           setMoreOpen(true);
+        if (v.email || v.phone || v.website || v.linkedin) setContactsOpen(true);
         setRestored(true);
       });
     } catch {
@@ -174,35 +245,7 @@ export function DetailsForm({
   useEffect(() => {
     (window as { insignarClosing?: boolean }).insignarClosing = false;
   }, [session.id]);
-  useEffect(() => {
-    if (session.details_completed_at || saved) return;
-    const timer = setTimeout(() => {
-      // Signing out or deleting the lead: never write the draft back.
-      if ((window as { insignarClosing?: boolean }).insignarClosing) return;
-      try {
-        window.localStorage.setItem(
-          draftKey,
-          serializeCaptureDraft({
-            name,
-            company,
-            website,
-            email,
-            phone,
-            linkedin,
-            niche,
-            problems,
-            customProblems,
-          }),
-        );
-      } catch {
-        /* storage unavailable: the draft is a convenience */
-      }
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [
-    draftKey,
-    session.details_completed_at,
-    saved,
+  const draftNow: CaptureDraft = {
     name,
     company,
     website,
@@ -212,7 +255,27 @@ export function DetailsForm({
     niche,
     problems,
     customProblems,
-  ]);
+  };
+  const draftJson = JSON.stringify(draftNow);
+  const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline) });
+  useEffect(() => {
+    if (action === 'skip') return;
+    const timer = setTimeout(() => {
+      // Signing out or deleting the lead: never write the draft back.
+      if ((window as { insignarClosing?: boolean }).insignarClosing) return;
+      try {
+        if (action === 'clear') window.localStorage.removeItem(draftKey);
+        else
+          window.localStorage.setItem(
+            draftKey,
+            serializeCaptureDraft(JSON.parse(draftJson), baseline),
+          );
+      } catch {
+        /* storage unavailable: the draft is a convenience */
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [draftKey, action, draftJson, baseline]);
   const clearDraft = () => {
     try {
       window.localStorage.removeItem(draftKey);
@@ -220,6 +283,23 @@ export function DetailsForm({
       /* ignore */
     }
   };
+
+  // The lead was moved to another event: its areas and chips changed, so re-sync the ticks.
+  const eventSeen = useRef(session.event_id);
+  useEffect(() => {
+    if (eventSeen.current === session.event_id) return;
+    eventSeen.current = session.event_id;
+    const next = resyncForEvent(
+      latest.current.selectedNiches,
+      latest.current.problems,
+      niches,
+      fallbackProblems,
+    );
+    startTransition(() => {
+      setSelectedNiches(next.selected);
+      setProblems(next.problems);
+    });
+  }, [session.event_id, niches, fallbackProblems]);
 
   const setSiteApi = useCallback((api: LookupPickerApi) => {
     siteLookup.current = api;
@@ -298,6 +378,7 @@ export function DetailsForm({
     else if (field === 'company') setCompany(value);
     else if (field === 'email') setEmail(value);
     else if (field === 'phone') setPhone(value);
+    else if (field === 'linkedin') setLinkedin(value);
     else setWebsite(value);
   }
 
@@ -317,15 +398,15 @@ export function DetailsForm({
 
   // A question about a value the rep has since edited is stale: drop it instead of overwriting their newer typing.
   const liveConflicts = cardConflicts.filter(
-    (c) => ({ name, company, email, phone, website })[c.field].trim() === c.typed,
+    (c) => ({ name, company, email, phone, website, linkedin })[c.field].trim() === c.typed,
   );
 
   const cardTick = (field: ReconciledField, label: string) =>
-    ({ name, company, email, phone, website })[field].trim() !== '' &&
-    comparable(field, cardSnap[field] ?? '') !== '' &&
-    comparable(field, { name, company, email, phone, website }[field]) ===
-      comparable(field, cardSnap[field] ?? '') &&
-    !liveConflicts.some((c) => c.field === field)
+    sameValue(
+      field,
+      { name, company, email, phone, website, linkedin }[field],
+      cardSnap[field] ?? '',
+    ) && !liveConflicts.some((c) => c.field === field)
       ? `${label} ✓ card`
       : label;
 
@@ -338,41 +419,30 @@ export function DetailsForm({
     });
   }
 
-  const formJson = JSON.stringify({
-    name,
-    company,
-    website,
-    email,
-    phone,
-    linkedin,
-    niche,
-    problems,
-    customProblems,
-    memorable,
-  });
-  const formRef = useRef(formJson);
-  useEffect(() => {
-    formRef.current = formJson;
-  });
-
   async function save() {
     const sent = formJson;
+    const sentDraft = draftNow;
     setSaving(true);
     setError(null);
 
     try {
-      await apiSend(`/api/sessions/${session.id}`, 'PATCH', {
-        prospect_name: name,
-        prospect_company: company,
-        prospect_website: website,
-        prospect_email: email,
-        prospect_phone: phone,
-        linkedin_url: linkedin,
-        niche,
-        problems: keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS),
-        custom_problems: customProblems,
-        memorable_info: memorable,
-      });
+      await apiSend(
+        `/api/sessions/${session.id}`,
+        'PATCH',
+        {
+          prospect_name: name,
+          prospect_company: company,
+          prospect_website: website,
+          prospect_email: email,
+          prospect_phone: phone,
+          linkedin_url: linkedin,
+          niche,
+          problems: keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS),
+          custom_problems: customProblems,
+          memorable_info: memorable,
+        },
+        { timeoutMs: SAVE_TIMEOUT_MS },
+      );
 
       // Typed something while it saved? Keep the draft and say so: that part is not saved yet.
       if (formRef.current !== sent) {
@@ -380,10 +450,14 @@ export function DetailsForm({
         return;
       }
       clearDraft();
-      setSaved(true);
+      setBaseline(sentDraft);
+      setSavedJson(sent);
       router.refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not save. Try again.');
+      // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
+      setError(saveFailureMessage(caught));
+      // A refused link or address is in the folded contact section: show it.
+      if (caught instanceof ApiError && caught.status === 400) setContactsOpen(true);
     } finally {
       setSaving(false);
     }
@@ -393,10 +467,29 @@ export function DetailsForm({
     setError(null);
     try {
       await apiSend(`/api/sessions/${session.id}/re-enrich`, 'POST');
-      setSaved(true);
+      // Not a save: edits still unsent stay unsent, and Save stays offered.
       router.refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not rewrite the page.');
+    }
+  }
+
+  // Leaving this screen for good (remove, delete, put the card back): one tap only, and the
+  // local draft is forgotten so it cannot come back on a card that is gone.
+  async function leaveAfter(work: () => Promise<unknown>, failure: string) {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    setLeaving(true);
+    (window as { insignarClosing?: boolean }).insignarClosing = true;
+    try {
+      await work();
+      clearDraft();
+      router.push('/dashboard');
+    } catch (caught) {
+      (window as { insignarClosing?: boolean }).insignarClosing = false;
+      leavingRef.current = false;
+      setLeaving(false);
+      setError(caught instanceof Error ? caught.message : failure);
     }
   }
 
@@ -409,13 +502,10 @@ export function DetailsForm({
     ) {
       return;
     }
-
-    try {
-      await apiSend(`/api/sessions/${session.id}/void`, 'POST');
-      router.push('/dashboard');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not remove the contact.');
-    }
+    await leaveAfter(
+      () => apiSend(`/api/sessions/${session.id}/void`, 'POST'),
+      'Could not remove the contact.',
+    );
   }
 
   async function deleteSession() {
@@ -427,29 +517,17 @@ export function DetailsForm({
     ) {
       return;
     }
-
-    try {
-      (window as { insignarClosing?: boolean }).insignarClosing = true;
-      await apiSend(`/api/sessions/${session.id}`, 'DELETE');
-      try {
-        window.localStorage.removeItem(draftKey);
-      } catch {
-        /* storage unavailable: nothing to clear */
-      }
-      router.push('/dashboard');
-    } catch (caught) {
-      (window as { insignarClosing?: boolean }).insignarClosing = false;
-      setError(caught instanceof Error ? caught.message : 'Could not delete the contact.');
-    }
+    await leaveAfter(
+      () => apiSend(`/api/sessions/${session.id}`, 'DELETE'),
+      'Could not delete the contact.',
+    );
   }
 
   async function undoRegistration() {
-    try {
-      await apiSend(`/api/sessions/${session.id}/release`, 'POST', {});
-      router.push('/dashboard');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not put the card back.');
-    }
+    await leaveAfter(
+      () => apiSend(`/api/sessions/${session.id}/release`, 'POST', {}),
+      'Could not put the card back.',
+    );
   }
 
   const hex = COLOUR_HEX[session.colour_tag as ColourTag] ?? '#6F685F';
@@ -505,11 +583,73 @@ export function DetailsForm({
         <button
           type="button"
           onClick={() => void undoRegistration()}
+          disabled={leaving}
           className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 mt-2 text-[13px] underline underline-offset-2"
         >
           Tapped by mistake? Put this card back
         </button>
       ) : null}
+
+      <CardScan
+        sessionId={session.id}
+        scanEnabled={scanEnabled}
+        onScan={(card: ScanFields) => {
+          // Never overwrite typing: fill what is empty NOW, tick what agrees, ask about the rest.
+          const now = latest.current;
+          const result = reconcileCard(
+            {
+              name: now.name,
+              company: now.company,
+              email: now.email,
+              phone: now.phone,
+              website: now.website,
+              linkedin: now.linkedin,
+            },
+            card,
+          );
+          const f = result.fill;
+          if (f.name) setName(f.name);
+          if (f.company) setCompany(f.company);
+          if (f.email) setEmail(f.email);
+          if (f.phone) setPhone(f.phone);
+          if (f.website) setWebsite(f.website);
+          if (f.linkedin) setLinkedin(f.linkedin);
+          // Contact details the scan filled sit in a folded section: open it so the rep can check them.
+          if (f.email || f.phone || f.website || f.linkedin) setContactsOpen(true);
+          if (card.title) {
+            setMemorable((m) => withJobTitle(m, card.title));
+            setMoreOpen(true);
+          }
+          setCardSnap(card);
+          setCardNames({ name: card.name, name_latin: card.name_latin });
+          // The romanisation belongs to the card's name, so keep it only when that name went in.
+          const scanned = f.name ?? (card.name && now.name.trim() === card.name ? card.name : null);
+          setLatinName(
+            card.name_latin && scanned ? { forName: scanned, alt: card.name_latin } : null,
+          );
+          setCardConflicts(result.conflicts);
+          // The scan starts the lookups: the rep only taps the right answers below.
+          const fullName = f.name ?? now.name.trim();
+          const companyName = f.company ?? now.company.trim();
+          if (lookupEnabled) {
+            if (!card.website && !now.website.trim() && companyName.length >= 2) {
+              siteLookup.current?.run({ name: companyName });
+            }
+            // A QR code already gave us the link, so there is nothing to search for.
+            if (
+              !card.linkedin &&
+              !now.linkedin.trim() &&
+              profileSearchable(fullName, companyName)
+            ) {
+              profileLookup.current?.run({
+                name: fullName,
+                altName: card.name_latin && scanned ? card.name_latin : undefined,
+                company: companyName || undefined,
+              });
+            }
+          }
+        }}
+      />
 
       <div className="mt-4 flex flex-col gap-4">
         {niches.length > 1 ? (
@@ -625,7 +765,7 @@ export function DetailsForm({
           value={customProblems}
           setValue={setCustomProblems}
           niches={noteNiches(niches, fallbackProblems)}
-          onFill={(fill) => {
+          onFill={(fill): number => {
             const fillIfEmpty = (value: string) => (current: string) =>
               current.trim() ? current : value;
             if (fill.name) setName(fillIfEmpty(fill.name));
@@ -640,58 +780,12 @@ export function DetailsForm({
               swap ? [fill.niche!] : latest.current.selectedNiches,
               fallbackProblems,
             );
-            if (fill.problems.length > 0) {
-              setProblems((current) =>
-                keepVisible([...new Set([...current, ...fill.problems])], visible).slice(
-                  0,
-                  MAX_TICKED_PROBLEMS,
-                ),
-              );
-            }
+            const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
+            if (fill.problems.length > 0) setProblems(merged.problems);
+            return merged.added;
           }}
         />
       </div>
-
-      <CardScan
-        scanEnabled={scanEnabled}
-        onScan={(card: CardFields) => {
-          // Never overwrite typing: fill what is empty NOW, tick what agrees, ask about the rest.
-          const now = latest.current;
-          const result = reconcileCard(
-            {
-              name: now.name,
-              company: now.company,
-              email: now.email,
-              phone: now.phone,
-              website: now.website,
-            },
-            card,
-          );
-          const f = result.fill;
-          if (f.name) setName(f.name);
-          if (f.company) setCompany(f.company);
-          if (f.email) setEmail(f.email);
-          if (f.phone) setPhone(f.phone);
-          if (f.website) setWebsite(f.website);
-          if (card.title) {
-            setMemorable((m) => withJobTitle(m, card.title));
-            setMoreOpen(true);
-          }
-          setCardSnap(card);
-          setCardConflicts(result.conflicts);
-          // The scan starts the lookups: the rep only taps the right answers below.
-          const fullName = f.name ?? now.name.trim();
-          const companyName = f.company ?? now.company.trim();
-          if (lookupEnabled) {
-            if (!card.website && !now.website.trim() && companyName.length >= 2) {
-              siteLookup.current?.run({ name: companyName });
-            }
-            if (profileSearchable(fullName, companyName)) {
-              profileLookup.current?.run({ name: fullName, company: companyName || undefined });
-            }
-          }
-        }}
-      />
 
       <div className="mt-4 flex flex-col gap-4">
         {liveConflicts.length > 0 ? (
@@ -709,6 +803,7 @@ export function DetailsForm({
                     aria-label={`Use the card’s ${c.field}: ${c.card}`}
                     onClick={() => {
                       applyField(c.field, c.card);
+                      if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field));
                     }}
                     className="border-accent bg-accent h-10 rounded-lg border px-3 text-[13px] font-medium text-white"
@@ -781,6 +876,7 @@ export function DetailsForm({
             path="/api/lookup/linkedin"
             body={() => ({
               name: name.trim(),
+              altName: altNameFor(name),
               company: company.trim() || undefined,
               ...pickedContext(),
             })}
@@ -795,6 +891,7 @@ export function DetailsForm({
                 value: c.url,
               }))
             }
+            timeoutMs={LINKEDIN_LOOKUP_TIMEOUT_MS}
             onPick={setLinkedin}
             onReady={setProfileApi}
           />
@@ -823,7 +920,11 @@ export function DetailsForm({
           />
         ) : null}
 
-        <details className={styles.optionalDetails}>
+        <details
+          className={styles.optionalDetails}
+          open={contactsOpen}
+          onToggle={(e) => setContactsOpen(e.currentTarget.open)}
+        >
           <summary>
             <span>
               Add contact details
@@ -937,6 +1038,7 @@ export function DetailsForm({
                 <button
                   type="button"
                   onClick={removeContact}
+                  disabled={leaving}
                   className="text-crit mt-2 self-center text-[13px] underline underline-offset-2"
                 >
                   Wrong card — remove this contact
@@ -945,6 +1047,7 @@ export function DetailsForm({
                 <button
                   type="button"
                   onClick={deleteSession}
+                  disabled={leaving}
                   className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-crit self-center text-[13px] underline underline-offset-2"
                 >
                   Delete this contact completely
@@ -1077,25 +1180,60 @@ function dismissKeyboard() {
 
 /** A photo of their business card fills what is still empty. The photo is read, not stored. */
 function CardScan({
+  sessionId,
   scanEnabled,
   onScan,
 }: {
+  sessionId: string;
   scanEnabled: boolean;
-  onScan: (card: CardFields) => void;
+  onScan: (card: ScanFields) => void;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  // A scan that finishes after the rep left this card (or moved to another) is dropped.
+  const epoch = useRef(0);
+  useEffect(() => {
+    epoch.current += 1;
+    return () => {
+      epoch.current += 1;
+    };
+  }, [sessionId]);
+
   async function scan(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const mine = epoch.current;
+    const stale = () => epoch.current !== mine;
     setScanning(true);
     setMessage(null);
     try {
+      // A QR code is read here, free, before any photo is uploaded.
+      const qr = await readQrFromPhoto(file);
+      if (stale()) return;
+      if (qr.kind === 'linkedin') {
+        onScan({ ...NO_CARD, linkedin: qr.url });
+        setMessage('From their LinkedIn QR. Check it below.');
+        return;
+      }
+      if (qr.kind === 'vcard') {
+        onScan({ ...qr.card, linkedin: qr.linkedin });
+        setMessage('From their contact QR. Tap any field below to correct it.');
+        return;
+      }
       const blob = await shrinkToJpeg(file, 1400);
-      const card = await apiUpload<CardFields>('/api/capture/card', blob);
+      if (stale()) return;
+      const read = await apiUpload<CardFields>('/api/capture/card', blob, {
+        timeoutMs: CARD_UPLOAD_TIMEOUT_MS,
+      });
+      if (stale()) return;
+      // A plain link in a QR is only a website to offer; the photo may still be a whole card.
+      const card =
+        qr.kind === 'link'
+          ? { ...read, website: read.website ?? cleanWebsite(new URL(qr.url).hostname) }
+          : read;
       const found = [card.name, card.company, card.email, card.phone, card.website].filter(
         Boolean,
       ).length;
@@ -1106,18 +1244,23 @@ function CardScan({
           : 'Could not read that card. Try again in better light, or type it.',
       );
     } catch (error) {
+      if (stale()) return;
       const code = error instanceof ApiError ? error.message : '';
       setMessage(
-        dailyLimitMessage(error)
-          ? `${dailyLimitMessage(error)} Type the details instead.`
-          : code === 'rate_limited'
-            ? 'That is a lot of scans. Try again in a few minutes, or type it.'
-            : code === 'scan_unavailable' || code === 'scan_not_configured'
-              ? 'The card reader is not working right now. Type the details instead.'
-              : 'Could not read that card. Fill the form below instead.',
+        error instanceof NetworkError
+          ? error.timedOut
+            ? 'The card reader is taking too long. Type the details, or try the scan again in a moment.'
+            : 'No signal, so the card could not be read. Type the details, or scan again when you are back online.'
+          : dailyLimitMessage(error)
+            ? `${dailyLimitMessage(error)} Type the details instead.`
+            : code === 'rate_limited'
+              ? 'That is a lot of scans. Try again in a few minutes, or type it.'
+              : code === 'scan_unavailable' || code === 'scan_not_configured'
+                ? 'The card reader is not working right now. Type the details instead.'
+                : 'Could not read that card. Fill the form below instead.',
       );
     } finally {
-      setScanning(false);
+      if (!stale()) setScanning(false);
     }
   }
 
@@ -1131,7 +1274,7 @@ function CardScan({
         className={styles.scanButton}
       >
         <Camera className="h-5 w-5" aria-hidden="true" />
-        {scanning ? 'Reading card…' : 'Scan their card'}
+        {scanning ? 'Reading card…' : 'Scan card, badge or QR'}
       </button>
       <input
         ref={camera}
@@ -1168,7 +1311,8 @@ function NoteBox({
   value: string;
   setValue: (value: string) => void;
   niches: { name: string; problems: string[] }[];
-  onFill: (fill: NoteFill) => void;
+  /** Applies the fill; returns how many problems were really ticked. */
+  onFill: (fill: NoteFill) => number;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -1197,14 +1341,12 @@ function NoteBox({
         niches,
       });
       if (stale()) return;
+      const added = onFill(fill);
       const parts = [
         fill.name ? 'name' : null,
         fill.company ? 'company' : null,
-        fill.problems.length > 0
-          ? `${fill.problems.length} problem${fill.problems.length === 1 ? '' : 's'}`
-          : null,
+        added > 0 ? `${added} problem${added === 1 ? '' : 's'}` : null,
       ].filter(Boolean);
-      onFill(fill);
       if (parts.length > 0) {
         setMessage(
           `Ticked or filled ${parts.join(', ')}. Your words are still in the box. Check it, then save.`,

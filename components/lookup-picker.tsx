@@ -6,6 +6,8 @@ import {
   classifyFailure,
   emptyText,
   failureText,
+  LOOKUP_TIMEOUT_MS,
+  resultsStillWanted,
   shouldSearchOnBlur,
   withTimeout,
   type LookupFailure,
@@ -45,6 +47,7 @@ export function LookupPicker({
   onPick,
   onReady,
   filled = false,
+  timeoutMs = LOOKUP_TIMEOUT_MS,
 }: {
   /** One muted line while a search runs ("Looking for their LinkedIn…"). */
   busyText: string;
@@ -62,21 +65,38 @@ export function LookupPicker({
   onReady?: (api: LookupPickerApi) => void;
   /** The field already has a value: the button reads "Search again". */
   filled?: boolean;
+  /** How long the rep waits for an answer; the slow LinkedIn search asks for longer. */
+  timeoutMs?: number;
 }) {
   const [busy, setBusy] = useState(false);
-  const [items, setItems] = useState<PickerItem[] | null>(null);
+  // The answer, with the question it answers: it stays on screen while a new search runs.
+  const [result, setResult] = useState<{
+    query: string;
+    items: PickerItem[];
+    /** Was the field already filled when this search began? */
+    filledAtStart: boolean;
+  } | null>(null);
   const [failure, setFailure] = useState<LookupFailure | null>(null);
   const [showOthers, setShowOthers] = useState(false);
   // What the shown answer (or failure) was asked for. Typing something else makes it stale.
   const [askedFor, setAskedFor] = useState('');
 
   const latest = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
   const lastQuery = useRef<string | null>(null);
   // The newest props, for a handle a parent calls later (a blur, a scan).
   const live = useRef({ body, queryText, disabled, filled, busy });
   useEffect(() => {
     live.current = { body, queryText, disabled, filled, busy };
   });
+
+  // A screen the rep has left cancels its search.
+  useEffect(
+    () => () => {
+      inFlight.current?.abort();
+    },
+    [],
+  );
 
   const currentQuery = queryText(body());
   const fresh = askedFor === currentQuery;
@@ -87,17 +107,31 @@ export function LookupPicker({
     lastQuery.current = query;
     // A slow answer to an older request must never replace a newer one.
     const mine = ++latest.current;
+    // ...and its request is cancelled, so a slow older search does not keep a connection busy.
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const filledAtStart = live.current.filled;
     setBusy(true);
     setFailure(null);
-    setItems(null);
     setAskedFor(query);
     try {
-      const response = await withTimeout(apiSend<never>(path, 'POST', sent));
+      const response = await withTimeout(
+        apiSend<never>(path, 'POST', sent, { signal: controller.signal }),
+        timeoutMs,
+      );
       if (mine !== latest.current) return;
       setShowOthers(false);
-      setItems(toItems(response));
+      // The rep filled the field while this ran: their answer stands, so no candidates.
+      setResult(
+        resultsStillWanted(filledAtStart, live.current.filled)
+          ? { query, items: toItems(response), filledAtStart }
+          : null,
+      );
     } catch (caught) {
+      controller.abort();
       if (mine !== latest.current) return;
+      setResult(null);
       setFailure(classifyFailure(caught));
     } finally {
       if (mine === latest.current) setBusy(false);
@@ -127,7 +161,12 @@ export function LookupPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onReady]);
 
-  const shownItems = fresh ? items : null;
+  // Suggestions from a search that began on an empty field go away once the rep types in it.
+  const shownItems =
+    result && result.query === currentQuery && resultsStillWanted(result.filledAtStart, filled)
+      ? result.items
+      : null;
+  const clearResult = () => setResult(null);
 
   return (
     <div className="mt-1.5 text-[13px]">
@@ -165,8 +204,11 @@ export function LookupPicker({
               <button
                 type="button"
                 onClick={() => {
-                  onPick(item.value);
-                  setItems(null);
+                  // The rep may have typed since the list appeared: never overwrite that.
+                  if (resultsStillWanted(result?.filledAtStart ?? false, live.current.filled)) {
+                    onPick(item.value);
+                  }
+                  clearResult();
                 }}
                 className={`w-full rounded-xl border px-3.5 py-3 text-left ${
                   item.likely
@@ -214,7 +256,7 @@ export function LookupPicker({
           <li>
             <button
               type="button"
-              onClick={() => setItems(null)}
+              onClick={clearResult}
               className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 text-[13px] underline underline-offset-2"
             >
               None of these? Type it in the field above.

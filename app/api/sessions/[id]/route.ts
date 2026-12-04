@@ -4,7 +4,7 @@ import { fail, json, readJson, withRep } from '@/lib/api';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { serviceClient } from '@/lib/db/service';
-import { sessionDetailsSchema } from '@/lib/schemas/sessions';
+import { failedOnlyOnLinks, grandfatherLinks, sessionDetailsSchema } from '@/lib/schemas/sessions';
 
 /**
  * PATCH /api/sessions/[id] — add or edit details (spec §15.2).
@@ -19,11 +19,28 @@ import { sessionDetailsSchema } from '@/lib/schemas/sessions';
 export const PATCH = withRep(async (rep, request, context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
 
-  const parsed = sessionDetailsSchema.safeParse(await readJson(request));
+  const body = await readJson(request);
+  const parsed = sessionDetailsSchema.safeParse(body);
+  let details = parsed.success ? parsed.data : null;
+  const db = serviceClient();
   if (!parsed.success) {
-    return fail('invalid_request', 400, {
-      issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-    });
+    // A row saved under older rules may hold a LinkedIn link or website that fails today's: an
+    // unchanged value is let through so it cannot block an unrelated edit. This rep's own row only.
+    if (failedOnlyOnLinks(parsed.error.issues) && z.string().uuid().safeParse(id).success) {
+      const { data: row, error: rowError } = await db
+        .from('sessions')
+        .select('linkedin_url, prospect_website')
+        .eq('id', id)
+        .eq('user_id', rep.userId)
+        .maybeSingle();
+      if (rowError) throw new Error(`session lookup failed: ${rowError.message}`);
+      details = grandfatherLinks(body, row);
+    }
+    if (!details) {
+      return fail('invalid_request', 400, {
+        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+      });
+    }
   }
 
   // A malformed id must not spend the budget.
@@ -32,7 +49,6 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   // Saving a lead always succeeds. The enrichment budget gates only the job: over
   // budget, the details are saved and the page falls back to the template pitch.
   // A job already queued or running has paid; a new pitch after an edit pays again.
-  const db = serviceClient();
   const { data: existing, error: existingError } = await db
     .from('jobs')
     .select('id')
@@ -47,7 +63,7 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   const { data: session, error } = await db.rpc('save_session_details', {
     p_session_id: id,
     p_user_id: rep.userId,
-    p_details: parsed.data,
+    p_details: details,
     p_enqueue: enqueue,
   });
 

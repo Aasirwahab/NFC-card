@@ -13,6 +13,8 @@
  * PURE apart from the injected `post`, so it is tested without a network.
  */
 
+import { asciiDigits } from '@/lib/capture/card-fields';
+
 export type JevPost = (body: Record<string, unknown>) => Promise<unknown>;
 
 export type JevPick<T extends string> = {
@@ -37,8 +39,19 @@ export type JevClient = {
   }): Promise<JevPick<T> | null>;
 };
 
-const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/gi;
-const PHONE = /(?:\+|00)?\d[\d\s().-]{8,}\d/g;
+// A domain and ending in any script: bücher.de, 例え.日本, xn--p1ai.
+const EMAIL = /[^\s@]+@[^\s@]+\.(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/giu;
+const PHONE = /(?:\+|00)?\d[\d\s().-]{5,}\d/g;
+const YEAR = /^(?:19|20)\d{2}$/;
+const DATE = /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/;
+
+/** Is this run of digits a phone number? Seven digits or more, and not years or a date. */
+function looksLikePhone(run: string): boolean {
+  if ((run.match(/\d/g) ?? []).length < 7) return false;
+  const groups = run.split(/[\s.-]+/).filter(Boolean);
+  if (groups.every((g) => YEAR.test(g))) return false; // 2019 - 2024
+  return !DATE.test(run.trim()); // 2024-01-15, 15.01.2024
+}
 
 /**
  * Contact details never go to the decision model. Real search snippets often carry a
@@ -46,7 +59,10 @@ const PHONE = /(?:\+|00)?\d[\d\s().-]{8,}\d/g;
  * refusing them we cut them out before sending. PURE; exported for tests.
  */
 export function scrubPersonalFields(state: string): string {
-  return state.replace(EMAIL, '[contact removed]').replace(PHONE, '[contact removed]');
+  // Digits in any script (Arabic-Indic, Devanagari, fullwidth) read as 0-9 first, so a number cannot slip past.
+  return asciiDigits(state)
+    .replace(EMAIL, '[contact removed]')
+    .replace(PHONE, (run) => (looksLikePhone(run) ? '[contact removed]' : run));
 }
 
 function asProbability(value: unknown): number | null {
