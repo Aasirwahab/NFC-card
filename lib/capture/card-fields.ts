@@ -43,22 +43,34 @@ function text(value: string | null, max: number): string | null {
 
 const hasNonLatinLetter = (t: string) => /(?!\p{Script=Latin})\p{L}/u.test(t);
 
-/** One address, a dot in the domain, no spaces; Unicode allowed on both sides of the @. */
+/**
+ * One address, a dot in the domain, no spaces; Unicode allowed on both sides of the @, and
+ * an xn-- ending. Takes a lower-cased, trimmed value. The one check the card reader and the
+ * save schema share, so a card's address can always be saved. PURE.
+ */
+export function isPlausibleEmail(v: string): boolean {
+  if (!v || v.length > 254 || /\s/.test(v)) return false;
+  const parts = v.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts as [string, string];
+  if (!local || local.length > 64 || !domain.includes('.')) return false;
+  if (!/^[\p{L}\p{M}\p{N}._%+'-]+$/u.test(local)) return false;
+  if (!/^[\p{L}\p{M}\p{N}.-]+\.(?:[\p{L}\p{M}]{2,}|xn--[a-z0-9-]+)$/u.test(domain)) return false;
+  return !(/(^|\.)\.|\.\./.test(domain) || /^[-.]|[-.]$/.test(domain));
+}
+
 function cleanEmail(value: string | null): string | null {
   const v = text(value, 254)?.toLowerCase();
-  if (!v || /\s/.test(v)) return null;
-  const parts = v.split('@');
-  if (parts.length !== 2) return null;
-  const [local, domain] = parts as [string, string];
-  if (!local || local.length > 64 || !domain.includes('.')) return null;
-  if (!/^[\p{L}\p{M}\p{N}._%+'-]+$/u.test(local)) return null;
-  if (!/^[\p{L}\p{M}\p{N}.-]+\.[\p{L}\p{M}]{2,}$/u.test(domain)) return null;
-  if (/(^|\.)\.|\.\./.test(domain) || /^[-.]|[-.]$/.test(domain)) return null;
-  return v;
+  return v && isPlausibleEmail(v) ? v : null;
+}
+
+/** Link shorteners and bare IP addresses are not a company's website. */
+export function isBlockedHost(host: string): boolean {
+  return host === 'lnkd.in' || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
 }
 
 /** A host as printed (Unicode allowed) that makes a real URL with a letters-only ending. */
-function cleanWebsite(value: string | null): string | null {
+export function cleanWebsite(value: string | null): string | null {
   const v = text(value, 200)
     ?.replace(/^https?:\/\//i, '')
     .replace(/\/+$/, '')
@@ -66,6 +78,7 @@ function cleanWebsite(value: string | null): string | null {
   if (!v) return null;
   const host = v.split(/[/?#]/)[0]!;
   if (!host.includes('.') || /[\s@:]|^[.-]|\.\./.test(host)) return null;
+  if (isBlockedHost(host.replace(/^www\./, ''))) return null;
   try {
     const u = new URL(`https://${v}`);
     // The ending is checked on the punycode form, so 例え.jp and xn--r8jz45g.jp both pass.

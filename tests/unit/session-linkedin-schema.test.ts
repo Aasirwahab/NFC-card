@@ -35,4 +35,9 @@ describe('linkedin_url must be a LinkedIn profile', () => {
       expect(!r.success && r.error.issues[0]?.message).toContain('LinkedIn');
     }
   });
+
+  it('refuses a link over 300 characters', () => {
+    const long = `https://www.linkedin.com/in/${'a'.repeat(290)}`;
+    expect(parse(long).success).toBe(false);
+  });
 });

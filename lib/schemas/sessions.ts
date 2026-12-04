@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CODE_ALPHABET, CODE_LENGTH } from '@/lib/domain/codes';
+import { isPlausibleEmail } from '@/lib/capture/card-fields';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { domainFromWebsite } from '@/lib/enrich/domain';
 
@@ -77,9 +78,15 @@ const optionalEmail = z
   .transform((value) => (value === '' ? null : value))
   .nullable()
   .default(null)
-  .refine((value) => value === null || z.string().email().safeParse(value).success, {
-    message: 'Enter a valid email address.',
-  });
+  .refine(
+    (value) =>
+      value === null ||
+      (value.length <= 254 &&
+        (z.string().email().safeParse(value).success || isPlausibleEmail(value.toLowerCase()))),
+    {
+      message: 'Enter a valid email address.',
+    },
+  );
 
 /**
  * A link as a rep types it: "linkedin.com/in/someone" works as well as the full
@@ -111,14 +118,18 @@ const optionalUrl = z
   );
 
 /** A LinkedIn profile: an https linkedin.com link (any subdomain) to /in/<someone>. Empty is allowed. */
-const optionalLinkedin = optionalUrl.refine(
-  (value) => {
-    if (value === null) return true;
-    if (!linkedinHref(value)) return false;
-    return /^\/in\/[^/]+/i.test(new URL(value).pathname);
-  },
-  { message: 'Enter their LinkedIn profile, like linkedin.com/in/their-name' },
-);
+const optionalLinkedin = optionalUrl
+  .refine((value) => value === null || value.length <= 300, {
+    message: 'That LinkedIn link is too long.',
+  })
+  .refine(
+    (value) => {
+      if (value === null) return true;
+      if (!linkedinHref(value)) return false;
+      return /^\/in\/[^/]+/i.test(new URL(value).pathname);
+    },
+    { message: 'Enter their LinkedIn profile, like linkedin.com/in/their-name' },
+  );
 
 /**
  * The prospect's website as a rep types it: "abc.co.uk", "www.abc.co.uk" or a
