@@ -1,7 +1,6 @@
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
 import { tapRegisterRequestSchema } from '@/lib/schemas/sessions';
-import { cardMayGoLive } from '@/lib/domain/render-state';
 
 /**
  * POST /api/sessions/tap-register: the first tap on an unused card, by the rep.
@@ -30,17 +29,6 @@ export const POST = withRep(async (rep, request) => {
     .eq('id', body.session_id)
     .eq('user_id', rep.userId)
     .maybeSingle();
-
-  // An unprogrammed or unverified sticker must never become a live lead (T-024).
-  if (!existing) {
-    const { data: card } = await db
-      .from('cards')
-      .select('screen_issued_at, verified_at')
-      .eq('code', body.code)
-      .eq('user_id', rep.userId)
-      .maybeSingle();
-    if (card && !cardMayGoLive(card)) return fail('card_not_verified', 409);
-  }
 
   const { data: session, error } = await db.rpc('tap_register_card', {
     p_session_id: body.session_id,

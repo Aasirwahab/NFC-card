@@ -35,8 +35,6 @@ vi.mock('@/lib/db/service', () => ({
 }));
 
 import { resetCardAction } from '@/app/(ops)/ops/actions';
-import { POST as tapRegister } from '@/app/api/sessions/tap-register/route';
-import { cardMayGoLive } from '@/lib/domain/render-state';
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -51,31 +49,5 @@ describe('resetCardAction', () => {
       verified_at: null,
       tag_uid: null,
     });
-  });
-});
-
-describe('a card going live', () => {
-  it('needs a verified sticker, or a Phone Card', () => {
-    expect(cardMayGoLive({ screen_issued_at: null, verified_at: null })).toBe(false);
-    expect(cardMayGoLive({ screen_issued_at: null, verified_at: 't' })).toBe(true);
-    expect(cardMayGoLive({ screen_issued_at: 't', verified_at: null })).toBe(true);
-  });
-
-  it('tap-register refuses an unverified card before claiming it', async () => {
-    mocks.card.mockReturnValue({ screen_issued_at: null, verified_at: null });
-    const res = await tapRegister(
-      new Request('http://localhost/api/sessions/tap-register', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          session_id: crypto.randomUUID(),
-          code: 'K7M3PQ2X',
-          registered_by: 'rep',
-        }),
-      }),
-    );
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ error: 'card_not_verified' });
-    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });

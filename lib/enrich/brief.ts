@@ -81,6 +81,15 @@ function knowledgeText(snapshot: Snapshot): string {
 }
 
 /** "no jargon, cheap" or one per line, into a short list. */
+/**
+ * The rep's private note as the gate sees it. The scanned "Job title: X" line is a fact,
+ * not the rep's memory, so it is left out: otherwise the echoes-the-note check would
+ * reject any pitch that mentions the prospect's role. PURE.
+ */
+export function privateNoteFrom(memorable: string | null | undefined): string | null {
+  return memorable?.replace(/^Job title:.*$/gim, '').trim() || null;
+}
+
 export function parseAvoid(raw: string | null | undefined): string[] {
   return (raw ?? '')
     .split(/[\n,;]+/)
@@ -107,7 +116,7 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
     }),
     customProblem: session.custom_problems?.trim() || null,
     niche: session.niche?.trim() || null,
-    privateNote: session.memorable_info?.trim() || null,
+    privateNote: privateNoteFrom(session.memorable_info),
     guidance: session.pitch_guidance?.trim().slice(0, 200) || null,
     rep: {
       firstName: repFirstName,
