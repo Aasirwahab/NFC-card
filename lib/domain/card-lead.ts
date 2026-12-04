@@ -28,7 +28,7 @@ export type CardLead = {
   note: string | null;
 };
 
-/** Validated, normalised values ready to store, or null. Email is required; phone is UK mobile only. */
+/** Validated, normalised values ready to store, or null. Email is required; phone is any 7-15 digit number. */
 export function normaliseCardLead(input: unknown): CardLead | null {
   const parsed = cardLeadSchema.safeParse(input);
   if (!parsed.success) return null;

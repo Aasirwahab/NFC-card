@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { normalisePhone, normaliseProspectContact } from '@/lib/domain/prospect-answers';
+import { normaliseCardLead } from '@/lib/domain/card-lead';
+
+describe('normalisePhone', () => {
+  it.each([
+    ['07700 900123', '+447700900123'],
+    ['020 7946 0958', '+442079460958'],
+    ['+44 (0)20 7946-0958', '+442079460958'],
+    ['00353 1 234 5678', '+35312345678'],
+    ['+1 415 555 0123', '+14155550123'],
+    ['4155550123', '4155550123'],
+  ])('accepts %j as %j', (input, out) => {
+    expect(normalisePhone(input)).toBe(out);
+  });
+
+  it.each(['12345', '1234567890123456', '07700 900 abc', '+44+7700900123', '', '07700\n900123'])(
+    'rejects %j',
+    (input) => {
+      expect(normalisePhone(input)).toBeNull();
+    },
+  );
+
+  it('still reads an email first', () => {
+    expect(normaliseProspectContact('A@b.co')).toEqual({ email: 'a@b.co', phone: null });
+    expect(normaliseProspectContact('020 7946 0958')).toEqual({
+      email: null,
+      phone: '+442079460958',
+    });
+  });
+});
+
+describe('card lead phone', () => {
+  it('keeps an international number the visitor shared', () => {
+    const lead = normaliseCardLead({
+      name: 'Ana',
+      email: 'a@b.co',
+      phone: '+34 612 345 678',
+      consent: true,
+    });
+    expect(lead?.phone).toBe('+34612345678');
+  });
+});

@@ -1,5 +1,24 @@
 import { z } from 'zod';
-import { comparable } from '@/lib/capture/reconcile';
+
+/** A UK mobile in the normalised form below: the only numbers SMS and WhatsApp links accept. */
+export const UK_MOBILE = /^\+447[1-57-9]\d{8}$/;
+
+/**
+ * Any phone number of 7-15 digits (optional leading +; spaces, dashes, dots and
+ * brackets allowed). A UK national number (leading 0) becomes +44; 00 becomes +.
+ * A number with neither is kept as its bare digits: the country is unknown.
+ */
+export function normalisePhone(value: string): string | null {
+  const text = value.trim();
+  if (!/^\+?[\d ().-]+$/.test(text)) return null;
+  let digits = text.replace(/\D/g, '');
+  if (text.startsWith('+')) digits = `+${digits}`;
+  else if (digits.startsWith('00')) digits = `+${digits.slice(2)}`;
+  else if (digits.startsWith('0')) digits = `+44${digits.slice(1)}`;
+  digits = digits.replace(/^\+440/, '+44'); // "+44 (0)20 ..."
+  const count = digits.replace(/\D/g, '').length;
+  return count >= 7 && count <= 15 ? digits : null;
+}
 
 export function normaliseProspectContact(
   value: string,
@@ -9,9 +28,8 @@ export function normaliseProspectContact(
   if (email.length <= 254 && z.email().safeParse(email).success) {
     return { email, phone: null };
   }
-  const phone = value.trim().replace(/[\s().-]/g, '');
-  if (!/^(?:0|(?:\+|00)440?)7[1-57-9]\d{8}$/.test(phone)) return null;
-  return { email: null, phone: `+44${comparable('phone', phone)}` };
+  const phone = normalisePhone(value);
+  return phone ? { email: null, phone } : null;
 }
 
 export const prospectAnswersSchema = z
