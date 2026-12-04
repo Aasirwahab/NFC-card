@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
+import { parseContactForm } from '@/lib/domain/contact-form';
 import { publicProfileCheck } from '@/lib/domain/public-profile';
 import { BackLink } from '@/components/back-link';
 import { getBusinessProfile, getProfile } from '@/lib/db/rep';
@@ -11,6 +12,7 @@ import { pitchUsesMock } from '@/lib/ai/models';
 import { commonQuestions } from '@/lib/chat/knowledge';
 import {
   BusinessForm,
+  ContactFormEditor,
   KnowledgeForm,
   PitchVoiceForm,
   PlaybookForm,
@@ -101,6 +103,10 @@ export default async function SettingsPage() {
         </ul>
       </section>
       <ProfileForm profile={profile} />
+      <ContactFormEditor
+        config={parseContactForm(profile?.contact_form)}
+        first={profile?.full_name.trim().split(/\s+/)[0] || 'you'}
+      />
       <PitchVoiceForm profile={profile} />
       <BusinessForm business={business} />
       <PlaybookForm

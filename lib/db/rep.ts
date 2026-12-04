@@ -95,6 +95,8 @@ export type SessionListItem = Pick<
   | 'first_viewed_at'
   | 'linkedin_url'
   | 'prospect_email'
+  | 'prospect_submitted_email'
+  | 'prospect_submitted_phone'
 > & {
   /** The card this lead belongs to: its printed code is the handle for the lead. */
   cards: { code: string } | null;
@@ -103,7 +105,7 @@ export type SessionListItem = Pick<
 const SESSION_LIST_COLUMNS =
   'id, event_id, event_sequence_number, colour_tag, prospect_name, prospect_company, ' +
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
-  'linkedin_url, prospect_email, cards(code)';
+  'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
 
 export type SessionFilter = {
   eventId?: string;

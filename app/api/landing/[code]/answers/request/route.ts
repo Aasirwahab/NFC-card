@@ -1,0 +1,102 @@
+import { z } from 'zod';
+import { fail, json, readJson } from '@/lib/api';
+import {
+  normaliseRequestContact,
+  prospectRequestSchema,
+  REQUEST_CONSENT_VERSION,
+} from '@/lib/domain/prospect-requests';
+import {
+  contactToken,
+  contactTokenHash,
+  noStore,
+  prospectContactAccess,
+  queueContactAlert,
+} from '@/lib/landing/contact';
+
+export const dynamic = 'force-dynamic';
+
+type Context = { params: Promise<{ code: string }> };
+const cancelSchema = z.object({ requestId: z.uuid() }).strict();
+const requestColumns = 'id, kind, channel, best_time, status';
+
+export const GET = (request: Request, context: Context) => handle(request, context, 'read');
+export const POST = (request: Request, context: Context) => handle(request, context, 'write');
+export const DELETE = (request: Request, context: Context) => handle(request, context, 'cancel');
+
+async function handle(request: Request, context: Context, action: 'read' | 'write' | 'cancel') {
+  const access = await prospectContactAccess((await context.params).code, action === 'write');
+  if (access instanceof Response) return access;
+  const { resolved, cookieStore, db } = access;
+  const { session, code } = resolved;
+
+  const tokenHash = contactTokenHash(cookieStore.get('prospect_requests')?.value);
+  const answerHash = contactTokenHash(cookieStore.get('prospect_answers')?.value);
+  if (action !== 'read' && !request.headers.get('content-type')?.startsWith('application/json'))
+    return fail('invalid_request', 400);
+
+  if (action === 'write') {
+    const parsed = prospectRequestSchema.safeParse(await readJson(request));
+    if (!parsed.success) return fail('invalid_request', 400);
+    const token = tokenHash ? null : contactToken();
+    const { data: saved, error } = await db.rpc('replace_prospect_request', {
+      p_session_id: session.id,
+      p_kind: parsed.data.kind,
+      p_channel: parsed.data.channel,
+      p_contact_value: normaliseRequestContact(parsed.data.channel, parsed.data.contact)!,
+      p_best_time: parsed.data.bestTime ?? null,
+      p_consent_version: REQUEST_CONSENT_VERSION,
+      p_requester_token_hash: tokenHash ?? contactTokenHash(token!)!,
+      p_answer_token_hash: answerHash,
+    });
+    if (error?.code === 'P0001' || error?.code === 'P0002') {
+      const code = ['request_given', 'request_not_ready', 'request_closed'].includes(error.message)
+        ? error.message : 'request_changed';
+      return fail(code, 409);
+    }
+    if (error || !saved) return fail('unavailable', 503);
+    if (token) cookieStore.set('prospect_requests', token, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: `/api/landing/${code}/answers/request`,
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    await queueContactAlert(session.id, session.user_id);
+    const { id, kind, channel, best_time, status } = saved;
+    return json({ request: { id, kind, channel, best_time, status } }, noStore);
+  }
+
+  let answerOwner = false;
+  if (answerHash) {
+    const { data, error } = await db.from('sessions')
+      .select('id')
+      .eq('id', session.id)
+      .eq('user_id', session.user_id)
+      .eq('status', 'active')
+      .eq('prospect_answer_token_hash', answerHash)
+      .maybeSingle();
+    if (error) return fail('unavailable', 503);
+    answerOwner = Boolean(data);
+  }
+  if (action === 'read') {
+    if (!answerOwner && !tokenHash) return json({ request: null }, noStore);
+    let query = db.from('prospect_requests').select(requestColumns).eq('session_id', session.id);
+    if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
+    const { data, error } = await query
+      .order('created_at', { ascending: false }).order('id', { ascending: false })
+      .limit(1).maybeSingle();
+    if (error) return fail('unavailable', 503);
+    return json({ request: data }, noStore);
+  }
+
+  const parsed = cancelSchema.safeParse(await readJson(request));
+  if (!parsed.success) return fail('invalid_request', 400);
+  if (!answerOwner && !tokenHash) return fail('request_not_found', 404);
+  let query = db.from('prospect_requests').update({ status: 'withdrawn' })
+    .eq('session_id', session.id).eq('id', parsed.data.requestId).eq('status', 'open');
+  if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
+  const { data, error } = await query.select(requestColumns).maybeSingle();
+  if (error) return fail('unavailable', 503);
+  if (!data) return fail('request_not_found', 404);
+  return json({ request: data }, noStore);
+}
