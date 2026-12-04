@@ -41,7 +41,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cod
     .eq('code', code)
     .maybeSingle();
   if (cardError) return fail('temporarily_unavailable', 503);
-  if (!card?.screen_issued_at) return miss();
+  // A retired code looks the same as an unknown one.
+  if (!card?.screen_issued_at || card.status === 'voided') return miss();
 
   const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
   const landing = new URL(`/c/${code}?src=qr`, env.NEXT_PUBLIC_APP_URL);
@@ -88,8 +89,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cod
     p_user_id: card.user_id,
     p_registered_by: 'prospect_tap',
   });
-  if (error?.message === 'card_already_assigned' || error?.message === 'screen_qr_expired')
+  if (error?.message === 'card_already_assigned' || error?.message === 'screen_qr_expired') {
+    response.cookies.delete(screenCookieName(code, binding));
     return response;
+  }
   if (error || !session) return fail('temporarily_unavailable', 503);
   return response;
 }

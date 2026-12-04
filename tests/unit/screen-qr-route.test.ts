@@ -160,7 +160,10 @@ it('retains the winning proof across retries and concurrent opens in the same br
   expect((await scan(winning, context)).headers.get('location')).toBe(
     origin + '/c/ABCDEFGH?src=qr',
   );
-  expect((await scan(losing, context)).headers.has('set-cookie')).toBe(false);
+  // The losing attempt clears only its own leftover cookie.
+  const lost = (await scan(losing, context)).headers.get('set-cookie') ?? '';
+  expect(lost).toContain(`${secondName}=;`);
+  expect(lost).not.toContain(firstName);
   expect(state.bind.mock.calls[0]![1].p_session_id).toBe(firstId);
   expect(state.bind.mock.calls[1]![1].p_session_id).toBe(secondId);
 
