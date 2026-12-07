@@ -76,7 +76,8 @@ export const DELETE = withRep(async (rep, _request, context: Context) => {
   // Only ever a file under the rep's own folder, whatever the row says.
   const path = deleted[0]?.storage_path;
   if (path && path.startsWith(`${rep.userId}/`) && !path.includes('..')) {
-    await db.storage.from(BUCKET).remove([path]);
+    const { error: removeError } = await db.storage.from(BUCKET).remove([path]);
+    if (removeError) console.error(`showcase file left behind: ${removeError.message}`);
   }
   return json({ ok: true });
 });

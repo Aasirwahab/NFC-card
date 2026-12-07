@@ -22,7 +22,7 @@ export const POST = withRep(async (rep, request) => {
 
   const query = new URL(request.url).searchParams;
   const title = cleanTitle(query.get('title'));
-  const takeaway = cleanTitle(query.get('takeaway'))?.slice(0, 160) ?? null;
+  const takeaway = cleanTitle(query.get('takeaway'), 160);
   if (file.kind === 'document' && !title) return fail('title_required', 400);
 
   const db = serviceClient();

@@ -81,7 +81,9 @@ export function parseShowcaseUrl(value: unknown, kind: 'video' | 'link' = 'link'
   if (url.protocol !== 'https:' && !(kind === 'link' && url.protocol === 'http:')) return null;
   if (url.username || url.password) return null;
   if (!url.hostname.includes('.')) return null;
-  return url.toString();
+  // Checked again after encoding: non-ASCII expands and the column allows 2048.
+  const out = url.toString();
+  return out.length > 2048 ? null : out;
 }
 
 /** The storage path inside the bucket for a file we stored, else null. */
@@ -97,8 +99,8 @@ export function ownShowcasePath(
 }
 
 /** Title for an upload, taken from the optional query string (photos may have none). */
-export function cleanTitle(value: string | null): string | null {
-  const text = (value ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+export function cleanTitle(value: string | null, max = 120): string | null {
+  const text = (value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
   return text || null;
 }
 
