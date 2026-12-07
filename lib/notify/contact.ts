@@ -8,13 +8,16 @@ export type ContactAlertData = Omit<ContactAlertInput, 'sessionUrl'> & {
   consentAt: string | null;
 };
 
+/** Contact-form alerts and explicit-request alerts each have their own cooldown. */
+export type AlertKind = 'contact' | 'request';
+
 export type NotifyContactDeps = {
   load(sessionId: string): Promise<ContactAlertData | null>;
   send: Mailer;
   appUrl: string;
   /** When this session's last contact alert was sent, or null if none was. */
-  lastAlertAt(sessionId: string): Promise<string | null>;
-  recordAlert(sessionId: string): Promise<void>;
+  lastAlertAt(sessionId: string, kind: AlertKind): Promise<string | null>;
+  recordAlert(sessionId: string, kind: AlertKind): Promise<void>;
   now?: () => number;
   log(event: string, details: Record<string, unknown>): void;
 };
@@ -41,14 +44,12 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
       return;
     }
 
-    const lastAlert = await deps.lastAlertAt(sessionId);
+    // An explicit request ("call me" / "send details") is not held back by an earlier
+    // contact-form alert, but repeated request alerts still share a cooldown.
+    const kind: AlertKind = data.request ? 'request' : 'contact';
+    const lastAlert = await deps.lastAlertAt(sessionId, kind);
     const now = (deps.now ?? Date.now)();
-    // An explicit request ("call me" / "send details") is never suppressed by the cooldown.
-    if (
-      !data.request &&
-      lastAlert &&
-      now - new Date(lastAlert).getTime() < CONTACT_ALERT_WINDOW_MS
-    ) {
+    if (lastAlert && now - new Date(lastAlert).getTime() < CONTACT_ALERT_WINDOW_MS) {
       deps.log('contact_alert_skipped', { sessionId, reason: 'recent_alert' });
       return;
     }
@@ -66,7 +67,7 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
     );
     if (result === 'skipped') return;
     await context.step('record', 5_000, async () => {
-      await deps.recordAlert(sessionId);
+      await deps.recordAlert(sessionId, kind);
       return null;
     });
     deps.log('contact_alert', { sessionId, result });
