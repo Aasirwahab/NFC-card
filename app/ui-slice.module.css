@@ -1676,6 +1676,8 @@
   --color-accent-soft: #e9e9e6;
   --color-on-accent: #ffffff;
   --signal: #d71921;
+  /* Forced light page: keep the light error colour even when the phone is in dark mode. */
+  --color-crit: #a63328;
   --mono: var(--font-space-mono), ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --dot: var(--font-doto), var(--font-space-mono), ui-monospace, monospace;
   color-scheme: light;
@@ -1722,6 +1724,13 @@
   from {
     opacity: 0;
     transform: translateY(14px);
+  }
+}
+
+/* Opacity only: a transform would trap the docked (position: fixed) action while it runs. */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
   }
 }
 
@@ -1884,7 +1893,7 @@
 
 .surface.prospectPage .cta {
   margin-top: 22px;
-  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both;
+  animation: fadeIn 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both;
 }
 
 .surface.prospectPage .cta:focus-within,
@@ -2254,5 +2263,11 @@
   .surface.prospectPage * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+@media (max-width: 430px) {
+  .surface.prospectPage > header {
+    grid-template-columns: 52px minmax(0, 1fr);
   }
 }

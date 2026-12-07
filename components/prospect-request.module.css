@@ -152,7 +152,11 @@
 }
 
 .rqLink {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
   min-height: 44px;
+  padding-inline: 4px;
   color: #5c5c5c;
   font-family: var(--font-space-mono), ui-monospace, monospace;
   font-size: 11px;
