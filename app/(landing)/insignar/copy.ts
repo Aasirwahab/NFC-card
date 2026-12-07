@@ -12,9 +12,9 @@ export const meta = {
 export const hero = {
   eyebrow: 'Introduction software',
   headline: 'Be the one they call back.',
-  subStrong: 'Introduction and follow-up software, written from what they told you.',
+  subStrong: 'Turn event conversations into personal follow-up pages.',
   subSoft:
-    'Say it once, in under a minute. INSIGNAR builds a private page about their problem, what it costs them and how you would fix it. Only the person you give the card to sees it.',
+    'Note what they told you. INSIGNAR prepares a page about their problem and how you can help. Share the unlisted page with a card tap or QR scan.',
   primary: 'Request a founding pilot',
   secondary: 'Watch the film',
   assure: 'Founding pilot for UK teams: four weeks, ten numbered cards per rep.',
@@ -27,17 +27,17 @@ export const steps = {
   items: [
     {
       title: 'Say it',
-      lead: 'One minute, walking to the car',
+      lead: 'Add a note while it’s fresh',
       body: '',
     },
     {
       title: 'We build it',
-      lead: 'Their problem, the cost, your fix',
+      lead: 'Their problem and how you can help',
       body: '',
     },
     {
       title: 'You hand it over. They follow up.',
-      lead: 'Nothing reaches them until they tap your card',
+      lead: 'They tap or scan to open their page',
       body: '',
     },
   ],
@@ -81,7 +81,7 @@ export const card = {
   items: [
     {
       h: 'A card they keep.',
-      p: 'Nobody bins a card that was handed over after a real conversation. One tap opens a page about their problem, not yours.',
+      p: 'Hand over a card after the conversation. One tap opens a page about the problem they raised.',
     },
     {
       h: 'Numbered to them.',
@@ -100,7 +100,7 @@ export const card = {
 
 export const page = {
   title: 'This is what lands on their phone.',
-  lead: 'A page about their problem: what it costs them and how you would fix it.',
+  lead: 'A page about the problem they raised, with your proposed next step.',
   figs: 'Example page for Daniel at Northwind',
   header: 'For Daniel, Northwind',
   example: 'Example',
@@ -138,9 +138,12 @@ export const page = {
   },
   concept: 'CONCEPT',
   trust: [
-    { h: 'They can delete it.', p: 'Every page has a button that removes their details.' },
-    { h: 'Their words stay theirs.', p: 'Shown back to them as they said it, never rewritten.' },
-    { h: 'Drafts wait for you.', p: 'Nothing is sent until you send it.' },
+    { h: 'They can request removal.', p: 'The page lets them request removal of their details.' },
+    {
+      h: 'Your private note stays private.',
+      p: 'The private note field stays out of the prospect page.',
+    },
+    { h: 'You send the follow-up.', p: 'INSIGNAR prepares a draft for you to review and send.' },
   ],
 };
 
@@ -183,7 +186,7 @@ export const pilot = {
   title: 'Your next ten introductions, done properly.',
   offer: ['Ten numbered cards per rep', 'Four weeks', 'A written scorecard at the end'],
   outline: '',
-  trust: 'You record. INSIGNAR prepares the page. You choose who gets the card.',
+  trust: 'You add the details. INSIGNAR prepares the page. You choose who gets the card.',
   form: {
     name: 'Your name',
     email: 'Work email',
@@ -203,7 +206,7 @@ export const faq = {
   items: [
     {
       q: "I don't have time.",
-      a: "One minute, after you've walked away. Less than the email you'd write anyway.",
+      a: 'Add a few notes after the conversation, while the details are fresh.',
     },
     {
       q: 'What if their phone has no NFC?',
@@ -211,11 +214,11 @@ export const faq = {
     },
     {
       q: 'How is this different from a digital business card?',
-      a: 'A digital business card shares your contact details. INSIGNAR builds a private page about their problem and gets the meeting booked. The card is only the key.',
+      a: 'A digital business card shares your contact details. INSIGNAR gives the prospect a page about their problem, with a way to reply or book when it’s set up.',
     },
     {
       q: 'Will it feel creepy?',
-      a: 'It only uses what they told you, and you can edit the page any time. They can delete it in one tap.',
+      a: 'The page starts with the details you add and can use public company information. You can edit the details, and they can request removal from the page.',
     },
   ],
 };
