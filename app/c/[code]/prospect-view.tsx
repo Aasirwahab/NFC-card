@@ -282,7 +282,9 @@ export function ProspectView({
             canEdit={!resolved.screenQr}
           />
         ) : null}
-        {!preview ? <ProspectRequest code={code} first={first} /> : null}
+        {!preview ? (
+          <ProspectRequest code={code} first={first} canAsk={resolved.repliesOpen} />
+        ) : null}
 
         <div className={styles.chatRegion}>
           <ChatWidget

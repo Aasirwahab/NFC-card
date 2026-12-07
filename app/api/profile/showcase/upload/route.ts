@@ -8,8 +8,8 @@ const BUCKET = 'showcase';
 /**
  * POST /api/profile/showcase/upload?title=...&takeaway=...
  *
- * The body is the raw file: a JPEG, PNG or WebP photo (up to 5 MB) or a PDF (up to
- * 10 MB). What it is comes from its first bytes, never from the declared type or the
+ * The body is the raw file: a JPEG, PNG or WebP photo (up to 4 MB) or a PDF (up to
+ * 4 MB). What it is comes from its first bytes, never from the declared type or the
  * file name. The stored name is a random one under the rep's own folder, with an
  * extension we choose. Public bucket, because prospects read it.
  */

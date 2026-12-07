@@ -26,7 +26,16 @@ type RequestStatus = {
   } | null;
 };
 
-export function ProspectRequest({ code, first }: { code: string; first: string }) {
+export function ProspectRequest({
+  code,
+  first,
+  canAsk = true,
+}: {
+  code: string;
+  first: string;
+  /** False once the conversation is closed (e.g. a booking): new requests would be refused. */
+  canAsk?: boolean;
+}) {
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<RequestKind>('call');
@@ -81,6 +90,7 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
     if (replyRequests === seenReplies.current) return;
     seenReplies.current = replyRequests;
     if (open || busy) return; // never wipe a form that is open or sending
+    if (!canAsk && !pendingKind) return;
     show(pendingKind ?? 'details');
   }, [replyRequests]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -164,7 +174,7 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
             Update or cancel my request
           </button>
         </>
-      ) : (
+      ) : !canAsk ? null : (
         <>
           <h2 className={styles.rqLabel}>What would help next?</h2>
           <div className={styles.rqEntries}>
