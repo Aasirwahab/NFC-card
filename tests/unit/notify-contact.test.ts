@@ -23,10 +23,17 @@ const tom: ContactAlertData = {
   consentAt: '2026-11-14T12:00:00.000Z',
 };
 
-function harness(data: ContactAlertData | null, lastAlert: string | null = null, nowMs = NOW) {
+type Kind = 'contact' | 'request';
+function harness(
+  data: ContactAlertData | null,
+  // A bare time is the last contact-form alert; an object sets each kind.
+  lastAlert: string | Partial<Record<Kind, string>> | null = null,
+  nowMs = NOW,
+) {
   const sent: OutgoingEmail[] = [];
   const logs: { event: string; details: Record<string, unknown> }[] = [];
   const recorded: string[] = [];
+  const kinds: Kind[] = [];
   const checkpoints = new Map<string, unknown>();
 
   const handler = createNotifyContactHandler({
@@ -36,9 +43,15 @@ function harness(data: ContactAlertData | null, lastAlert: string | null = null,
       return 'sent';
     },
     appUrl: 'https://taplead.app',
-    lastAlertAt: async () => lastAlert,
-    recordAlert: async (id) => {
+    lastAlertAt: async (_id, kind) =>
+      (typeof lastAlert === 'object' && lastAlert
+        ? lastAlert[kind]
+        : kind === 'contact'
+          ? lastAlert
+          : null) ?? null,
+    recordAlert: async (id, kind) => {
       recorded.push(id);
+      kinds.push(kind);
     },
     now: () => nowMs,
     log: (event, details) => logs.push({ event, details }),
@@ -59,7 +72,7 @@ function harness(data: ContactAlertData | null, lastAlert: string | null = null,
       },
     }) as unknown as JobContext;
 
-  return { handler, context, sent, logs, recorded };
+  return { handler, context, sent, logs, recorded, kinds };
 }
 
 describe('the notify_contact handler', () => {
@@ -115,6 +128,35 @@ describe('the notify_contact handler', () => {
       expect(sent).toEqual([]);
     },
   );
+  describe('request alerts have their own cooldown', () => {
+    const recent = new Date(NOW - 2 * 60_000).toISOString();
+    const asked: ContactAlertData = {
+      ...tom,
+      consentAt: '2026-11-14T12:28:00.000Z',
+      request: { kind: 'call', channel: 'call' },
+    };
+    it('sends a request right after a contact-form alert', async () => {
+      const { handler, context, sent, kinds } = harness(asked, { contact: recent });
+      await handler(context());
+      expect(sent).toHaveLength(1);
+      expect(kinds).toEqual(['request']);
+    });
+    it('suppresses a second request within 10 minutes', async () => {
+      const { handler, context, sent, recorded } = harness(asked, { request: recent });
+      await handler(context());
+      expect(sent).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+    it('keeps the contact-form cooldown separate after a request', async () => {
+      const first = harness(tom, { request: recent });
+      await first.handler(first.context());
+      expect(first.sent).toHaveLength(1);
+      expect(first.kinds).toEqual(['contact']);
+      const second = harness(tom, { contact: recent });
+      await second.handler(second.context());
+      expect(second.sent).toEqual([]);
+    });
+  });
   it('records a sent alert and skips a second one within 10 minutes, logging it', async () => {
     const first = harness(tom);
     await first.handler(first.context());

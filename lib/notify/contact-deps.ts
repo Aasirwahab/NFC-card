@@ -4,7 +4,12 @@ import type { RequestChannel, RequestKind } from '@/lib/domain/prospect-requests
 import { parseContactFormAnswers } from '@/lib/domain/contact-form';
 import { sendEmail } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
-import type { NotifyContactDeps } from './contact';
+import type { AlertKind, NotifyContactDeps } from './contact';
+
+const alertEvent: Record<AlertKind, string> = {
+  contact: 'contact_alert_sent',
+  request: 'request_alert_sent',
+};
 
 export function productionNotifyContactDeps(): NotifyContactDeps {
   const db = serviceClient();
@@ -72,22 +77,22 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
           : undefined,
       };
     },
-    async lastAlertAt(sessionId) {
+    async lastAlertAt(sessionId, kind) {
       const { data, error } = await db
         .from('session_events')
         .select('occurred_at')
         .eq('session_id', sessionId)
-        .eq('type', 'contact_alert_sent')
+        .eq('type', alertEvent[kind])
         .order('occurred_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       if (error) throw new Error(`contact alert history load failed: ${error.code}`);
       return data?.occurred_at ?? null;
     },
-    async recordAlert(sessionId) {
+    async recordAlert(sessionId, kind) {
       const { error } = await db
         .from('session_events')
-        .insert({ session_id: sessionId, type: 'contact_alert_sent' });
+        .insert({ session_id: sessionId, type: alertEvent[kind] });
       if (error) throw new Error(`contact alert record failed: ${error.code}`);
     },
     send: sendEmail,

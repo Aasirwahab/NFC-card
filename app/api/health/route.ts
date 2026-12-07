@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { serviceClient } from '@/lib/db/service';
+import { handlers } from '@/lib/jobs/handlers';
 
 /**
  * GET /api/health — liveness plus a dependency check (spec §15.1).
@@ -35,6 +36,8 @@ export async function GET() {
       .from('jobs')
       .select('run_after')
       .eq('status', 'queued')
+      // A job type with no handler here is never run by this app, so it cannot be "stale".
+      .in('type', Object.keys(handlers))
       .order('run_after', { ascending: true })
       .limit(1);
     if (error) throw error;

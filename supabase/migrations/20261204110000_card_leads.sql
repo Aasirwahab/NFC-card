@@ -20,7 +20,7 @@ create table public.card_leads (
     length(email) <= 254 and email = lower(email)
     and email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
   ),
-  phone text check (phone is null or phone ~ '^\+447[1-57-9][0-9]{8}$'),
+  phone text check (phone is null or phone ~ '^\+?[0-9]{7,15}$'),
   company text check (company is null or length(company) <= 100),
   note text check (note is null or length(note) <= 300),
   card_unverified boolean not null default false,

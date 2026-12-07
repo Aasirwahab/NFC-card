@@ -23,7 +23,7 @@ export const GET = withRep(async (rep, _request, context: { params: Promise<{ id
     await db
       .from('sessions')
       .select(
-        'id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at',
+        'id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at, prospect_submitted_email, prospect_submitted_phone',
       )
       .eq('event_id', id)
       .eq('user_id', rep.userId)

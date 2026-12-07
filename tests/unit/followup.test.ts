@@ -117,12 +117,15 @@ describe('leads CSV', () => {
         registered_at: '2026-10-05T18:00:00Z',
         first_viewed_at: null,
         booked: true,
+        prospect_submitted_email: 'tom@example.com',
+        prospect_submitted_phone: '=+447700900123',
       },
     ]);
     const [header, row] = csv.split('\r\n');
     expect(header).not.toMatch(/memorable|note/);
     expect(row).toBe(
-      '3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes',
+      "3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes,tom@example.com,'=+447700900123",
     );
+    expect(header).toMatch(/prospect_submitted_email,prospect_submitted_phone$/);
   });
 });

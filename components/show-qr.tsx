@@ -25,6 +25,8 @@ export function ShowQr() {
   const [setupNeeded, setSetupNeeded] = useState(false);
 
   async function issue() {
+    // A second tap while a code is being issued must not issue (and void) another.
+    if (issuing.current) return;
     setOpen(true);
     setBusy(true);
     setQr(null);

@@ -18,6 +18,9 @@ export type LeadRow = {
   registered_at: string;
   first_viewed_at: string | null;
   booked: boolean;
+  /** What the prospect typed into their own page; kept apart from the rep's entry above. */
+  prospect_submitted_email: string | null;
+  prospect_submitted_phone: string | null;
 };
 
 const HEADER = [
@@ -33,6 +36,8 @@ const HEADER = [
   'registered_at',
   'opened_at',
   'booked',
+  'prospect_submitted_email',
+  'prospect_submitted_phone',
 ];
 
 /**
@@ -61,6 +66,8 @@ export function leadsCsv(rows: LeadRow[]): string {
       r.registered_at,
       r.first_viewed_at,
       r.booked ? 'yes' : 'no',
+      r.prospect_submitted_email,
+      r.prospect_submitted_phone,
     ]
       .map(csvCell)
       .join(','),
