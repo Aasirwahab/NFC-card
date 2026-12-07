@@ -12,7 +12,13 @@ export type ScanFields = CardFields & { linkedin?: string | null };
 export type FormValues = Record<Exclude<ReconciledField, 'linkedin'>, string> & {
   linkedin?: string;
 };
-export type CardConflict = { field: ReconciledField; typed: string; card: string };
+/** `from`: where the differing value came from; absent means the scanned card. */
+export type CardConflict = {
+  field: ReconciledField;
+  typed: string;
+  card: string;
+  from?: 'linkedin';
+};
 export type Reconciled = {
   fill: Partial<FormValues>;
   matched: ReconciledField[];
@@ -150,4 +156,13 @@ export function latinNameFor(
   const now = nameInForm.trim();
   if (!card.name_latin || !card.name || now !== card.name.trim()) return null;
   return { forName: now, alt: card.name_latin };
+}
+
+/**
+ * Is a LinkedIn lookup's answer still wanted? Only while the form's LinkedIn field still holds
+ * the link that was looked up (the rep may have changed or cleared it meanwhile). PURE.
+ */
+export function linkedinAnswerStillWanted(asked: string, inField: string): boolean {
+  const now = classifyLink(inField);
+  return now?.kind === 'linkedin' && sameValue('linkedin', now.value, asked);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  linkedinAnswerStillWanted,
   classifyLink,
   latinNameFor,
   reconcileCard,
@@ -153,5 +154,18 @@ describe('latinNameFor', () => {
   it('gives none for a different typed name, or a card without one', () => {
     expect(latinNameFor('李明', card)).toBeNull();
     expect(latinNameFor('王小明', { name: '王小明', name_latin: null })).toBeNull();
+  });
+});
+
+describe('linkedinAnswerStillWanted (a lookup that finishes late)', () => {
+  const asked = 'https://www.linkedin.com/in/ali';
+  it('is wanted while the field still holds that link, however it is written', () => {
+    expect(linkedinAnswerStillWanted(asked, 'linkedin.com/in/ali/')).toBe(true);
+    expect(linkedinAnswerStillWanted(asked, asked)).toBe(true);
+  });
+  it('is dropped once the field was cleared, changed or holds something else', () => {
+    expect(linkedinAnswerStillWanted(asked, '')).toBe(false);
+    expect(linkedinAnswerStillWanted(asked, 'https://www.linkedin.com/in/bob')).toBe(false);
+    expect(linkedinAnswerStillWanted(asked, 'not a link')).toBe(false);
   });
 });
