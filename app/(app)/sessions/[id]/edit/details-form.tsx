@@ -445,7 +445,10 @@ export function DetailsForm({
       );
 
       // Typed something while it saved? Keep the draft and say so: that part is not saved yet.
+      // The server now holds what was sent, so the draft is measured against that: a reload
+      // keeps the newer typing instead of reverting to the old baseline.
       if (formRef.current !== sent) {
+        setBaseline(sentDraft);
         setError('Saved, but you changed something while it saved. Tap Save details again.');
         return;
       }
