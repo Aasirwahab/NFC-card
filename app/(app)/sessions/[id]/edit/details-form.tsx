@@ -60,6 +60,8 @@ import {
 import type { ProfileLookup } from '@/lib/lookup/linkedin';
 import { ApiError, apiSend, apiUpload, dailyLimitMessage, NetworkError } from '@/lib/http/client';
 import { hasNoFollowUpChannel } from '@/lib/schemas/sessions';
+import { linkedinHref } from '@/lib/domain/linkedin';
+import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 
 /**
  * The capture form (spec §10.2, §21).
@@ -129,6 +131,9 @@ export function DetailsForm({
   });
   const altNameFor = (n: string) =>
     latinName && latinName.forName === n.trim() ? latinName.alt : undefined;
+  // Name, job title and company read from the search result for their LinkedIn link.
+  const [fromLinkedin, setFromLinkedin] = useState<'busy' | 'filled' | null>(null);
+  const linkedinLookupFor = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The form as it was when last saved. "Saved" holds only while the form still matches it.
@@ -373,6 +378,58 @@ export function DetailsForm({
   const tickedCount = keepVisible(problems, quickSelect).length;
   const atLimit = tickedCount >= MAX_TICKED_PROBLEMS;
 
+  // One search for the link's own address fills name, job title and company the same way a
+  // card scan does: empty fields are filled, differing ones become a question, nothing is
+  // overwritten. A stale answer (the link changed meanwhile) is dropped.
+  async function fillFromLinkedin(url: string) {
+    const link = classifyLink(url);
+    if (!lookupEnabled || link?.kind !== 'linkedin') return;
+    linkedinLookupFor.current = link.value;
+    setFromLinkedin('busy');
+    let profile: LinkedInProfile | null = null;
+    try {
+      const answer = await apiSend<{ profile: LinkedInProfile | null }>(
+        '/api/lookup/linkedin-profile',
+        'POST',
+        { url: link.value },
+        { timeoutMs: LINKEDIN_LOOKUP_TIMEOUT_MS },
+      );
+      profile = answer.profile;
+    } catch {
+      /* the rep types it; a failed lookup is not an error worth a message */
+    }
+    if (linkedinLookupFor.current !== link.value) return;
+    const now = latest.current;
+    const current = classifyLink(now.linkedin);
+    if (current?.kind !== 'linkedin' || current.value !== link.value) return;
+    if (!profile) {
+      setFromLinkedin(null);
+      return;
+    }
+    const result = reconcileCard(
+      {
+        name: now.name,
+        company: now.company,
+        email: now.email,
+        phone: now.phone,
+        website: now.website,
+      },
+      { ...NO_CARD, name: profile.name, company: profile.company },
+    );
+    if (result.fill.name) setName(result.fill.name);
+    if (result.fill.company) setCompany(result.fill.company);
+    if (profile.title) {
+      setMemorable((m) => withJobTitle(m, profile.title));
+      setMoreOpen(true);
+    }
+    const asked = result.conflicts.map((c): CardConflict => ({ ...c, from: 'linkedin' }));
+    setCardConflicts((list) => [
+      ...list.filter((c) => !asked.some((a) => a.field === c.field)),
+      ...asked,
+    ]);
+    setFromLinkedin('filled');
+  }
+
   function applyField(field: ReconciledField, value: string) {
     if (field === 'name') setName(value);
     else if (field === 'company') setCompany(value);
@@ -389,8 +446,10 @@ export function DetailsForm({
     const link = pasted ? classifyLink(value) : null;
     const taken = link?.kind === 'linkedin' ? linkedin : link?.kind === 'website' ? website : '';
     const free = !taken.trim() || taken.trim() === link?.value;
-    if (link?.kind === 'linkedin' && free) setLinkedin(link.value);
-    else if (link?.kind === 'website' && free) setWebsite(link.value);
+    if (link?.kind === 'linkedin' && free) {
+      setLinkedin(link.value);
+      if (!latest.current.name.trim()) void fillFromLinkedin(link.value);
+    } else if (link?.kind === 'website' && free) setWebsite(link.value);
     else return field === 'name' ? setName(value) : setCompany(value);
     if (field === 'name') setName('');
     else setCompany('');
@@ -400,6 +459,10 @@ export function DetailsForm({
   const liveConflicts = cardConflicts.filter(
     (c) => ({ name, company, email, phone, website, linkedin })[c.field].trim() === c.typed,
   );
+
+  // The button to open their profile shows only for a real LinkedIn profile link.
+  const profileLink = classifyLink(linkedin);
+  const connectHref = profileLink?.kind === 'linkedin' ? linkedinHref(profileLink.value) : null;
 
   const cardTick = (field: ReconciledField, label: string) =>
     sameValue(
@@ -631,6 +694,10 @@ export function DetailsForm({
           // The scan starts the lookups: the rep only taps the right answers below.
           const fullName = f.name ?? now.name.trim();
           const companyName = f.company ?? now.company.trim();
+          // A LinkedIn QR gave the link: one search for it fills name, job title and company.
+          const scannedLinkedin =
+            f.linkedin ?? (result.matched.includes('linkedin') ? card.linkedin : null);
+          if (card.linkedin && scannedLinkedin) void fillFromLinkedin(scannedLinkedin);
           if (lookupEnabled) {
             if (!card.website && !now.website.trim() && companyName.length >= 2) {
               siteLookup.current?.run({ name: companyName });
@@ -790,17 +857,22 @@ export function DetailsForm({
       <div className="mt-4 flex flex-col gap-4">
         {liveConflicts.length > 0 ? (
           <div className="border-accent bg-accent-soft flex flex-col gap-3 rounded-xl border p-3">
-            <p className="text-ink text-[13px] font-medium">The card says something different</p>
+            <p className="text-ink text-[13px] font-medium">
+              {liveConflicts.every((c) => c.from === 'linkedin')
+                ? 'Their LinkedIn says something different'
+                : 'The card says something different'}
+            </p>
             {liveConflicts.map((c) => (
               <div key={c.field} className="flex flex-col gap-2">
                 <p className="text-ink-2 text-[14px] leading-snug">
-                  The card says <strong className="text-ink">{c.card}</strong>. You typed{' '}
+                  {c.from === 'linkedin' ? 'Their LinkedIn says' : 'The card says'}{' '}
+                  <strong className="text-ink">{c.card}</strong>. You typed{' '}
                   <strong className="text-ink">{c.typed}</strong>.
                 </p>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    aria-label={`Use the card’s ${c.field}: ${c.card}`}
+                    aria-label={`Use ${c.from === 'linkedin' ? 'LinkedIn’s' : 'the card’s'} ${c.field}: ${c.card}`}
                     onClick={() => {
                       applyField(c.field, c.card);
                       if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
@@ -808,7 +880,7 @@ export function DetailsForm({
                     }}
                     className="border-accent bg-accent h-10 rounded-lg border px-3 text-[13px] font-medium text-white"
                   >
-                    Use the card&rsquo;s
+                    {c.from === 'linkedin' ? 'Use LinkedIn’s' : 'Use the card’s'}
                   </button>
                   <button
                     type="button"
@@ -864,6 +936,14 @@ export function DetailsForm({
             />
           </Field>
         </div>
+
+        {fromLinkedin ? (
+          <p className="text-ink-3 -mt-2 text-[13px]" role="status">
+            {fromLinkedin === 'busy'
+              ? 'Reading their LinkedIn…'
+              : 'From their LinkedIn (search result). Check it.'}
+          </p>
+        ) : null}
 
         {/* Lookups run in the background; their suggestions show here, near what was typed. */}
         {lookupEnabled ? (
@@ -961,9 +1041,28 @@ export function DetailsForm({
                 inputMode="url"
                 value={linkedin}
                 onChange={(e) => setLinkedin(e.target.value)}
+                onPaste={(e) => {
+                  // A pasted profile link on a lead with no name yet: read the name from it.
+                  const pasted = classifyLink(e.clipboardData.getData('text'));
+                  if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
+                    void fillFromLinkedin(pasted.value);
+                }}
                 placeholder="https://linkedin.com/in/…"
               />
             </Field>
+            {connectHref ? (
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={connectHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Connect now: open their LinkedIn profile to send a connection request"
+                  className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
+                >
+                  Connect now
+                </a>
+              </div>
+            ) : null}
             <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
               <Input
                 id="website"

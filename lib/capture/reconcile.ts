@@ -12,7 +12,13 @@ export type ScanFields = CardFields & { linkedin?: string | null };
 export type FormValues = Record<Exclude<ReconciledField, 'linkedin'>, string> & {
   linkedin?: string;
 };
-export type CardConflict = { field: ReconciledField; typed: string; card: string };
+/** `from`: where the differing value came from; absent means the scanned card. */
+export type CardConflict = {
+  field: ReconciledField;
+  typed: string;
+  card: string;
+  from?: 'linkedin';
+};
 export type Reconciled = {
   fill: Partial<FormValues>;
   matched: ReconciledField[];
