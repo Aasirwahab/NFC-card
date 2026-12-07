@@ -126,7 +126,9 @@ describe('parseProfileTitle', () => {
   it('rejects titles that are not a person', () => {
     expect(parseProfileTitle('LinkedIn')).toBeNull();
     expect(parseProfileTitle('')).toBeNull();
-    expect(parseProfileTitle('Sign Up | LinkedIn')).not.toBeNull(); // looks like a name: the slug check guards this
+    expect(parseProfileTitle('Sign Up | LinkedIn')).toBeNull();
+    expect(parseProfileTitle('LinkedIn Member | LinkedIn')).toBeNull();
+    expect(parseProfileTitle('Page Not Found | LinkedIn')).toBeNull();
     expect(parseProfileTitle('12345 | LinkedIn')).toBeNull();
   });
 });
@@ -215,6 +217,18 @@ describe('profileFromResult', () => {
     expect(profileFromResult('someone-else', results)).toBeNull();
     expect(profileFromResult('', results)).toBeNull();
     expect(profileFromResult('ali-hassan-1a2b', [])).toBeNull();
+  });
+
+  it('skips an account wall even when its URL matches the scanned profile', () => {
+    const url = 'https://www.linkedin.com/in/ali-hassan-1a2b';
+    const accountWall = hit(url, 'Sign In | LinkedIn');
+    expect(profileFromResult('ali-hassan-1a2b', [accountWall])).toBeNull();
+    expect(
+      profileFromResult('ali-hassan-1a2b', [
+        accountWall,
+        hit(url, 'Ali Hassan - CFO at Inntelo AI | LinkedIn'),
+      ]),
+    ).toMatchObject({ name: 'Ali Hassan', company: 'Inntelo AI' });
   });
 
   it('compares the slug case-insensitively', () => {

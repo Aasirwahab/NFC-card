@@ -95,7 +95,9 @@ function personName(text: string): string | null {
     .trim();
   if (n.length < 2 || n.length > 80) return null;
   if (!/\p{L}/u.test(n) || /[|@/\\\d]/.test(n)) return null;
-  if (/^linkedin$/i.test(n)) return null;
+  // An exact profile URL can still point at a generic access or missing-page result.
+  if (/^(linkedin|linkedin member|sign in|sign up|log in|join linkedin|page not found)$/i.test(n))
+    return null;
   return n;
 }
 
