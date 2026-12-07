@@ -50,6 +50,8 @@ describe('migrations', () => {
       'screen_card_codes',
       'session_events',
       'sessions',
+      'showcase_items',
+      'showcase_quote',
       'staff_audit_log',
       'weekly_digests',
     ]);

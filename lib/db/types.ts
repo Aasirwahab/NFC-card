@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 23 tables by scripts/gen-types.ts.
+ * Generated from 25 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -1094,6 +1094,85 @@ export type Database = {
             columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      showcase_items: {
+        Row: {
+          id: string;
+          user_id: string;
+          kind: string;
+          title: string | null;
+          url: string;
+          storage_path: string | null;
+          takeaway: string | null;
+          position: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          kind: string;
+          title?: string | null;
+          url: string;
+          storage_path?: string | null;
+          takeaway?: string | null;
+          position?: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          kind?: string;
+          title?: string | null;
+          url?: string;
+          storage_path?: string | null;
+          takeaway?: string | null;
+          position?: number;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'showcase_items_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      showcase_quote: {
+        Row: {
+          user_id: string;
+          quote: string;
+          name: string | null;
+          role: string | null;
+          company: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          quote: string;
+          name?: string | null;
+          role?: string | null;
+          company?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          quote?: string;
+          name?: string | null;
+          role?: string | null;
+          company?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'showcase_quote_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: true;
+            referencedRelation: 'profiles';
             referencedColumns: ['id'];
           },
         ];
