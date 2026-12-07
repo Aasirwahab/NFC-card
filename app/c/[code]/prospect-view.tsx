@@ -452,7 +452,7 @@ function PendingBody({
       <p>
         {hasBooking
           ? 'If you want to pick up where we left off, choose a time below to talk it through.'
-          : 'If you want to pick up where we left off, save my contact below and get in touch.'}
+          : 'If you want to pick up where we left off, reply below or save my contact.'}
       </p>
     </div>
   );

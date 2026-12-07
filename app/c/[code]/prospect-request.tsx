@@ -41,10 +41,28 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
   const pendingId = pending?.id;
   const pendingKind = pending?.kind;
   const path = `/api/landing/${encodeURIComponent(code)}/answers/request`;
+  const seenOnce = useRef(false);
+
+  // The first read runs once and is not cancelled by opening the sheet.
+  useEffect(() => {
+    let active = true;
+    void apiGet<RequestStatus>(path)
+      .then((state) => {
+        if (active) setRequest(state.request);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [path]);
 
   useEffect(() => {
     if (open) return;
     if (pendingId) return pollRequests<RequestStatus>(path, (state) => setRequest(state.request));
+    if (!seenOnce.current) {
+      seenOnce.current = true;
+      return;
+    }
     let active = true;
     void apiGet<RequestStatus>(path)
       .then((state) => {
@@ -62,6 +80,7 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
   useEffect(() => {
     if (replyRequests === seenReplies.current) return;
     seenReplies.current = replyRequests;
+    if (open || busy) return; // never wipe a form that is open or sending
     show(pendingKind ?? 'details');
   }, [replyRequests]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -86,7 +105,9 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
       setError(
         channel === 'email'
           ? 'Please enter your email address and confirm below.'
-          : 'Please enter a UK mobile number and confirm below.',
+          : channel === 'call'
+            ? 'Please enter your phone number with country code and confirm below.'
+            : 'Please enter a UK mobile number and confirm below.',
       );
       return;
     }
@@ -226,7 +247,11 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
                 ))}
             </div>
             <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
-              {channel === 'email' ? 'Email address' : 'UK mobile number'}
+              {channel === 'email'
+                ? 'Email address'
+                : channel === 'call'
+                  ? 'Phone number, with country code'
+                  : 'UK mobile number'}
             </label>
             <input
               id="request-contact"

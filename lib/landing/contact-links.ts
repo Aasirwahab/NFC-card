@@ -8,7 +8,8 @@ export type ContactLink = {
   href: string;
 };
 
-const EMAIL = /^[^\s@<>"',;:()[\]\\]+@[^\s@<>"',;:()[\]\\]+\.[^\s@<>"',;:()[\]\\]{2,}$/;
+// Plain address only: no ?, #, & or % that a mail client would read as extra fields.
+const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 
 /** `tel:` link for a number of 7 to 15 digits; null for anything else. */
 export function phoneHref(value: string | null | undefined): string | null {

@@ -9,7 +9,8 @@ export function formatEventDate(value: string | null | undefined): string | null
   if (!m) return null;
   const month = Number(m[2]);
   const day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(Date.UTC(Number(m[1]), month - 1, day));
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null; // e.g. 31 Feb
   return `${m[3]}.${m[2]}`;
 }
 
