@@ -404,6 +404,8 @@ async function readGate(code: string): Promise<PageGate> {
 
 export type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
 
+const REPLY_CLOSING_BOOKING_STATUSES = ['confirmed', 'rescheduled'];
+
 /**
  * Everything around the session that the prospect page shows. Shared by the real
  * tap and the rep's preview (§14.5), so the preview cannot drift from the page.
@@ -420,7 +422,12 @@ async function prospectView(
     repFace(session.user_id),
     db.from('events').select('name, event_date').eq('id', session.event_id).maybeSingle(),
     playbookFor(session.user_id, session.problems ?? []),
-    db.from('bookings').select('status').eq('session_id', session.id).limit(20),
+    db
+      .from('bookings')
+      .select('status')
+      .eq('session_id', session.id)
+      .in('status', REPLY_CLOSING_BOOKING_STATUSES)
+      .limit(1),
   ]);
 
   const event = readOne('prospect event read', eventRes);
@@ -456,9 +463,10 @@ export function repliesOpen(
 ): boolean {
   if (booked.error) return false;
   if (['dropped', 'replied'].includes(session.followup_outcome ?? '')) return false;
-  if ((booked.data ?? []).some((b) => ['confirmed', 'rescheduled'].includes(b.status)))
+  if ((booked.data ?? []).some((b) => REPLY_CLOSING_BOOKING_STATUSES.includes(b.status)))
     return false;
   if (session.details_completed_at) return true;
+  // The first real tap is recorded after render, so its reply action can already show.
   const firstView = session.first_viewed_at ? Date.parse(session.first_viewed_at) : null;
   return firstView === null || now - firstView < 24 * 60 * 60 * 1000;
 }

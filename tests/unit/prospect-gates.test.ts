@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   card: null as Record<string, unknown> | null,
   session: null as Record<string, unknown> | null,
   profile: null as Record<string, unknown> | null,
+  bookings: [] as { status: string }[],
   rpc: vi.fn(),
   inserts: [] as { table: string; row: unknown }[],
   generateText: vi.fn(),
@@ -76,6 +77,14 @@ vi.mock('@/lib/db/service', () => ({
                 : null;
       const q: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'order', 'limit', 'gte']) q[m] = () => q;
+      if (table === 'bookings') {
+        let bookings = state.bookings;
+        q.in = (_column: string, statuses: string[]) => {
+          bookings = bookings.filter(({ status }) => statuses.includes(status));
+          return q;
+        };
+        q.limit = async (count: number) => ({ data: bookings.slice(0, count), error: null });
+      }
       q.maybeSingle = async () => ({ data, error: null });
       q.is = async () => ({ error: null });
       q.update = () => q;
@@ -89,7 +98,7 @@ vi.mock('@/lib/db/service', () => ({
 }));
 
 import { screenSessionId } from '@/lib/cards/screen-access';
-import { contactForCode, pageGate, resolveCode } from '@/lib/db/landing';
+import { contactForCode, pageGate, repliesOpen, resolveCode } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
 import { GET as status } from '@/app/api/landing/[code]/status/route';
 import { POST as email } from '@/app/api/landing/[code]/email/route';
@@ -166,6 +175,7 @@ const ask = () => chat(post('/api/chat', { code: CODE, message: 'How long does s
 beforeEach(() => {
   vi.clearAllMocks();
   state.inserts = [];
+  state.bookings = [];
   state.screenCookie = undefined;
   state.answersCookie = undefined;
   state.generateText.mockResolvedValue({
@@ -239,6 +249,44 @@ describe('T-008 /c/[code]/contact', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Zaid H');
   });
+});
+
+describe('prospect reply availability', () => {
+  const now = Date.parse('2026-12-07T12:00:00Z');
+  const beforeEvent = {
+    details_completed_at: null,
+    first_viewed_at: '2026-12-06T12:00:00Z',
+    followup_outcome: null,
+  };
+
+  it('allows replies on the first view, but closes an incomplete session after 24 hours', () => {
+    expect(repliesOpen({ ...beforeEvent, first_viewed_at: null }, {}, now)).toBe(true);
+    expect(repliesOpen(beforeEvent, {}, now - 1)).toBe(true);
+    expect(repliesOpen(beforeEvent, {}, now)).toBe(false);
+    expect(
+      repliesOpen({ ...beforeEvent, details_completed_at: '2026-12-06T13:00:00Z' }, {}, now),
+    ).toBe(true);
+  });
+
+  it.each(['dropped', 'replied'] as const)('closes replies after the rep has %s', (outcome) => {
+    expect(repliesOpen({ ...beforeEvent, followup_outcome: outcome }, {}, now - 1)).toBe(false);
+  });
+
+  it('closes replies when the booking read fails', () => {
+    expect(repliesOpen(beforeEvent, { error: new Error('offline') }, now - 1)).toBe(false);
+  });
+
+  it.each(['confirmed', 'rescheduled'])(
+    'sees a %s booking after older cancellations',
+    async (status) => {
+      set('ready');
+      state.bookings = [...Array.from({ length: 20 }, () => ({ status: 'cancelled' })), { status }];
+      expect(await resolveCode(CODE, null)).toMatchObject({
+        audience: 'prospect',
+        repliesOpen: false,
+      });
+    },
+  );
 });
 
 describe('T-028 resolveCode for a written-but-unverified card', () => {

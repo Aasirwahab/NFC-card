@@ -80,7 +80,7 @@ vi.mock('@/lib/db/service', () => ({
                 ? { company_name: 'TMA', website: null }
                 : null;
       const q: Record<string, unknown> = {};
-      for (const m of ['select', 'order', 'limit']) q[m] = () => q;
+      for (const m of ['select', 'in', 'order', 'limit']) q[m] = () => q;
       q.eq = (key: string, value: unknown) => {
         state.filters.push([key, value]);
         return q;
