@@ -9,15 +9,16 @@ const POLL_INTERVAL_MS = 10_000;
 const GIVE_UP_MS = 20 * 60_000;
 
 /**
- * Refresh the holding page after approval. On a Phone Card portfolio, offer
- * the next page without closing a prospect's in-progress details form.
+ * Refresh the holding page after approval, or the portfolio once the rep's note exists
+ * ('writing'). On a Phone Card portfolio, offer the next page without closing a
+ * prospect's in-progress details form.
  */
 export function HeldWatcher({
   code,
   waitingFor = 'held',
 }: {
   code: string;
-  waitingFor?: 'held' | 'portfolio';
+  waitingFor?: 'held' | 'portfolio' | 'writing';
 }) {
   const router = useRouter();
   const [available, setAvailable] = useState(false);

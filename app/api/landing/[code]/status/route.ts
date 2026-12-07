@@ -68,8 +68,14 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
   if (gate.kind === 'unavailable') {
     return NextResponse.json({ error: 'status_unavailable' }, { status: 503 });
   }
-  if (gate.kind === 'no_details' && gate.screenQr)
-    return NextResponse.json({ status: 'portfolio' }, { headers: { 'cache-control': 'no-store' } });
+  if (gate.kind === 'no_details') {
+    // A screen card keeps its portfolio until the prospect chooses to open the page; a
+    // physical card's portfolio swaps to the pitch by itself once details exist ('writing').
+    return NextResponse.json(
+      { status: gate.screenQr ? 'portfolio' : 'writing' },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  }
   if (gate.kind !== 'held' && gate.kind !== 'ready') return miss();
 
   return NextResponse.json(

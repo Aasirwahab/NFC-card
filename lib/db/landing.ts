@@ -58,6 +58,7 @@ const PROSPECT_SESSION_COLUMNS = [
   'pitch_approved_revision',
   'first_viewed_at',
   'chat_response_count',
+  'registered_at',
 ].join(', ');
 
 export type ProspectSession = Pick<
@@ -77,6 +78,7 @@ export type ProspectSession = Pick<
   | 'pitch_approved_revision'
   | 'first_viewed_at'
   | 'chat_response_count'
+  | 'registered_at'
 >;
 
 /** What the rep view needs: enough to say "Card 3 — Blue, Tom at BuildRite". */
@@ -105,6 +107,11 @@ export type RepProfile = {
   bookingUrl: string | null;
   /** The rep's own LinkedIn profile, from Setup. */
   linkedinUrl: string | null;
+  /** Direct contact, shown only when set and valid (see lib/landing/contact-links). */
+  phone: string | null;
+  contactEmail: string | null;
+  /** IANA zone the rep works in; used to show "we met at HH:MM". */
+  timezone: string;
   /** The rep reviews each pitch before a prospect sees it (Setup). */
   reviewBeforeLive: boolean;
   contactForm: ContactForm;
@@ -154,6 +161,8 @@ export type Resolved =
       cardStatus: Row<'cards'>['status'];
       /** A live session with no details yet: the tap counts, the page stays the portfolio. */
       sessionId: string | null;
+      /** Where and when the rep met this prospect, when a live session names it. */
+      met?: { eventName: string | null; registeredAt: string | null } | null;
       rep: RepProfile;
       business: BusinessProfile | null;
     }
@@ -174,6 +183,8 @@ export type Resolved =
       rep: RepProfile;
       business: BusinessProfile | null;
       eventName: string | null;
+      /** events.event_date (YYYY-MM-DD), when the rep set one. */
+      eventDate: string | null;
       /** The rep's own playbook entry for the problem raised, if they wrote one. */
       playbook: Playbook | null;
     };
@@ -231,6 +242,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
           unverified: true,
           cardStatus: card.status,
           sessionId: null,
+          met: null,
           ...face,
         }
       : { audience: 'unavailable' };
@@ -300,6 +312,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
           ...(card.screen_issued_at ? { screenQr: true as const } : {}),
           cardStatus: card.status,
           sessionId: session?.id ?? null,
+          met: session ? await metAt(session) : null,
           ...face,
         }
       : // A real card whose owner has no profile yet. Not a miss: a prospect must not
@@ -397,7 +410,7 @@ async function prospectView(
 
   const [face, eventRes, playbook] = await Promise.all([
     repFace(session.user_id),
-    db.from('events').select('name').eq('id', session.event_id).maybeSingle(),
+    db.from('events').select('name, event_date').eq('id', session.event_id).maybeSingle(),
     playbookFor(session.user_id, session.problems ?? []),
   ]);
 
@@ -417,8 +430,20 @@ async function prospectView(
     view: viewForSession(session, held),
     ...face,
     eventName: publicEventName(event?.name),
+    eventDate: event?.event_date ?? null,
     playbook,
   };
+}
+
+/** The event and time a live session was registered at, for the portfolio's caption. */
+async function metAt(
+  session: Pick<ProspectSession, 'event_id' | 'registered_at'>,
+): Promise<{ eventName: string | null; registeredAt: string | null }> {
+  const event = readOne(
+    'portfolio event read',
+    await serviceClient().from('events').select('name').eq('id', session.event_id).maybeSingle(),
+  );
+  return { eventName: publicEventName(event?.name), registeredAt: session.registered_at ?? null };
 }
 
 /**
@@ -457,7 +482,7 @@ async function repFace(
     db
       .from('profiles')
       .select(
-        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form',
+        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone',
       )
       .eq('id', userId)
       .maybeSingle(),
@@ -479,6 +504,9 @@ async function repFace(
       photoUrl: profile.photo_url,
       bookingUrl: profile.booking_url,
       linkedinUrl: profile.linkedin_url,
+      phone: profile.phone ?? null,
+      contactEmail: profile.contact_email ?? null,
+      timezone: profile.timezone ?? 'UTC',
       reviewBeforeLive: profile.review_before_live,
       contactForm: parseContactForm(profile.contact_form),
     },

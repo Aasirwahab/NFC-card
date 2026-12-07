@@ -25,6 +25,9 @@ const rep: Owner['rep'] = {
   photoUrl: 'https://img.example/sam.jpg',
   bookingUrl: 'https://cal.com/sam/15min',
   linkedinUrl: 'https://www.linkedin.com/in/samcarter',
+  phone: null,
+  contactEmail: null,
+  timezone: 'UTC',
   reviewBeforeLive: false,
   contactForm: {
     enabled: true,
@@ -131,14 +134,56 @@ describe('the full page', () => {
       expect(page.toLowerCase()).not.toContain(invented.toLowerCase());
   });
 
-  it('with no calendar, saving the contact is the one dominant action', () => {
+  it('with no calendar, replying to the rep is the dominant action and saving is quiet', () => {
     const noCal = html(
       createElement(ProspectView, { resolved: prospect({}, { bookingUrl: null }) }),
     );
+    expect(noCal).toContain('Reply to Sam');
     expect(noCal).toContain('Save Sam’s contact');
     expect(noCal).not.toContain('Book a');
+    expect(noCal).not.toContain('Or just reply');
     expect(noCal).toContain('Connect with Sam on LinkedIn');
+    expect(at(noCal, 'Reply to Sam')).toBeLessThan(at(noCal, 'Save Sam’s contact'));
     expect(at(noCal, 'Save Sam’s contact')).toBeLessThan(at(noCal, 'Connect with Sam on LinkedIn'));
+  });
+
+  it('with a calendar, offers a quiet reply link under Book', () => {
+    expect(page).toContain('Or just reply to Sam');
+    expect(at(page, 'Book a 15-min call')).toBeLessThan(at(page, 'Or just reply to Sam'));
+  });
+
+  it('shows direct contact pills only for values that exist, and never an AI label', () => {
+    expect(page).not.toContain('Contact directly');
+    expect(page.toLowerCase()).not.toContain('ai assistant');
+    expect(page).toContain('Ask Sam’s assistant');
+    expect(page).toContain('replies personally');
+    const withContact = html(
+      createElement(ProspectView, {
+        resolved: prospect({}, { phone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' }),
+      }),
+    );
+    expect(withContact).toContain('href="tel:+447700900123"');
+    expect(withContact).toContain('href="mailto:sam@buildrite.co.uk"');
+    const bad = html(
+      createElement(ProspectView, {
+        resolved: prospect({}, { phone: 'soon', contactEmail: 'nope' }),
+      }),
+    );
+    expect(bad).not.toContain('tel:');
+    expect(bad).not.toContain('mailto:');
+  });
+
+  it('puts the event date in the top caption only when the event is named', () => {
+    const dated = html(
+      createElement(ProspectView, { resolved: prospect({ eventDate: '2026-03-12' }) }),
+    );
+    expect(dated).toContain('Build Expo · 12.03');
+    const noEvent = html(
+      createElement(ProspectView, {
+        resolved: prospect({ eventName: null, eventDate: '2026-03-12' }),
+      }),
+    );
+    expect(noEvent).not.toContain('12.03');
   });
 
   it('says booking is not set up when the pitch promises it but there is no link', () => {
@@ -235,6 +280,37 @@ describe('the portfolio', () => {
     const noCal = html(createElement(OwnerCard, { resolved: owner({}, { bookingUrl: null }) }));
     expect(noCal).toContain('Save Sam’s contact');
     expect(noCal).not.toContain('Book a');
+  });
+});
+
+describe('the portfolio extras', () => {
+  it('shows the 4-up contact row only for values that exist', () => {
+    const none = owner({ business: { ...business, website: null } }, { linkedinUrl: null });
+    expect(html(createElement(OwnerCard, { resolved: none }))).not.toContain('Contact directly');
+    const page = html(
+      createElement(OwnerCard, {
+        resolved: owner({}, { phone: '+447700900123', contactEmail: 'sam@buildrite.co.uk' }),
+      }),
+    );
+    for (const t of ['tel:+447700900123', 'mailto:sam@buildrite.co.uk', 'LinkedIn', 'Website'])
+      expect(page).toContain(t);
+  });
+  it('says where and when they met, only when there is data', () => {
+    const met = { eventName: 'Build Expo', registeredAt: '2026-06-10T13:05:00Z' };
+    const page = html(
+      createElement(OwnerCard, { resolved: owner({ met }, { timezone: 'Europe/London' }) }),
+    );
+    expect(page).toContain('We met at Build Expo · 14:05');
+    expect(html(createElement(OwnerCard, { resolved: owner() }))).not.toContain('We met at');
+  });
+  it('shows the writing-a-note banner for a live session with no details, not for a screen card', () => {
+    const live = html(createElement(OwnerCard, { resolved: owner({ sessionId: 's1' }) }));
+    expect(live).toContain('Sam is writing you a personal note. It appears here.');
+    expect(html(createElement(OwnerCard, { resolved: owner() }))).not.toContain('writing you');
+    const screen = html(
+      createElement(OwnerCard, { resolved: owner({ sessionId: 's1', screenQr: true }) }),
+    );
+    expect(screen).not.toContain('writing you');
   });
 });
 

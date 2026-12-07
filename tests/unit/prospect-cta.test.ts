@@ -3,6 +3,8 @@ import {
   bookLabel,
   choosePrimaryCta,
   offerBookAfterSave,
+  replyInsteadLabel,
+  replyLabel,
   saveLabel,
   trustItems,
 } from '@/lib/landing/cta';
@@ -12,6 +14,13 @@ describe('the one dominant action', () => {
   it('leads with the calendar when the rep has one, else saving the contact', () => {
     expect(choosePrimaryCta({ hasBooking: true })).toBe('book');
     expect(choosePrimaryCta({ hasBooking: false })).toBe('save');
+  });
+  it('replies to the rep when there is no calendar and follow-up is available', () => {
+    expect(choosePrimaryCta({ hasBooking: false, canReply: true })).toBe('reply');
+    expect(choosePrimaryCta({ hasBooking: false, canReply: false })).toBe('save');
+    expect(choosePrimaryCta({ hasBooking: true, canReply: true })).toBe('book');
+    expect(replyLabel('Sam')).toBe('Reply to Sam');
+    expect(replyInsteadLabel('Sam')).toBe('Or just reply to Sam');
   });
   it('offers the calendar after a save only when there is one', () => {
     expect(offerBookAfterSave({ hasBooking: true })).toBe(true);

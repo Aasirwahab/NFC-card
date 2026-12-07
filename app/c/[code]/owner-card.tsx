@@ -2,11 +2,12 @@ import { Building2, CalendarDays, Globe } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
-import { linkedinHref } from '@/lib/domain/linkedin';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 import { bookLabel } from '@/lib/landing/cta';
+import { contactLinks } from '@/lib/landing/contact-links';
+import { formatMetTime } from '@/lib/landing/meta';
 import { HeldWatcher } from './held-watcher';
-import { LinkedInConnect } from './linkedin-connect';
+import { ContactRow } from './contact-row';
 import { Footer, Header } from './prospect-view';
 import { SaveContact } from './save-contact';
 import { ShareDetails } from './share-details';
@@ -31,8 +32,18 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
   const { code, rep, business } = resolved;
   const first = rep.fullName.trim().split(/\s+/)[0] || rep.fullName;
   const booking = parseBookingUrl(rep.bookingUrl);
-  const linkedin = linkedinHref(rep.linkedinUrl);
   const website = publicWebsiteHref(business?.website);
+  const links = contactLinks({
+    phone: rep.phone,
+    contactEmail: rep.contactEmail,
+    linkedinUrl: rep.linkedinUrl,
+    website: business?.website,
+  });
+  const metTime = resolved.met?.eventName
+    ? formatMetTime(resolved.met.registeredAt, rep.timezone)
+    : null;
+  // A live session with no details yet, on a physical card: the rep is on their way to write one.
+  const writing = Boolean(resolved.sessionId) && !resolved.screenQr;
   const tagline = business?.tagline?.trim();
   const company = business?.companyName?.trim();
   const services = (business?.services ?? [])
@@ -55,8 +66,28 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         </h1>
         {/* No prospect is known here, so the welcome is generic: only the rep's own words follow. */}
         <p className={styles.handwritten}>Good to meet you.</p>
+        {resolved.met?.eventName ? (
+          <p className={styles.metaLine}>
+            <span className={styles.signalDot} aria-hidden="true" />
+            {`We met at ${resolved.met.eventName}${metTime ? ` · ${metTime}` : ''}`}
+          </p>
+        ) : null}
         {tagline ? <p className={styles.tagline}>{tagline}</p> : null}
         <div className={styles.rule} aria-hidden="true" />
+
+        {writing ? (
+          <>
+            <p className={styles.writingPill} role="status">
+              <span className={styles.writingDots} aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              {first} is writing you a personal note. It appears here.
+            </p>
+            <HeldWatcher code={code} waitingFor="writing" />
+          </>
+        ) : null}
 
         <div className={styles.ownerActions}>
           {/* One dominant action, docked in the thumb zone: the calendar, else the contact. */}
@@ -78,11 +109,8 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
             )}
           </StickyAction>
           {booking ? <SaveContact code={code} repName={first} /> : null}
-          {linkedin ? (
-            // preview: no session to count against, so never recorded.
-            <LinkedInConnect code={code} href={linkedin} repName={first} preview />
-          ) : null}
         </div>
+        <ContactRow links={links} variant="portfolio" />
         <TrustStrip first={first} website={business?.website} />
 
         {services.length > 0 ? (

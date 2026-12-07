@@ -14,6 +14,7 @@ import {
   type RequestKind,
 } from '@/lib/domain/prospect-requests-view';
 import styles from '@/components/prospect-request.module.css';
+import { useCtaChain } from './cta-chain';
 
 type RequestStatus = {
   request: {
@@ -38,6 +39,7 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = request?.status === 'open' ? request : null;
   const pendingId = pending?.id;
+  const pendingKind = pending?.kind;
   const path = `/api/landing/${encodeURIComponent(code)}/answers/request`;
 
   useEffect(() => {
@@ -53,6 +55,15 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
       active = false;
     };
   }, [path, open, pendingId]); // Keep polling until this request is answered or withdrawn.
+
+  // "Reply to {rep}" elsewhere on the page opens this same sheet: same form, same consent.
+  const { replyRequests } = useCtaChain();
+  const seenReplies = useRef(replyRequests);
+  useEffect(() => {
+    if (replyRequests === seenReplies.current) return;
+    seenReplies.current = replyRequests;
+    show(pendingKind ?? 'details');
+  }, [replyRequests]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (open) dialog.current?.showModal();

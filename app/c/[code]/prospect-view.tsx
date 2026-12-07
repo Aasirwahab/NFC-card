@@ -5,6 +5,8 @@ import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
 import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
+import { contactLinks } from '@/lib/landing/contact-links';
+import { formatEventDate } from '@/lib/landing/meta';
 import { openingLine } from '@/lib/chat/assistant';
 import {
   midSentence,
@@ -31,6 +33,8 @@ import { LeaveDetails } from './leave-details';
 import { SaveContact } from './save-contact';
 import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
+import { ReplyAction } from './reply-action';
+import { ContactRow } from './contact-row';
 
 /**
  * The prospect landing page (spec §16). THIS IS THE PRODUCT — everything else
@@ -56,7 +60,7 @@ export function ProspectView({
   /** The rep's own preview (§14.5): the page as-is, but nothing that spends the prospect's questions. */
   preview?: boolean;
 }) {
-  const { session, rep, business, eventName, view, code, playbook, held } = resolved;
+  const { session, rep, business, eventName, eventDate, view, code, playbook, held } = resolved;
 
   const pitchInput = {
     prospectName: session.prospect_name,
@@ -89,7 +93,12 @@ export function ProspectView({
 
   const first = firstName(rep.fullName);
   const tagline = business?.tagline?.trim() || null;
-  const primaryCta = choosePrimaryCta({ hasBooking: Boolean(bookingLink) });
+  const primaryCta = choosePrimaryCta({ hasBooking: Boolean(bookingLink), canReply: !preview });
+  const metaDate = publicEvent ? formatEventDate(eventDate) : null;
+  // LinkedIn and the website already have their own place on this page: only direct contact is added.
+  const directContact = contactLinks({ phone: rep.phone, contactEmail: rep.contactEmail }).filter(
+    (link) => link.kind === 'call' || link.kind === 'email',
+  );
   const bookText = bookingLink ? bookLabel(bookingLink.calLink, first) : null;
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
@@ -141,7 +150,11 @@ export function ProspectView({
         {/* Only what the system knows: whose card this is, and the place if the rep named one. */}
         <p className={styles.metaLine}>
           <span className={styles.signalDot} aria-hidden="true" />
-          {publicEvent ? `Great meeting you at ${publicEvent}` : `A note from ${first}`}
+          {publicEvent
+            ? metaDate
+              ? `${publicEvent} · ${metaDate}`
+              : `Great meeting you at ${publicEvent}`
+            : `A note from ${first}`}
         </p>
         <div className={styles.arrive}>
           {/* The rep's own one-line promise, from their business profile. Nothing is made up. */}
@@ -206,15 +219,20 @@ export function ProspectView({
               label={bookText}
               preview={preview}
             />
+          ) : primaryCta === 'reply' ? (
+            // No calendar: the rep replying personally is the one action, docked in thumb reach.
+            <StickyAction>
+              <ReplyAction first={first} />
+            </StickyAction>
           ) : (
-            // No calendar: saving the contact is the one action, docked in thumb reach.
             <StickyAction enabled={!preview}>
               <SaveContact code={code} repName={first} primary />
             </StickyAction>
           )}
+          {primaryCta === 'book' && !preview ? <ReplyAction first={first} quiet /> : null}
           {/* Quiet alternatives: one main action, these never compete with it. */}
           <div className={styles.quietActions}>
-            {primaryCta === 'book' ? (
+            {primaryCta !== 'save' ? (
               <SaveContact
                 code={code}
                 repName={first}
@@ -235,6 +253,7 @@ export function ProspectView({
               />
             ) : null}
           </div>
+          <ContactRow links={directContact} />
         </section>
         <TrustStrip first={first} website={business?.website} />
 

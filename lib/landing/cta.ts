@@ -8,10 +8,28 @@ import { publicWebsiteHref } from '@/lib/domain/public-profile';
  * saving the rep's contact is the action. LinkedIn, sharing details and email are
  * secondary and never compete with it.
  */
-export type PrimaryCta = 'book' | 'save';
+export type PrimaryCta = 'book' | 'reply' | 'save';
 
-export function choosePrimaryCta({ hasBooking }: { hasBooking: boolean }): PrimaryCta {
-  return hasBooking ? 'book' : 'save';
+/**
+ * With no calendar, the rep replying personally is the action, when the follow-up
+ * request is available (never in the rep's own preview). Saving the contact is then quiet.
+ */
+export function choosePrimaryCta({
+  hasBooking,
+  canReply = false,
+}: {
+  hasBooking: boolean;
+  canReply?: boolean;
+}): PrimaryCta {
+  return hasBooking ? 'book' : canReply ? 'reply' : 'save';
+}
+
+export function replyLabel(first: string): string {
+  return `Reply to ${first}`;
+}
+
+export function replyInsteadLabel(first: string): string {
+  return `Or just reply to ${first}`;
 }
 
 /**

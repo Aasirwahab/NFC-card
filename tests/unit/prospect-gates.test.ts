@@ -339,8 +339,18 @@ describe('status poll', () => {
 });
 
 describe('status poll without details', () => {
-  it('is a miss, like the page', async () => {
+  it('says the note is being written on a physical card, so the portfolio can swap to the pitch', async () => {
     set('no details');
+    const res = await status(new Request('https://example.com'), params);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'writing' });
+    set('ready');
+    expect(await (await status(new Request('https://example.com'), params)).json()).toEqual({
+      status: 'completed',
+    });
+  });
+  it('still 404s with no session', async () => {
+    set('unverified');
     expect((await status(new Request('https://example.com'), params)).status).toBe(404);
   });
 });
