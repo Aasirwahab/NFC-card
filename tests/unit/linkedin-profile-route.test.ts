@@ -72,6 +72,18 @@ describe('POST /api/lookup/linkedin-profile', () => {
     expect(mocks.budget).not.toHaveBeenCalled();
   });
 
+  it('returns 400 for a malformed JSON body, without searching', async () => {
+    const response = await POST(
+      new Request('http://localhost/api/lookup/linkedin-profile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{not json',
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(mocks.search).not.toHaveBeenCalled();
+  });
+
   it('says so when search is not configured', async () => {
     mocks.client = null;
     expect((await call({ url: 'https://www.linkedin.com/in/ali' })).status).toBe(501);

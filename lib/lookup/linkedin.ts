@@ -132,6 +132,7 @@ export function nameRelation(typed: string, candidateName: string): NameRelation
 export function profileUrl(raw: string): string | null {
   try {
     const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
     if (!/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
     const m = u.pathname.match(/^\/in\/([^/?#]+)/i);
     return m ? `https://www.linkedin.com/in/${m[1]}` : null;

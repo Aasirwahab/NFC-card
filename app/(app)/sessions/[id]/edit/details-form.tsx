@@ -61,6 +61,7 @@ import type { ProfileLookup } from '@/lib/lookup/linkedin';
 import { ApiError, apiSend, apiUpload, dailyLimitMessage, NetworkError } from '@/lib/http/client';
 import { hasNoFollowUpChannel } from '@/lib/schemas/sessions';
 import { linkedinHref } from '@/lib/domain/linkedin';
+import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 
 /**
@@ -133,7 +134,7 @@ export function DetailsForm({
     latinName && latinName.forName === n.trim() ? latinName.alt : undefined;
   // Name, job title and company read from the search result for their LinkedIn link.
   const [fromLinkedin, setFromLinkedin] = useState<'busy' | 'filled' | null>(null);
-  const linkedinLookupFor = useRef<string | null>(null);
+  const linkedinRequest = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The form as it was when last saved. "Saved" holds only while the form still matches it.
@@ -384,7 +385,8 @@ export function DetailsForm({
   async function fillFromLinkedin(url: string) {
     const link = classifyLink(url);
     if (!lookupEnabled || link?.kind !== 'linkedin') return;
-    linkedinLookupFor.current = link.value;
+    // Only the newest request may touch the form; an older one finishing late is ignored.
+    const mine = ++linkedinRequest.current;
     setFromLinkedin('busy');
     let profile: LinkedInProfile | null = null;
     try {
@@ -398,11 +400,9 @@ export function DetailsForm({
     } catch {
       /* the rep types it; a failed lookup is not an error worth a message */
     }
-    if (linkedinLookupFor.current !== link.value) return;
+    if (linkedinRequest.current !== mine) return; // superseded: the newer request owns the note
     const now = latest.current;
-    const current = classifyLink(now.linkedin);
-    if (current?.kind !== 'linkedin' || current.value !== link.value) return;
-    if (!profile) {
+    if (!profile || !linkedinAnswerStillWanted(link.value, now.linkedin)) {
       setFromLinkedin(null);
       return;
     }
@@ -937,7 +937,7 @@ export function DetailsForm({
           </Field>
         </div>
 
-        {fromLinkedin ? (
+        {fromLinkedin && profileLink?.kind === 'linkedin' ? (
           <p className="text-ink-3 -mt-2 text-[13px]" role="status">
             {fromLinkedin === 'busy'
               ? 'Reading their LinkedIn…'

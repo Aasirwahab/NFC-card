@@ -157,3 +157,12 @@ export function latinNameFor(
   if (!card.name_latin || !card.name || now !== card.name.trim()) return null;
   return { forName: now, alt: card.name_latin };
 }
+
+/**
+ * Is a LinkedIn lookup's answer still wanted? Only while the form's LinkedIn field still holds
+ * the link that was looked up (the rep may have changed or cleared it meanwhile). PURE.
+ */
+export function linkedinAnswerStillWanted(asked: string, inField: string): boolean {
+  const now = classifyLink(inField);
+  return now?.kind === 'linkedin' && sameValue('linkedin', now.value, asked);
+}

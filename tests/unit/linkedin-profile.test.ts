@@ -77,7 +77,7 @@ describe('parseProfileTitle', () => {
   it('drops the Korean honorific', () => {
     expect(parseProfileTitle('김철수님 - 삼성전자 | LinkedIn')).toMatchObject({
       name: '김철수',
-      company: '삼성전자',
+      company: null, // unspaced non-Latin text could be a job title: never guessed
     });
     expect(parseProfileTitle('김철수 님 - 삼성전자 - LinkedIn')?.name).toBe('김철수');
   });
@@ -131,12 +131,64 @@ describe('parseProfileTitle', () => {
   });
 });
 
+describe('never guessing the company', () => {
+  const company = (t: string) => parseProfileTitle(t)?.company ?? null;
+
+  it('gives no company when "..." comes before or after the LinkedIn ending', () => {
+    expect(company('Ali Hassan - CFO at Inntelo... | LinkedIn')).toBeNull();
+    expect(company('Ali Hassan - CFO at Inntelo | LinkedIn...')).toBeNull();
+    expect(company('Ali Hassan - CFO at Inntelo… - LinkedIn')).toBeNull();
+    expect(company('Ali Hassan - Airbus Hel... | LinkedIn')).toBeNull();
+  });
+
+  it('refuses single parts that are not a company', () => {
+    for (const part of [
+      'Open to work',
+      'Looking for new opportunities',
+      'Student',
+      'Greater London Area',
+      'London, United Kingdom',
+      'Former CFO',
+      'Retired',
+      'Helping founders grow their business faster',
+      'Direktor Vertrieb',
+      'directeur commercial',
+      '首席财务官',
+      '재무 이사',
+    ]) {
+      expect(company(`Ali Hassan - ${part} | LinkedIn`), part).toBeNull();
+    }
+  });
+
+  it('does not take a past role as title or company', () => {
+    expect(parseProfileTitle('Ali Hassan - Former CFO at Acme | LinkedIn')).toMatchObject({
+      title: null,
+      company: null,
+    });
+    expect(company('Ali Hassan - Ex-Google | LinkedIn')).toBeNull();
+    expect(company('Ali Hassan - CFO at Previously Acme | LinkedIn')).toBeNull();
+  });
+
+  it('refuses a place or status as the company in "Title at X"', () => {
+    expect(company('Ali Hassan - CFO at London, United Kingdom | LinkedIn')).toBeNull();
+    expect(company('Ali Hassan - Consultant at Open to work | LinkedIn')).toBeNull();
+  });
+
+  it('still takes clear shapes', () => {
+    expect(company('Ali Hassan - Bank of America | LinkedIn')).toBe('Bank of America');
+    expect(company('王小明 - 华为技术有限公司 | LinkedIn')).toBe('华为技术有限公司');
+    expect(company('Ali Hassan - Director - Acme Ltd | LinkedIn')).toBe('Acme Ltd');
+  });
+});
+
 describe('profileSlug', () => {
   it('canonicalises profile links and rejects everything else', () => {
     expect(profileSlug('https://uk.linkedin.com/in/Ali-Hassan-1A2B?trk=x')).toBe('ali-hassan-1a2b');
     expect(profileSlug('https://www.linkedin.com/company/acme')).toBeNull();
     expect(profileSlug('https://example.com/in/ali')).toBeNull();
     expect(profileSlug('nonsense')).toBeNull();
+    expect(profileSlug('javascript://www.linkedin.com/in/x')).toBeNull();
+    expect(profileSlug('ftp://www.linkedin.com/in/x')).toBeNull();
   });
 });
 
