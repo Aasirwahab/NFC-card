@@ -14,6 +14,7 @@ import {
   relevantServices,
   templatePitch,
 } from '@/lib/domain/pitch';
+import { pitchSourceLabel } from '@/lib/landing/pitch-source';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
 import { Booking } from './booking';
@@ -127,7 +128,10 @@ export function ProspectView({
 
       <main className="flex-1">
         {/* Greeting first; everything below it arrives a moment later (see .arrive). */}
-        <h1 className={styles.headline}>
+        <h1
+          className={prospectFirst ? `${styles.headline} ${styles.greeting}` : styles.headline}
+          data-size={prospectFirst ? greetingSize(prospectFirst) : undefined}
+        >
           {prospectFirst
             ? `Hi ${prospectFirst}`
             : lead
@@ -136,6 +140,7 @@ export function ProspectView({
         </h1>
         {/* Only what the system knows: whose card this is, and the place if the rep named one. */}
         <p className={styles.metaLine}>
+          <span className={styles.signalDot} aria-hidden="true" />
           {publicEvent ? `Great meeting you at ${publicEvent}` : `A note from ${first}`}
         </p>
         <div className={styles.arrive}>
@@ -156,10 +161,18 @@ export function ProspectView({
           ) : null}
         </div>
 
+        <div className={styles.rule} aria-hidden="true" />
+
         <section
           className={styles.pitchSection}
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
+          {/* Where the note came from. Never the typed text, only whether there was any. */}
+          {view.state === 'completed' || view.state === 'crafting' || view.state === 'failed' ? (
+            <p className={styles.sourceCaption}>
+              {pitchSourceLabel({ problems: topics, customProblems: customTopic })}
+            </p>
+          ) : null}
           {view.state === 'completed' ? (
             <>
               <Pitch text={view.pitch} signer={rep.fullName} />
@@ -306,6 +319,12 @@ function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] || fullName;
 }
 
+/** The big greeting shrinks for long names so it never runs off a phone. */
+function greetingSize(name: string): 'l' | 'm' | 's' {
+  const length = `Hi ${name}`.length;
+  return length <= 7 ? 'l' : length <= 10 ? 'm' : 's';
+}
+
 function initials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   const first = parts[0]?.[0] ?? '?';
@@ -380,7 +399,12 @@ function Pitch({ text, signer }: { text: string; signer: string }) {
           ))}
         </details>
       ) : null}
-      {signOff ? <p>{signOff}</p> : null}
+      {signOff ? (
+        // The rep's first name as a handwritten signature; the text stays real text.
+        <p className={styles.signOff}>
+          <span className={styles.signature}>{firstName(signer)}</span>
+        </p>
+      ) : null}
     </div>
   );
 }

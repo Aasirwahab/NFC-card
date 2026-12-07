@@ -125,25 +125,25 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
     <section className={styles.section} aria-label="What would help next?">
       {pending ? (
         <>
-          <p className={styles.label} role="status">
+          <p className={styles.rqLabel} role="status">
             {first} has your request.
           </p>
-          <button type="button" className={styles.link} onClick={() => show(pending.kind)}>
+          <button type="button" className={styles.rqLink} onClick={() => show(pending.kind)}>
             Update or cancel my request
           </button>
         </>
       ) : (
         <>
-          <h2 className={styles.label}>What would help next?</h2>
-          <div className="flex flex-wrap gap-x-4">
+          <h2 className={styles.rqLabel}>What would help next?</h2>
+          <div className={styles.rqEntries}>
             <button
               type="button"
-              className={`${styles.link} max-w-full wrap-anywhere whitespace-normal`}
+              className={`${styles.rqPill} max-w-full wrap-anywhere whitespace-normal`}
               onClick={() => show('call')}
             >
               Ask {first} to call me
             </button>
-            <button type="button" className={styles.link} onClick={() => show('details')}>
+            <button type="button" className={styles.rqPill} onClick={() => show('details')}>
               Send me the details
             </button>
           </div>
@@ -163,13 +163,20 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
         }}
         onClose={() => setOpen(false)}
       >
+        <div className={styles.rqGrip} aria-hidden="true" />
         <div className="flex items-start justify-between gap-3">
-          <h2 id="request-title" className="min-w-0 text-lg font-semibold wrap-anywhere">
-            {kind === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
-          </h2>
+          <div className="min-w-0">
+            <p className={styles.rqKicker} aria-hidden="true">
+              <span className={styles.rqDot} />
+              Follow-up
+            </p>
+            <h2 id="request-title" className={styles.rqTitle}>
+              {kind === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+            </h2>
+          </div>
           <button
             type="button"
-            className={`${styles.link} shrink-0`}
+            className={`${styles.rqLink} shrink-0`}
             disabled={busy}
             onClick={() => setOpen(false)}
           >
@@ -183,16 +190,16 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
           }}
         >
           <fieldset disabled={busy} className="mt-4">
-            <legend className={styles.label}>How would you like to hear from {first}?</legend>
-            <div className={styles.choices}>
+            <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
+            <div className={styles.rqChoices}>
               {requestChannels
                 .filter((option) => (kind === 'call' ? option === 'call' : option !== 'call'))
-                .map((option) => (
+                .map((option, index) => (
                   <button
                     type="button"
                     key={option}
                     aria-pressed={channel === option}
-                    className={styles.choice}
+                    className={styles.rqChoice}
                     onClick={() => {
                       setChannel(option);
                       setChecked(false);
@@ -200,16 +207,19 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
                       if (option === 'email' || channel === 'email') setContact('');
                     }}
                   >
+                    <span className={styles.rqNum} aria-hidden="true">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
                     {channelLabels[option]}
                   </button>
                 ))}
             </div>
-            <label htmlFor="request-contact" className={`${styles.label} mt-4 block`}>
+            <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
               {channel === 'email' ? 'Email address' : 'UK mobile number'}
             </label>
             <input
               id="request-contact"
-              className={styles.input}
+              className={styles.rqInput}
               type={channel === 'email' ? 'email' : 'tel'}
               autoComplete={channel === 'email' ? 'email' : 'tel'}
               autoCapitalize="none"
@@ -224,15 +234,15 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
             />
           </fieldset>
           <fieldset disabled={busy} className="mt-4">
-            <legend className={styles.label}>
-              Best time <span className={styles.hint}>(optional)</span>
+            <legend className={styles.rqLabel}>
+              Best time <span className={styles.rqHint}>(optional)</span>
             </legend>
-            <div className={styles.choices}>
+            <div className={styles.rqChips}>
               {(Object.keys(bestTimeLabels) as BestTime[]).map((time) => (
                 <button
                   type="button"
                   key={time}
-                  className={styles.choice}
+                  className={styles.rqChip}
                   aria-pressed={bestTime === time}
                   onClick={() => setBestTime(bestTime === time ? null : time)}
                 >
@@ -241,17 +251,14 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
               ))}
             </div>
           </fieldset>
-          <label
-            className="mt-5 flex min-h-11 items-start gap-3 text-sm leading-relaxed"
-            id="request-consent"
-          >
+          <label className={styles.rqConsent} id="request-consent">
             <input
               type="checkbox"
               required
               disabled={busy}
               checked={checked}
               onChange={(event) => setChecked(event.target.checked)}
-              className="mt-1 h-5 w-5 shrink-0"
+              className={styles.rqCheck}
             />
             <span>{requestConsent(first, channel)}</span>
           </label>
@@ -260,7 +267,8 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
               {error}
             </p>
           ) : null}
-          <button type="submit" className={styles.submit} disabled={busy}>
+          <button type="submit" className={styles.rqSubmit} disabled={busy}>
+            <span className={styles.rqSubmitDot} aria-hidden="true" />
             {busy ? 'Saving…' : 'Send my request'}
           </button>
         </form>
@@ -269,7 +277,7 @@ export function ProspectRequest({ code, first }: { code: string; first: string }
             type="button"
             disabled={busy}
             onClick={() => void withdraw()}
-            className={styles.link}
+            className={styles.rqLink}
           >
             Cancel my request
           </button>

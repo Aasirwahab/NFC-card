@@ -47,8 +47,16 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
       <Header rep={rep} business={business} />
 
       <main className="flex-1">
-        <h1 className={styles.headline}>Meet {first}</h1>
-        {tagline ? <p className={`${styles.tagline} mt-3`}>{tagline}</p> : null}
+        <h1
+          className={`${styles.headline} ${styles.greeting}`}
+          data-size={first.length <= 2 ? 'l' : first.length <= 5 ? 'm' : 's'}
+        >
+          Meet {first}
+        </h1>
+        {/* No prospect is known here, so the welcome is generic: only the rep's own words follow. */}
+        <p className={styles.handwritten}>Good to meet you.</p>
+        {tagline ? <p className={styles.tagline}>{tagline}</p> : null}
+        <div className={styles.rule} aria-hidden="true" />
 
         <div className={styles.ownerActions}>
           {/* One dominant action, docked in the thumb zone: the calendar, else the contact. */}
