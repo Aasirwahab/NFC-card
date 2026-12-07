@@ -35,6 +35,7 @@ import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
 import { ReplyAction } from './reply-action';
 import { ContactRow } from './contact-row';
+import { ProspectShowcase } from './showcase';
 
 /**
  * The prospect landing page (spec §16). THIS IS THE PRODUCT — everything else
@@ -260,6 +261,9 @@ export function ProspectView({
         {playbook && view.state !== 'pending' ? (
           <PlaybookBlock playbook={playbook} repName={first} />
         ) : null}
+
+        {/* Optional: whatever the rep added in Settings; renders nothing when empty. */}
+        <ProspectShowcase showcase={resolved.showcase} />
 
         {business && services.length > 0 && view.state !== 'crafting' ? (
           <SolutionPoints services={services} companyName={business.companyName} />

@@ -8,6 +8,7 @@ import { contactLinks } from '@/lib/landing/contact-links';
 import { formatMetTime } from '@/lib/landing/meta';
 import { HeldWatcher } from './held-watcher';
 import { ContactRow } from './contact-row';
+import { ProspectShowcase } from './showcase';
 import { Footer, Header } from './prospect-view';
 import { SaveContact } from './save-contact';
 import { ShareDetails } from './share-details';
@@ -111,6 +112,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
           {booking ? <SaveContact code={code} repName={first} /> : null}
         </div>
         <ContactRow links={links} variant="portfolio" />
+        <ProspectShowcase showcase={resolved.showcase} />
         <TrustStrip first={first} website={business?.website} />
 
         {services.length > 0 ? (
