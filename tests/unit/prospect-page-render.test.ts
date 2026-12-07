@@ -81,6 +81,7 @@ const prospect = (over: Partial<Prospect> = {}, repOver: Partial<Owner['rep']> =
     showcase: { items: [], quote: null },
     eventName: 'Build Expo',
     playbook: null,
+    repliesOpen: true,
     ...over,
   }) as Prospect;
 const owner = (over: Partial<Owner> = {}, repOver: Partial<Owner['rep']> = {}): Owner => ({
@@ -158,7 +159,7 @@ describe('the full page', () => {
     expect(page).not.toContain('Contact directly');
     expect(page.toLowerCase()).not.toContain('ai assistant');
     expect(page).toContain('Ask Sam’s assistant');
-    expect(page).toContain('replies personally');
+    expect(page).toContain('directly below');
     const withContact = html(
       createElement(ProspectView, {
         resolved: prospect({}, { phone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' }),

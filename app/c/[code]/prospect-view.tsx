@@ -94,7 +94,10 @@ export function ProspectView({
 
   const first = firstName(rep.fullName);
   const tagline = business?.tagline?.trim() || null;
-  const primaryCta = choosePrimaryCta({ hasBooking: Boolean(bookingLink), canReply: !preview });
+  const primaryCta = choosePrimaryCta({
+    hasBooking: Boolean(bookingLink),
+    canReply: !preview && resolved.repliesOpen,
+  });
   const metaDate = publicEvent ? formatEventDate(eventDate) : null;
   // LinkedIn and the website already have their own place on this page: only direct contact is added.
   const directContact = contactLinks({ phone: rep.phone, contactEmail: rep.contactEmail }).filter(
@@ -230,7 +233,9 @@ export function ProspectView({
               <SaveContact code={code} repName={first} primary />
             </StickyAction>
           )}
-          {primaryCta === 'book' && !preview ? <ReplyAction first={first} quiet /> : null}
+          {primaryCta === 'book' && !preview && resolved.repliesOpen ? (
+            <ReplyAction first={first} quiet />
+          ) : null}
           {/* Quiet alternatives: one main action, these never compete with it. */}
           <div className={styles.quietActions}>
             {primaryCta !== 'save' ? (

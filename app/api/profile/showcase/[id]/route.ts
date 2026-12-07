@@ -64,20 +64,24 @@ export const DELETE = withRep(async (rep, _request, context: Context) => {
   if (!UUID.test(id)) return fail('invalid_request', 400);
 
   const db = serviceClient();
-  const { data: deleted, error } = await db
+  const { data: item, error: readError } = await db
     .from('showcase_items')
-    .delete()
+    .select('storage_path')
     .eq('id', id)
     .eq('user_id', rep.userId)
-    .select('storage_path');
-  if (error) throw new Error(`showcase delete failed: ${error.message}`);
-  if (!deleted || deleted.length === 0) return fail('not_found', 404);
+    .maybeSingle();
+  if (readError) throw new Error(`showcase read failed: ${readError.message}`);
+  if (!item) return fail('not_found', 404);
 
+  // The file goes first: if that fails the row stays, so the rep can try again.
   // Only ever a file under the rep's own folder, whatever the row says.
-  const path = deleted[0]?.storage_path;
+  const path = item.storage_path;
   if (path && path.startsWith(`${rep.userId}/`) && !path.includes('..')) {
     const { error: removeError } = await db.storage.from(BUCKET).remove([path]);
-    if (removeError) console.error(`showcase file left behind: ${removeError.message}`);
+    if (removeError) throw new Error(`showcase file delete failed: ${removeError.message}`);
   }
+
+  const { error } = await db.from('showcase_items').delete().eq('id', id).eq('user_id', rep.userId);
+  if (error) throw new Error(`showcase delete failed: ${error.message}`);
   return json({ ok: true });
 });

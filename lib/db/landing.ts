@@ -60,6 +60,7 @@ const PROSPECT_SESSION_COLUMNS = [
   'first_viewed_at',
   'chat_response_count',
   'registered_at',
+  'followup_outcome',
 ].join(', ');
 
 export type ProspectSession = Pick<
@@ -80,6 +81,7 @@ export type ProspectSession = Pick<
   | 'first_viewed_at'
   | 'chat_response_count'
   | 'registered_at'
+  | 'followup_outcome'
 >;
 
 /** What the rep view needs: enough to say "Card 3 — Blue, Tom at BuildRite". */
@@ -191,6 +193,8 @@ export type Resolved =
       eventDate: string | null;
       /** The rep's own playbook entry for the problem raised, if they wrote one. */
       playbook: Playbook | null;
+      /** A follow-up request would be accepted now (not booked, closed or expired). */
+      repliesOpen: boolean;
     };
 
 export type Playbook = { why: string | null; checks: string[]; resourceUrl: string | null };
@@ -412,10 +416,11 @@ async function prospectView(
 ): Promise<ProspectResolved | { audience: 'unavailable' }> {
   const db = serviceClient();
 
-  const [face, eventRes, playbook] = await Promise.all([
+  const [face, eventRes, playbook, bookedRes] = await Promise.all([
     repFace(session.user_id),
     db.from('events').select('name, event_date').eq('id', session.event_id).maybeSingle(),
     playbookFor(session.user_id, session.problems ?? []),
+    db.from('bookings').select('status').eq('session_id', session.id).limit(20),
   ]);
 
   const event = readOne('prospect event read', eventRes);
@@ -436,7 +441,26 @@ async function prospectView(
     eventName: publicEventName(event?.name),
     eventDate: event?.event_date ?? null,
     playbook,
+    repliesOpen: repliesOpen(session, bookedRes),
   };
+}
+
+/**
+ * Mirrors replace_prospect_request's gates, so "Reply to" is never a dead button.
+ * Any read error closes replies: Save contact is always safe.
+ */
+export function repliesOpen(
+  session: Pick<ProspectSession, 'details_completed_at' | 'first_viewed_at' | 'followup_outcome'>,
+  booked: { data?: { status: string }[] | null; error?: unknown },
+  now = Date.now(),
+): boolean {
+  if (booked.error) return false;
+  if (['dropped', 'replied'].includes(session.followup_outcome ?? '')) return false;
+  if ((booked.data ?? []).some((b) => ['confirmed', 'rescheduled'].includes(b.status)))
+    return false;
+  if (session.details_completed_at) return true;
+  const firstView = session.first_viewed_at ? Date.parse(session.first_viewed_at) : null;
+  return firstView === null || now - firstView < 24 * 60 * 60 * 1000;
 }
 
 /** The event and time a live session was registered at, for the portfolio's caption. */
