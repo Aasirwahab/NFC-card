@@ -6,8 +6,9 @@
  */
 
 export const MAX_ITEMS = 6;
-export const MAX_IMAGE_BYTES = 5_000_000;
-export const MAX_PDF_BYTES = 10_000_000;
+export const MAX_IMAGE_BYTES = 4_000_000;
+// Vercel functions refuse request bodies over 4.5 MB before our handler runs.
+export const MAX_PDF_BYTES = 4_000_000;
 /** The biggest body the upload route will read at all. */
 export const MAX_UPLOAD_BYTES = MAX_PDF_BYTES;
 

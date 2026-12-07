@@ -29,7 +29,7 @@ const KIND_ICON = { video: Play, photo: ImageIcon, document: FileText, link: Lin
 const MESSAGES: Record<string, string> = {
   showcase_full: `You can show up to ${MAX_ITEMS} things. Remove one first.`,
   invalid_url: 'Paste a full web address, starting with https://',
-  too_large: 'That file is too big. Photos up to 5 MB, PDFs up to 10 MB.',
+  too_large: 'That file is too big. Photos up to 4 MB, PDFs up to 4 MB.',
   unsupported_file: 'Use a JPEG, PNG or WebP photo, or a PDF.',
   title_required: 'Give the PDF a title.',
   invalid_request: 'Check the fields and try again.',

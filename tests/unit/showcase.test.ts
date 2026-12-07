@@ -48,7 +48,8 @@ describe('checkShowcaseFile', () => {
     expect(checkShowcaseFile(wav)).toEqual({ ok: false, error: 'unsupported_file' });
   });
 
-  it('caps photos at 5 MB and PDFs at 10 MB', () => {
+  it('caps photos and PDFs under the 4.5 MB Vercel body limit', () => {
+    expect(Math.max(MAX_IMAGE_BYTES, MAX_PDF_BYTES)).toBeLessThan(4_500_000);
     expect(checkShowcaseFile(bytes(JPEG, MAX_IMAGE_BYTES))).toMatchObject({ ok: true });
     expect(checkShowcaseFile(bytes(JPEG, MAX_IMAGE_BYTES + 1))).toEqual({
       ok: false,

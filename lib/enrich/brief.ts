@@ -87,7 +87,8 @@ function knowledgeText(snapshot: Snapshot): string {
  * reject any pitch that mentions the prospect's role. PURE.
  */
 export function privateNoteFrom(memorable: string | null | undefined): string | null {
-  return memorable?.replace(/^Job title:.*$/gim, '').trim() || null;
+  // Only a short, title-like line is treated as the scanned fact; anything longer stays private.
+  return memorable?.replace(/^Job title: [^\n]{1,80}$/gim, '').trim() || null;
 }
 
 export function parseAvoid(raw: string | null | undefined): string[] {
