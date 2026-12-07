@@ -13,6 +13,7 @@ import { publicWebsiteHref } from '@/lib/domain/public-profile';
 import { mayOpenCard } from '@/lib/cards/screen-access';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
+import { loadShowcase, type Showcase } from './showcase';
 import { serviceClient } from './service';
 import type { Row } from './types';
 
@@ -156,6 +157,8 @@ export type Resolved =
       sessionId: string | null;
       rep: RepProfile;
       business: BusinessProfile | null;
+      /** The rep's optional showcase; empty means the section stays hidden. */
+      showcase: Showcase;
     }
   | {
       audience: 'rep';
@@ -173,6 +176,7 @@ export type Resolved =
       held: boolean;
       rep: RepProfile;
       business: BusinessProfile | null;
+      showcase: Showcase;
       eventName: string | null;
       /** The rep's own playbook entry for the problem raised, if they wrote one. */
       playbook: Playbook | null;
@@ -450,10 +454,10 @@ async function playbookFor(userId: string, problems: string[]): Promise<Playbook
 /** The rep's public face: what any page on their card may show about them. */
 async function repFace(
   userId: string,
-): Promise<{ rep: RepProfile; business: BusinessProfile | null } | null> {
+): Promise<{ rep: RepProfile; business: BusinessProfile | null; showcase: Showcase } | null> {
   const db = serviceClient();
 
-  const [profileRes, businessRes] = await Promise.all([
+  const [profileRes, businessRes, showcase] = await Promise.all([
     db
       .from('profiles')
       .select(
@@ -466,6 +470,17 @@ async function repFace(
       .select('company_name, tagline, logo_url, services, website')
       .eq('user_id', userId)
       .maybeSingle(),
+    // The showcase is optional garnish: if it cannot be read, the page still opens
+    // without it rather than turning into "unavailable".
+    loadShowcase(userId).catch((error: unknown): Showcase => {
+      console.error(
+        JSON.stringify({
+          event: 'showcase_unavailable',
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return { items: [], quote: null };
+    }),
   ]);
   const profile = readOne('rep profile read', profileRes);
   const business = readOne('rep business read', businessRes);
@@ -491,6 +506,7 @@ async function repFace(
           website: business.website,
         }
       : null,
+    showcase,
   };
 }
 

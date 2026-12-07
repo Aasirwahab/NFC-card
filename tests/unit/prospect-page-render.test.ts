@@ -75,6 +75,7 @@ const prospect = (over: Partial<Prospect> = {}, repOver: Partial<Owner['rep']> =
     held: false,
     rep: { ...rep, ...repOver },
     business,
+    showcase: { items: [], quote: null },
     eventName: 'Build Expo',
     playbook: null,
     ...over,
@@ -89,6 +90,7 @@ const owner = (over: Partial<Owner> = {}, repOver: Partial<Owner['rep']> = {}): 
   sessionId: null,
   rep: { ...rep, ...repOver },
   business,
+  showcase: { items: [], quote: null },
   ...over,
 });
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);

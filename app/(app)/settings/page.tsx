@@ -7,6 +7,7 @@ import { BackLink } from '@/components/back-link';
 import { getBusinessProfile, getProfile } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
+import { loadShowcase } from '@/lib/db/showcase';
 import { parseNiches } from '@/lib/db/rep';
 import { chatUsesMock } from '@/lib/ai/models';
 import { commonQuestions } from '@/lib/chat/knowledge';
@@ -19,6 +20,7 @@ import {
   ProfileForm,
   UnansweredQuestions,
 } from './settings-forms';
+import { ShowcaseForm } from './showcase-form';
 
 export const metadata = { title: 'Setup' };
 export const dynamic = 'force-dynamic';
@@ -26,7 +28,7 @@ export const dynamic = 'force-dynamic';
 export default async function SettingsPage() {
   const rep = await requireRep();
 
-  const [profile, business, knowledge, playbook, events, unanswered] = await Promise.all([
+  const [profile, business, knowledge, playbook, events, unanswered, showcase] = await Promise.all([
     getProfile(rep.userId),
     getBusinessProfile(rep.userId),
     serviceClient()
@@ -47,6 +49,7 @@ export default async function SettingsPage() {
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(20),
+    loadShowcase(rep.userId),
   ]);
 
   const publicFields = publicProfileCheck(profile, business);
@@ -109,6 +112,7 @@ export default async function SettingsPage() {
       />
       <PitchVoiceForm profile={profile} />
       <BusinessForm business={business} />
+      <ShowcaseForm items={showcase.items} quote={showcase.quote} />
       <PlaybookForm
         entries={playbook.data ?? []}
         suggestions={suggestions}
