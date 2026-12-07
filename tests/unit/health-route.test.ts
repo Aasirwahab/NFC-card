@@ -4,7 +4,10 @@ const state = vi.hoisted(() => ({
   dbError: null as unknown,
   oldest: null as string | null,
   queries: 0,
+  types: null as string[] | null,
 }));
+
+vi.mock('@/lib/jobs/handlers', () => ({ handlers: { enrich: () => {}, followup: () => {} } }));
 
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
@@ -18,6 +21,10 @@ vi.mock('@/lib/db/service', () => ({
       const chain: Record<string, unknown> = {};
       chain.select = () => chain;
       chain.eq = () => chain;
+      chain.in = (_column: string, values: string[]) => {
+        state.types = values;
+        return chain;
+      };
       chain.order = () => chain;
       chain.limit = () => Promise.resolve(result());
       return chain;
@@ -44,6 +51,11 @@ describe('GET /api/health (T-020)', () => {
     const response = await GET();
     expect(response.status).toBe(200);
     expect((await response.json()).checks.queue).toBe('ok');
+  });
+
+  it('only counts job types that have a handler', async () => {
+    await GET();
+    expect(state.types).toEqual(['enrich', 'followup']);
   });
 
   it('is 503 with a reason when the oldest queued job is over 10 minutes old', async () => {

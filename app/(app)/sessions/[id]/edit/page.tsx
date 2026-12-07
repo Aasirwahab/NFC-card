@@ -57,7 +57,7 @@ export default async function EditSessionPage({
       ? [{ label: 'Email', value: session.prospect_submitted_email }]
       : []),
     ...(session.prospect_submitted_phone
-      ? [{ label: 'UK mobile', value: session.prospect_submitted_phone }]
+      ? [{ label: 'Phone', value: session.prospect_submitted_phone }]
       : []),
     ...parseContactFormAnswers(session.prospect_form_answers),
   ];
