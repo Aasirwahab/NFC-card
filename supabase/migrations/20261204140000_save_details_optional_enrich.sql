@@ -35,12 +35,20 @@ begin
          prospect_website = nullif(p_details->>'prospect_website', ''),
          details_revision      = s.details_revision + 1,
          details_completed_at  = now(),
-         -- Over budget: a pitch that already exists stays; otherwise the template shows.
+         -- Over budget: a pitch that already exists stays only while the name and company it
+         -- was written for are unchanged; otherwise it would describe the wrong person, so
+         -- the template shows.
          enrichment_status     = case when p_enqueue then 'queued'
-                                      when s.enrichment_status = 'completed' then 'completed'
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then 'completed'
                                       else 'failed' end,
          enrichment_last_error = case when p_enqueue then null
-                                      when s.enrichment_status = 'completed' then s.enrichment_last_error
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then s.enrichment_last_error
                                       else 'daily_budget' end
    where s.id = p_session_id
      and s.user_id = p_user_id
