@@ -163,6 +163,9 @@ export function ProspectRequest({
       setBusy(false);
     }
   }
+  // Closed and nothing to report: no empty section or divider.
+  if (!canAsk && !request) return null;
+
   return (
     <section className={styles.section} aria-label="What would help next?">
       {pending ? (
