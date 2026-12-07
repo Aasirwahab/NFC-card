@@ -1,0 +1,86 @@
+import { fail, json, readJson } from '@/lib/api';
+import { validateContactFormAnswers } from '@/lib/domain/contact-form';
+import { normaliseProspectContact, prospectAnswersSchema } from '@/lib/domain/prospect-answers';
+import {
+  contactToken,
+  contactTokenHash,
+  noStore,
+  prospectAnswerHash,
+  prospectContactAccess,
+  queueContactAlert,
+} from '@/lib/landing/contact';
+
+export const dynamic = 'force-dynamic';
+
+type Context = { params: Promise<{ code: string }> };
+
+export const GET = (request: Request, context: Context) => answers(request, context, false);
+export const POST = (request: Request, context: Context) => answers(request, context, true);
+
+/** Only the original browser may update its submission. */
+async function answers(request: Request, context: Context, write: boolean) {
+  const access = await prospectContactAccess((await context.params).code, write);
+  if (access instanceof Response) return access;
+  const { resolved, cookieStore, db } = access;
+  const { session, rep, code } = resolved;
+  if (!rep.contactForm.enabled) return fail('not_ready', 409);
+
+  const hash = prospectAnswerHash(code, resolved.screenQr ? session.id : undefined, cookieStore);
+  if (!write && !hash) return json({ saved: false }, noStore);
+  const { data: current, error } = await db
+    .from('sessions')
+    .select('prospect_answer_token_hash, prospect_consent_at')
+    .eq('id', session.id)
+    .eq('user_id', session.user_id)
+    .eq('status', 'active')
+    .maybeSingle();
+  if (error) return fail('unavailable', 503);
+  if (!current) return fail('not_found', 404);
+  const owner = Boolean(hash && hash === current.prospect_answer_token_hash);
+  if (!write) return json({ saved: owner && Boolean(current.prospect_consent_at) }, noStore);
+
+  if (resolved.screenQr && current.prospect_consent_at) return fail('answers_changed', 409);
+  if (current.prospect_answer_token_hash && !owner) return fail('answers_given', 409);
+  if (!request.headers.get('content-type')?.startsWith('application/json'))
+    return fail('invalid_request', 400);
+  const parsed = prospectAnswersSchema.safeParse(await readJson(request));
+  if (!parsed.success) return fail('invalid_request', 400);
+  const first = rep.fullName.trim().split(/\s+/)[0] || rep.fullName;
+  const validated = validateContactFormAnswers(rep.contactForm, parsed.data.answers, first);
+  if (!validated.success) return fail('invalid_request', 400);
+
+  const contact = normaliseProspectContact(parsed.data.contact)!;
+  const token = owner || resolved.screenQr ? null : contactToken();
+  let query = db
+    .from('sessions')
+    .update({
+      prospect_answer_token_hash: token ? contactTokenHash(token) : hash,
+      prospect_submitted_email: contact.email,
+      prospect_submitted_phone: contact.phone,
+      prospect_form_answers: validated.answers.length ? validated.answers : null,
+      prospect_consent_at: new Date().toISOString(),
+    })
+    .eq('id', session.id)
+    .eq('user_id', session.user_id)
+    .eq('status', 'active')
+    .eq('details_revision', session.details_revision)
+    .not('details_completed_at', 'is', null);
+  query =
+    hash && owner
+      ? query.eq('prospect_answer_token_hash', hash)
+      : query.is('prospect_answer_token_hash', null);
+  if (resolved.screenQr) query = query.is('prospect_consent_at', null);
+  const { data: saved, error: saveError } = await query.select('id').maybeSingle();
+  if (saveError) return fail('unavailable', 503);
+  if (!saved) return fail('answers_changed', 409);
+  if (token)
+    cookieStore.set('prospect_answers', token, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: `/api/landing/${code}`, // also sent to /remove, which needs the same proof
+      maxAge: 86400,
+    });
+  await queueContactAlert(session.id, session.user_id);
+  return json({ saved: true }, noStore);
+}

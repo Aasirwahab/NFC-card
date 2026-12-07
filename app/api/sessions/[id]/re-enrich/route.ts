@@ -1,6 +1,7 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { spendDailyBudget } from '@/lib/security/budget';
 import { serviceClient } from '@/lib/db/service';
 import { kickWorkers } from '@/lib/jobs/kick';
 
@@ -20,6 +21,12 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
   const raw = await readJson(request);
   const parsed = bodySchema.safeParse(raw ?? {});
   if (!parsed.success) return fail('invalid_request', 400);
+
+  // A malformed id must not spend the budget.
+  if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
+
+  const over = await spendDailyBudget(rep.userId, 'enrichment');
+  if (over) return over;
 
   const { data: session, error } = await serviceClient().rpc('requeue_enrichment', {
     p_session_id: id,

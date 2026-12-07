@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
-import { serviceClient } from '@/lib/db/service';
-import { heldForReview } from '@/lib/domain/render-state';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { pageGate } from '@/lib/db/landing';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * GET /api/landing/[code]/status — polled by the "crafting" state (spec §15.1).
@@ -43,15 +42,10 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
   const code = normaliseCode(raw);
 
   const ip = clientIp(await headers());
-  // Shares the page's miss budget (§22.2). Polled at 60 a minute, this route is a
-  // faster way to walk the code space than the page itself, so its misses count
-  // against the same limiter, and an IP that has spent it is refused for every code.
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landingStatus', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
+  // Shares the page's miss counter (§22.2): its misses count, but never block a valid code.
+  const limit = await checkRateLimit('landingStatus', ip);
 
-  if (!limit.allowed || !missesLeft) {
+  if (!limit.allowed) {
     return NextResponse.json(
       { error: 'rate_limited' },
       { status: 429, headers: { 'retry-after': String(limit.allowed ? 60 : limit.retryAfter) } },
@@ -68,30 +62,24 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
 
   if (!isValidCode(code)) return miss();
 
-  const db = serviceClient();
-
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-  if (!card) return miss();
-
-  const { data: session } = await db
-    .from('sessions')
-    .select('enrichment_status, rep_pitch, details_revision, pitch_approved_revision, user_id')
-    .eq('card_id', card.id)
-    .eq('status', 'active')
-    .maybeSingle();
-
-  if (!session) return miss();
-
-  const { data: owner } = await db
-    .from('profiles')
-    .select('review_before_live')
-    .eq('id', session.user_id)
-    .maybeSingle();
-  const held =
-    !session.rep_pitch?.trim() && heldForReview(owner?.review_before_live ?? false, session);
+  // The page's own gate: only a held or ready page has a status to report.
+  const gate = await pageGate(code);
+  // A failed read is not a miss: no 404, no miss spent, and never a guess at the status.
+  if (gate.kind === 'unavailable') {
+    return NextResponse.json({ error: 'status_unavailable' }, { status: 503 });
+  }
+  if (gate.kind === 'no_details') {
+    // A screen card keeps its portfolio until the prospect chooses to open the page; a
+    // physical card's portfolio swaps to the pitch by itself once details exist ('writing').
+    return NextResponse.json(
+      { status: gate.screenQr ? 'portfolio' : 'writing' },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  }
+  if (gate.kind !== 'held' && gate.kind !== 'ready') return miss();
 
   return NextResponse.json(
-    { status: held ? 'held' : publicStatus(session.enrichment_status) },
+    { status: gate.kind === 'held' ? 'held' : publicStatus(gate.session.enrichment_status) },
     { headers: { 'cache-control': 'no-store' } },
   );
 }

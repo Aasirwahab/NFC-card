@@ -1,8 +1,9 @@
 import { headers } from 'next/headers';
 import { contactForCode } from '@/lib/db/landing';
+import { DbReadError } from '@/lib/db/read';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { buildVCard, vCardFilename } from '@/lib/domain/vcard';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * GET /c/[code]/contact — "Save the rep's contact" as a vCard (Phase 5).
@@ -27,18 +28,23 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
     return notFound();
   }
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landing', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) {
+  const limit = await checkRateLimit('landing', ip);
+  if (!limit.allowed) {
     return new Response('Try again in a minute', {
       status: 429,
       headers: { 'retry-after': String(limit.allowed ? 60 : limit.retryAfter) },
     });
   }
 
-  const contact = await contactForCode(code);
+  let contact;
+  try {
+    contact = await contactForCode(code);
+  } catch (error) {
+    // A failed read is not a miss: no 404, no miss spent, and the visitor may retry.
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'contact_unavailable', error: error.message }));
+    return new Response('Try again in a minute', { status: 503, headers: { 'retry-after': '30' } });
+  }
   if (!contact) {
     await checkRateLimit('landingMiss', ip);
     return notFound();

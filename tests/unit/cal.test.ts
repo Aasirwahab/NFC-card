@@ -16,10 +16,24 @@ describe('parseBookingUrl', () => {
       calOrigin: 'https://cal.com',
       calLink: 'zaid/15min',
     });
-    expect(parseBookingUrl('https://book.tma.example/zaid/')).toEqual({
-      calOrigin: 'https://book.tma.example',
+    expect(parseBookingUrl('https://app.cal.com/zaid/')).toEqual({
+      calOrigin: 'https://app.cal.com',
       calLink: 'zaid',
     });
+  });
+
+  it('refuses any origin that is not Cal.com cloud, so a rep cannot choose the embed script', () => {
+    for (const bad of [
+      'https://book.tma.example/zaid/',
+      'https://evil.example/zaid',
+      'https://cal.com.evil.example/zaid',
+      'https://evilcal.com/zaid',
+      'https://sub.cal.com/zaid',
+      'https://cal.eu/zaid',
+      'https://cal.com:8443/zaid',
+    ]) {
+      expect(parseBookingUrl(bad), bad).toBeNull();
+    }
   });
 
   it('refuses anything that is not a plain https link with a path', () => {

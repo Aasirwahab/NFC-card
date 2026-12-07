@@ -6,7 +6,22 @@
 /** Longest the rep waits for a search before being told to type it in. */
 export const LOOKUP_TIMEOUT_MS = 10_000;
 
-export type LookupFailure = 'timeout' | 'rate_limited' | 'unavailable';
+/**
+ * The LinkedIn lookup runs two search waves server-side (up to about 24 s), so its client waits
+ * a little longer than that; the website lookup is quick and keeps the default.
+ */
+export const LINKEDIN_LOOKUP_TIMEOUT_MS = 40_000;
+
+/**
+ * An answer arrives for a field that was empty when the search started but the rep has since
+ * filled (typed it, or picked from the other source): showing candidates for it would only
+ * invite overwriting what they just entered. PURE.
+ */
+export function resultsStillWanted(filledAtStart: boolean, filledNow: boolean): boolean {
+  return filledAtStart || !filledNow;
+}
+
+export type LookupFailure = 'timeout' | 'rate_limited' | 'daily_limit' | 'unavailable';
 
 /** Thrown by `withTimeout` when the search is too slow. */
 export class LookupTimeoutError extends Error {
@@ -37,11 +52,14 @@ export function classifyFailure(caught: unknown): LookupFailure {
   if (caught instanceof LookupTimeoutError) return 'timeout';
   const status = (caught as { status?: unknown } | null)?.status;
   const code = caught instanceof Error ? caught.message : '';
+  if (status === 429 && code.startsWith('Daily limit')) return 'daily_limit';
   return status === 429 || code === 'rate_limited' ? 'rate_limited' : 'unavailable';
 }
 
 export function failureText(kind: LookupFailure): string {
   if (kind === 'timeout') return 'Taking too long. Type it in, or try again.';
+  if (kind === 'daily_limit')
+    return 'Daily search limit reached. It resets at midnight UTC. Type it in.';
   if (kind === 'rate_limited') return 'Too many searches. Wait a minute or type it in.';
   return 'Search is not working right now. Type it in.';
 }
@@ -73,8 +91,19 @@ export function profileBadge(isLikely: boolean, label: string): string | undefin
   return undefined;
 }
 
-/** Enough to look for someone's LinkedIn: a first and last name, or a first name and the company. PURE. */
+/** Names in these scripts are written without spaces, so one token is already a full name. */
+const UNSPACED_NAME =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+/**
+ * Enough to look for someone's LinkedIn: a first and last name, a first name and the company,
+ * or a single Han/Japanese/Korean/Thai token of 2+ characters (王小明). PURE.
+ */
 export function profileSearchable(name: string, company: string): boolean {
   const n = name.trim();
-  return /\S+\s+\S+/.test(n) || (n.length >= 2 && company.trim().length >= 2);
+  return (
+    /\S+\s+\S+/.test(n) ||
+    (n.length >= 2 && company.trim().length >= 2) ||
+    ([...n].length >= 2 && UNSPACED_NAME.test(n))
+  );
 }

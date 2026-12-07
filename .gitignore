@@ -51,3 +51,6 @@ next-env.d.ts
 # economics and pricing. Every architectural decision it drives is quoted
 # inline in the code with its section reference.
 TAPLEAD_BUILD_SPEC.md
+
+# Browser-tool snapshots from agents
+.playwright-mcp/

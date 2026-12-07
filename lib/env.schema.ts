@@ -152,7 +152,9 @@ export const serverEnvSchema = z
 
     // Same reasoning: a key with no sender boots fine and fails on the first alert.
     if (
-      (vars.SEARCH_PROVIDER === 'brave' || vars.SEARCH_PROVIDER === 'serper') &&
+      (vars.SEARCH_PROVIDER === 'brave' ||
+        vars.SEARCH_PROVIDER === 'serper' ||
+        vars.SEARCH_PROVIDER === 'serpapi') &&
       !vars.SEARCH_API_KEY
     ) {
       ctx.addIssue({

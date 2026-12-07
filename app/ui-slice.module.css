@@ -1113,7 +1113,8 @@
 }
 
 .publicPage .cta {
-  animation-delay: 1300ms;
+  /* With the note, not after it: the action is what the page is for (T-030). */
+  animation-delay: 700ms;
 }
 
 /*
@@ -1168,6 +1169,17 @@
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* display:flex drops the native marker, so draw one that turns when open. */
+.publicPage .more > summary::after {
+  content: '›' / '';
+  margin-left: 6px;
+  transition: transform 150ms ease;
+}
+
+.publicPage .more[open] > summary::after {
+  transform: rotate(90deg);
 }
 
 .publicPage .more > p {
@@ -1368,4 +1380,996 @@
   font-size: 14px;
   letter-spacing: normal;
   text-transform: none;
+}
+
+/* ---- T-030: hero outcome line, one dominant action, trust and details ---- */
+.outcomeLine {
+  margin-top: 14px;
+  color: var(--color-ink);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* The docked bar: a full-width thumb-zone action above the home indicator. */
+.prospectPage:not(:has(.chatRegion > [role='dialog']))
+  .stickyAction[data-docked='true']
+  > .stickyActionControl {
+  box-shadow: 0 -10px 28px color-mix(in srgb, var(--color-ink) 10%, transparent);
+}
+
+.primaryAction,
+.shareToggle,
+.shareSubmit,
+.chainBook {
+  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.primaryAction:active,
+.shareToggle:active,
+.shareSubmit:active,
+.chainBook:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primaryAction,
+  .shareToggle,
+  .shareSubmit,
+  .chainBook {
+    transition: none;
+  }
+}
+
+.chainNext {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.chainNext > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-ink-2);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.chainBook {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1.5px solid var(--color-accent);
+  border-radius: 14px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.trustStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+  margin-top: 14px;
+  color: var(--color-ink-3);
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.trustStrip > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+
+.trustStrip svg {
+  flex-shrink: 0;
+}
+
+.trustStrip a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--color-ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.shareCard {
+  margin-top: 28px;
+  padding: 18px;
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  background: var(--color-surface);
+}
+
+.shareTitle {
+  color: var(--color-ink);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.shareIntro,
+.shareDone {
+  margin-top: 6px;
+  color: var(--color-ink-2);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.shareDone {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.shareToggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+  padding: 0 16px;
+  border: 1.5px solid var(--color-accent);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+
+.shareToggle:disabled,
+.shareSubmit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.shareForm[hidden] {
+  display: none;
+}
+
+.shareForm fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+
+.shareForm label {
+  display: block;
+  margin-top: 14px;
+  color: var(--color-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.shareForm label > span {
+  color: var(--color-ink-3);
+  font-weight: 400;
+}
+
+.shareForm :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 6px;
+  padding: 12px;
+  border: 1px solid var(--color-ink-3);
+  border-radius: 10px;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 16px; /* never smaller: iOS zooms the page into anything under 16px */
+}
+
+.shareForm textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.shareSubmit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 18px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--color-accent);
+  color: var(--color-on-accent, white);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shareError {
+  margin-top: 12px;
+  color: var(--color-crit, #b3261e);
+  font-size: 15px;
+}
+
+.shareConsent {
+  margin-top: 12px;
+  color: var(--color-ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.shareConsent a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shareToggle:hover,
+  .chainBook:hover {
+    background: var(--color-accent-soft);
+  }
+
+  .shareSubmit:hover {
+    background: var(--color-accent-hover);
+  }
+}
+
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+/* Never sit over the iOS keyboard: while a field is being typed in, the docked bar steps aside. */
+.prospectPage:has(input:focus, textarea:focus, select:focus)
+  .stickyAction[data-docked='true']
+  > .stickyActionControl {
+  display: none;
+}
+
+.sharedLeads {
+  margin-top: 24px;
+}
+
+.sharedLead {
+  padding: 12px 0;
+  border-top: 1px solid var(--color-line);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * ===== T-059: the prospect page, restyled (Nothing-inspired) =====
+ * Everything below is scoped to .surface.prospectPage, so the rep app that shares this
+ * file does not change. Warm off-white ground, black ink, hairlines, one signal red used
+ * sparingly. Doto for the greeting and short numerals, Space Mono for small caps captions,
+ * Caveat for the rep's signature (fonts come from app/c/[code]/layout.tsx).
+ * The earlier "Quiet Note" rules above stay as the fallback for the other public pages.
+ */
+.surface.prospectPage {
+  --color-ground: #f4f4f2;
+  --color-surface: #ffffff;
+  --color-surface-2: #e9e9e6;
+  --color-line: #cfcfcb;
+  --color-line-soft: #d9d9d5;
+  --color-ink: #000000;
+  --color-ink-2: #333333;
+  --color-ink-3: #5c5c5c;
+  --color-accent: #000000;
+  --color-accent-hover: #262626;
+  --color-accent-soft: #e9e9e6;
+  --color-on-accent: #ffffff;
+  --signal: #d71921;
+  /* Forced light page: keep the light error colour even when the phone is in dark mode. */
+  --color-crit: #a63328;
+  --mono: var(--font-space-mono), ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --dot: var(--font-doto), var(--font-space-mono), ui-monospace, monospace;
+  color-scheme: light;
+  padding-inline: 20px;
+  background: var(--color-ground);
+}
+
+/* A deliberately light page, even when the phone is in dark mode. */
+:global(body):has(.prospectPage):not(:has([data-rep-preview])),
+:global(html):has(.prospectPage):not(:has([data-rep-preview])) {
+  background: #f4f4f2;
+  color-scheme: light;
+}
+
+/* Shared small pieces */
+.surface.prospectPage .signalDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--signal);
+  animation: signalBlink 1.1s steps(2) infinite;
+}
+
+.surface.prospectPage .rule {
+  height: 1px;
+  margin-top: 26px;
+  background-image: radial-gradient(#9a9a9a 1px, transparent 1.2px);
+  background-size: 6px 1px;
+}
+
+@keyframes signalBlink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* Opacity only: a transform would trap the docked (position: fixed) action while it runs. */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Header: the rep, plainly. No tinted block. */
+.surface.prospectPage > header {
+  gap: 12px;
+  min-height: 0;
+  margin: 0;
+  padding: 18px 0 0;
+  border-radius: 0;
+  background: none;
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.surface.prospectPage > header > :is(img, div[aria-hidden]) {
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--color-line);
+  background: #e4e4e1;
+  background-image: radial-gradient(#1a1a1a 1px, transparent 1.4px);
+  background-size: 7px 7px;
+  color: #000;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.surface.prospectPage > header > img {
+  background: #e4e4e1;
+}
+
+.surface.prospectPage > header p {
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+
+.surface.prospectPage > header p + p {
+  margin-top: 2px;
+  color: var(--color-ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* The greeting: big dot-matrix, one line, scaled down for long names. */
+.surface.prospectPage .headline {
+  margin-top: 26px;
+  font-family: inherit;
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.1s both;
+}
+
+.surface.prospectPage .headline.greeting {
+  margin-top: 22px;
+  font-family: var(--dot);
+  font-weight: 900;
+  font-size: 72px;
+  line-height: 0.95;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  text-wrap: wrap;
+}
+
+.surface.prospectPage .headline.greeting[data-size='m'] {
+  font-size: 52px;
+}
+
+.surface.prospectPage .headline.greeting[data-size='s'] {
+  font-size: 38px;
+  line-height: 1.05;
+}
+
+/* Captions: small uppercase Space Mono. */
+.surface.prospectPage .metaLine,
+.surface.prospectPage .topicLine,
+.surface.prospectPage .companyLine,
+.surface.prospectPage .sourceCaption {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .metaLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--color-ink-3);
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s both;
+}
+
+.surface.prospectPage .headline + .metaLine {
+  margin-top: 14px;
+}
+
+.surface.prospectPage .metaLine .signalDot {
+  position: relative;
+  top: 0;
+}
+
+.surface.prospectPage .topicLine {
+  margin-top: 12px;
+  color: var(--color-ink);
+}
+
+.surface.prospectPage .companyLine {
+  margin-top: 6px;
+  color: var(--color-ink-3);
+}
+
+.surface.prospectPage .outcomeLine {
+  margin-top: 16px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.surface.prospectPage .tagline {
+  margin-top: 14px;
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.surface.prospectPage .handwritten {
+  margin-top: 12px;
+  font-family: var(--font-caveat), cursive;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1;
+  transform: rotate(-3deg);
+  transform-origin: left;
+  width: fit-content;
+}
+
+/* Reveal stagger (the greeting and header above carry their own delays). */
+.surface.prospectPage .arrive {
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.25s both;
+}
+
+.surface.prospectPage .rule,
+.surface.prospectPage .pitchSection {
+  animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s both;
+}
+
+.surface.prospectPage .pitchSection .arrive {
+  animation: none;
+}
+
+.surface.prospectPage .cta {
+  margin-top: 22px;
+  animation: fadeIn 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.5s both;
+}
+
+.surface.prospectPage .cta:focus-within,
+.surface.prospectPage .arrive:focus-within {
+  animation: none;
+  opacity: 1;
+}
+
+/* The pitch */
+.surface.prospectPage .pitchSection {
+  margin-top: 20px;
+  max-width: none;
+}
+
+.surface.prospectPage .sourceCaption {
+  margin-bottom: 14px;
+  color: var(--color-ink);
+}
+
+.surface.prospectPage .pitchSection :is(p, .pitch) {
+  color: var(--color-ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.surface.prospectPage .pitch > p:first-child {
+  font-size: 18px;
+}
+
+.surface.prospectPage .pitch > p + p,
+.surface.prospectPage .more > p {
+  margin-top: 14px;
+}
+
+.surface.prospectPage .more > summary {
+  min-height: 44px;
+  color: var(--color-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.surface.prospectPage .more > summary::after {
+  content: '';
+}
+
+.surface.prospectPage .pitchSection .pitch > .signOff {
+  margin-top: 16px;
+}
+
+.surface.prospectPage .signature {
+  display: inline-block;
+  font-family: var(--font-caveat), cursive;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+  transform: rotate(-3deg);
+  transform-origin: left;
+}
+
+/* Actions: pill buttons, black primary with a small red dot. */
+.surface.prospectPage .primaryAction {
+  gap: 10px;
+  min-height: 54px;
+  border: 1px solid #000;
+  border-radius: 27px;
+  background: #000;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+  transition:
+    transform 0.15s ease,
+    background 0.2s ease;
+}
+
+.surface.prospectPage .primaryAction::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--signal);
+}
+
+.surface.prospectPage .primaryAction > svg {
+  display: none;
+}
+
+.surface.prospectPage .quietActions {
+  margin-top: 10px;
+  gap: 10px;
+}
+
+.surface.prospectPage .quietActions > a,
+.surface.prospectPage .quietActions > a:not([href$='/contact']),
+.surface.prospectPage .quietActions > a[href$='/contact'],
+.surface.prospectPage .linkedin,
+.surface.prospectPage .ownerActions > a[target='_blank']:not(.primaryAction),
+.surface.prospectPage .ownerActions > a[href$='/contact']:not(.primaryAction) {
+  min-height: 50px;
+  margin-top: 0;
+  padding: 0 18px;
+  border: 1px solid #000;
+  border-radius: 25px;
+  background: #fff;
+  color: #000;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    transform 0.15s ease,
+    background 0.2s ease;
+}
+
+.surface.prospectPage .ownerActions {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.surface.prospectPage .ownerActions > * {
+  margin-top: 0;
+}
+
+.surface.prospectPage .stickyActionControl > :is(button, a) {
+  width: 100%;
+}
+
+.surface.prospectPage:not(:has(.chatRegion > [role='dialog']))
+  .stickyAction[data-docked='true']
+  > .stickyActionControl {
+  border-top: 1px solid var(--color-line-soft);
+  background: rgba(244, 244, 242, 0.94);
+  box-shadow: none;
+  backdrop-filter: blur(10px);
+}
+
+.surface.prospectPage :is(button:not(:disabled), a, summary):active {
+  outline: none;
+}
+
+.surface.prospectPage
+  :is(.primaryAction, .quietActions > a, .linkedin, .shareToggle, .shareSubmit, .chainBook):active {
+  transform: scale(0.97);
+}
+
+.surface.prospectPage .chainNext > p {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .chainBook,
+.surface.prospectPage .shareToggle {
+  min-height: 50px;
+  border: 1px solid #000;
+  border-radius: 25px;
+  background: #fff;
+  color: #000;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.surface.prospectPage .shareSubmit {
+  min-height: 54px;
+  border-radius: 27px;
+  background: #000;
+  color: #fff;
+  font-weight: 600;
+}
+
+.surface.prospectPage .shareCard {
+  margin-top: 26px;
+  padding: 18px;
+  border: 1px solid var(--color-line);
+  border-radius: 22px;
+  background: #fff;
+}
+
+.surface.prospectPage .shareTitle {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.surface.prospectPage .shareForm :is(input, textarea) {
+  min-height: 50px;
+  padding: 0 18px;
+  border: 1px solid #000;
+  border-radius: 25px;
+  background: #fff;
+  font-size: 16px;
+}
+
+.surface.prospectPage .shareForm textarea {
+  min-height: 96px;
+  padding-block: 12px;
+  border-radius: 22px;
+}
+
+.surface.prospectPage .shareForm label {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Trust strip, plain captions. */
+.surface.prospectPage .trustStrip {
+  margin-top: 8px;
+  color: var(--color-ink-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+/* The rep's idea and services: numbered rows with hairlines, 01 in red. */
+.surface.prospectPage .playbook {
+  gap: 8px;
+  margin-top: 30px;
+}
+
+.surface.prospectPage .playbook h2 {
+  color: var(--color-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .playbook p {
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.surface.prospectPage .playbook a {
+  color: #000;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .playbook ul,
+.surface.prospectPage .quietList,
+.surface.prospectPage .services > ul {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: row;
+}
+
+.surface.prospectPage .playbook li,
+.surface.prospectPage .quietList li,
+.surface.prospectPage .services > ul > li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--color-line-soft);
+  font-size: 16px;
+  line-height: 1.45;
+  counter-increment: row;
+}
+
+.surface.prospectPage .playbook li::before,
+.surface.prospectPage .quietList li::before,
+.surface.prospectPage .services > ul > li::before {
+  content: counter(row, decimal-leading-zero);
+  flex-shrink: 0;
+  width: 30px;
+  color: #000;
+  font-family: var(--dot);
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.surface.prospectPage .playbook li:first-child::before,
+.surface.prospectPage .quietList li:first-child::before,
+.surface.prospectPage .services > ul > li:first-child::before {
+  color: var(--signal);
+}
+
+.surface.prospectPage .services {
+  margin-top: 22px;
+  border: 1px solid var(--color-line);
+  border-radius: 22px;
+  background: #fff;
+}
+
+.surface.prospectPage .services > summary {
+  min-height: 56px;
+  padding: 0 18px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.surface.prospectPage .services > ul {
+  padding: 0 18px 6px;
+}
+
+.surface.prospectPage .services > ul > li:last-child {
+  border-bottom: 0;
+}
+
+.surface.prospectPage .ownerSection {
+  margin-top: 26px;
+}
+
+.surface.prospectPage .ownerSection > h2,
+.surface.prospectPage .sectionLabel {
+  padding-bottom: 6px;
+  color: var(--color-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .publicDetail {
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+/* The assistant launcher: an outlined pill. */
+.surface.prospectPage .chatRegion {
+  margin-top: 22px;
+}
+
+.surface.prospectPage .chatRegion > button {
+  min-height: 54px;
+  padding: 10px 18px;
+  border: 1px solid #000;
+  border-radius: 27px;
+  background: #fff;
+  color: var(--color-ink-3);
+  font-size: 15px;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+/* Footer: small caps links, quiet. */
+.surface.prospectPage .footer {
+  margin-top: 26px;
+  padding-top: 0;
+  color: var(--color-ink-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .footer :is(a, button) {
+  color: var(--color-ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface.prospectPage,
+  .surface.prospectPage * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (max-width: 430px) {
+  .surface.prospectPage > header {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+}
+
+/* ===== T-061: direct contact, reply fallback, "writing you a note" ===== */
+.surface.prospectPage .contactRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.surface.prospectPage .contactRow > a {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 22px;
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .contactRow[data-variant='portfolio'] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  margin-top: 14px;
+}
+
+.surface.prospectPage .contactRow[data-variant='portfolio'] > a {
+  min-height: 50px;
+  padding: 0 8px;
+  border-color: #000;
+  border-radius: 25px;
+  background: #fff;
+}
+
+.surface.prospectPage .contactRow > a:active {
+  transform: scale(0.97);
+}
+
+.surface.prospectPage .replyLink {
+  display: block;
+  min-height: 44px;
+  margin: 6px auto 0;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--color-ink-3);
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.surface.prospectPage .writingPill {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+  padding: 12px 16px;
+  border: 1px solid #000;
+  border-radius: 26px;
+  background: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.surface.prospectPage .writingDots {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.surface.prospectPage .writingDots > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal);
+  animation: signalBlink 1.1s steps(2) infinite;
+}
+
+.surface.prospectPage .writingDots > i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.surface.prospectPage .writingDots > i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface.prospectPage .writingDots > i {
+    animation: none;
+  }
 }

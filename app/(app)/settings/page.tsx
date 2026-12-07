@@ -1,22 +1,26 @@
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
+import { parseContactForm } from '@/lib/domain/contact-form';
 import { publicProfileCheck } from '@/lib/domain/public-profile';
 import { BackLink } from '@/components/back-link';
 import { getBusinessProfile, getProfile } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
+import { loadShowcase } from '@/lib/db/showcase';
 import { parseNiches } from '@/lib/db/rep';
-import { pitchUsesMock } from '@/lib/ai/models';
+import { chatUsesMock } from '@/lib/ai/models';
 import { commonQuestions } from '@/lib/chat/knowledge';
 import {
   BusinessForm,
+  ContactFormEditor,
   KnowledgeForm,
   PitchVoiceForm,
   PlaybookForm,
   ProfileForm,
   UnansweredQuestions,
 } from './settings-forms';
+import { ShowcaseForm } from './showcase-form';
 
 export const metadata = { title: 'Setup' };
 export const dynamic = 'force-dynamic';
@@ -24,7 +28,7 @@ export const dynamic = 'force-dynamic';
 export default async function SettingsPage() {
   const rep = await requireRep();
 
-  const [profile, business, knowledge, playbook, events, unanswered] = await Promise.all([
+  const [profile, business, knowledge, playbook, events, unanswered, showcase] = await Promise.all([
     getProfile(rep.userId),
     getBusinessProfile(rep.userId),
     serviceClient()
@@ -45,6 +49,7 @@ export default async function SettingsPage() {
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(20),
+    loadShowcase(rep.userId),
   ]);
 
   const publicFields = publicProfileCheck(profile, business);
@@ -101,12 +106,17 @@ export default async function SettingsPage() {
         </ul>
       </section>
       <ProfileForm profile={profile} />
+      <ContactFormEditor
+        config={parseContactForm(profile?.contact_form)}
+        first={profile?.full_name.trim().split(/\s+/)[0] || 'you'}
+      />
       <PitchVoiceForm profile={profile} />
       <BusinessForm business={business} />
+      <ShowcaseForm items={showcase.items} quote={showcase.quote} />
       <PlaybookForm
         entries={playbook.data ?? []}
         suggestions={suggestions}
-        draftEnabled={!pitchUsesMock()}
+        draftEnabled={!chatUsesMock()}
       />
       <section className={styles.profileCheck} aria-labelledby="common-questions-heading">
         <h2 id="common-questions-heading" className={styles.sectionLabel}>

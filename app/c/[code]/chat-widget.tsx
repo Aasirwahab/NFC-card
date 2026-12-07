@@ -103,13 +103,13 @@ export function ChatWidget({
       {open ? (
         <div
           role="dialog"
-          aria-label={`${repFirstName}’s AI assistant`}
+          aria-label={`${repFirstName}’s assistant`}
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
           className="bg-surface border-line shadow-lifted fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] z-20 flex max-h-[min(34rem,80dvh)] flex-col overflow-hidden rounded-2xl border sm:inset-x-auto sm:right-4 sm:w-[24rem]"
         >
           <header className="border-line-soft flex shrink-0 items-center justify-between border-b px-4 py-3">
             <span className="font-display text-ink text-[15px] font-semibold">
-              {repFirstName}&rsquo;s AI assistant
+              {repFirstName}&rsquo;s assistant
             </span>
             <button
               type="button"
@@ -220,6 +220,11 @@ export function ChatWidget({
             Ask {repFirstName}&rsquo;s assistant &rarr;
           </span>
         </button>
+      ) : null}
+      {!open ? (
+        <p className="text-ink-3 mt-2 w-full basis-full font-[family-name:var(--mono)] text-[11px] tracking-[0.08em] uppercase">
+          For anything it can&rsquo;t answer, contact {repFirstName} directly below.
+        </p>
       ) : null}
     </>
   );

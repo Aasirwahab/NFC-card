@@ -1,6 +1,16 @@
+import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
+import { SharedDetailsList } from '@/components/shared-details';
+import { getStaff } from '@/lib/auth/staff';
+import { listUpcomingBookings } from '@/lib/db/bookings';
+import { formatLondon } from '@/lib/booking/upcoming';
+import { listCardLeads } from '@/lib/db/card-leads';
+import { listProspectRequests } from '@/lib/db/requests';
+import { z } from 'zod';
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
+import { ShowQr } from '@/components/show-qr';
 import { CardCodeLookup } from '@/components/card-code-lookup';
+import { EmailAlertsNotice } from '@/components/email-alerts-notice';
 import { FirstRunChecklist } from '@/components/first-run-checklist';
 import { TapGuide } from '@/components/tap-guide';
 import { SessionRow } from '@/components/session-row';
@@ -36,24 +46,31 @@ export const dynamic = 'force-dynamic';
 export default async function DashboardPage({ searchParams }: PageProps<'/dashboard'>) {
   const rep = await requireRep();
   const { event } = await searchParams;
-  const eventId = typeof event === 'string' ? event : undefined;
+  const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress] = await Promise.all([
-    listEvents(rep.userId),
-    listSessions(rep.userId, { eventId }),
-    listFollowups(rep.userId),
-    getSetupProgress(rep.userId),
-  ]);
+  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings] =
+    await Promise.all([
+      listEvents(rep.userId),
+      listSessions(rep.userId, { eventId }),
+      listFollowups(rep.userId),
+      getSetupProgress(rep.userId),
+      listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
+      listCardLeads(rep.userId).catch(() => []),
+      getStaff()
+        .then((staff) => listUpcomingBookings(rep.userId, Boolean(staff)))
+        .catch(() => []),
+    ]);
   const shown = new Set(sessions.map((s) => s.id));
-  const followups = allFollowups.filter((f) => shown.has(f.sessionId));
+  const requested = new Set(requests.map((request) => request.sessionId));
+  const followups = allFollowups.filter(
+    (f) => shown.has(f.sessionId) && !requested.has(f.sessionId),
+  );
 
   const needsDetails = sessions.filter((s) => !s.details_completed_at);
-  const noChannel = sessions.filter(
-    (s) => s.details_completed_at && !s.linkedin_url && !s.prospect_email,
-  );
-  const rest = sessions.filter(
-    (s) => s.details_completed_at && (s.linkedin_url || s.prospect_email),
-  );
+  const hasContact = (s: SessionListItem) =>
+    s.linkedin_url || s.prospect_email || s.prospect_submitted_email || s.prospect_submitted_phone;
+  const noChannel = sessions.filter((s) => s.details_completed_at && !hasContact(s));
+  const rest = sessions.filter((s) => s.details_completed_at && hasContact(s));
 
   const tapped = sessions.filter((s) => s.first_viewed_at).length;
 
@@ -66,6 +83,51 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </p>
       </div>
 
+      <section className="mt-4 mb-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ShowQr />
+          <p className="text-ink-2 text-sm">
+            With a physical card? Tap it or enter its printed code.
+          </p>
+        </div>
+        <CardCodeLookup className={styles.cardLookup} />
+      </section>
+
+      <EmailAlertsNotice />
+
+      <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
+
+      <SharedDetailsList initial={sharedDetails} />
+
+      {bookings.length > 0 ? (
+        <section className="mt-4">
+          <h2 className="text-ink text-base font-semibold">
+            Upcoming bookings · {bookings.length}
+          </h2>
+          <ul className="mt-2 flex flex-col gap-1.5 text-sm">
+            {bookings.map((b) => (
+              <li key={b.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="text-ink">{b.name ?? b.email ?? 'Someone'}</span>
+                <span className="text-ink-2">
+                  {formatLondon(b.startsAt)}
+                  {b.sessionId ? (
+                    <>
+                      {' · '}
+                      <Link
+                        href={`/sessions/${b.sessionId}/edit`}
+                        className="underline underline-offset-2"
+                      >
+                        Conversation
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       {needsDetails.length > 0 ? (
         <>
           <p className={styles.headline}>
@@ -74,12 +136,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
           </p>
           <p className="text-ink-3 mt-3 text-sm">Say it now, while you still remember the room.</p>
         </>
-      ) : (
+      ) : requests.length === 0 && sharedDetails.length === 0 ? (
         <p className={styles.headline}>All caught up.</p>
-      )}
-
-      <p className="text-ink-2 mt-4 text-sm">Add a contact: tap your card, or type its code.</p>
-      <CardCodeLookup className={styles.cardLookup} />
+      ) : null}
 
       {!progress.booking ? (
         <aside className={styles.bookingWarning}>
@@ -92,7 +151,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       {events.length > 1 ? <EventFilter events={events} selected={eventId} /> : null}
 
       {sessions.length === 0 ? (
-        <EmptyState />
+        requests.length === 0 && sharedDetails.length === 0 ? (
+          <EmptyState />
+        ) : null
       ) : (
         <div className="mt-5 flex flex-col gap-6">
           <Group

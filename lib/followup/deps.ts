@@ -1,4 +1,5 @@
 import 'server-only';
+import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { primaryProblem } from '@/lib/domain/pitch';
 import type { FollowupData, FollowupDeps } from './handler';
@@ -8,20 +9,26 @@ export function productionFollowupDeps(): FollowupDeps {
   const db = serviceClient();
   return {
     async load(sessionId): Promise<FollowupData | null> {
-      const { data: s } = await db
-        .from('sessions')
-        .select(
-          'status, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
-        )
-        .eq('id', sessionId)
-        .maybeSingle();
+      const s = readOne(
+        'followup session read',
+        await db
+          .from('sessions')
+          .select(
+            'status, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
+          )
+          .eq('id', sessionId)
+          .maybeSingle(),
+      );
       if (!s) return null;
 
-      const [{ data: profile }, { data: business }, { data: event }] = await Promise.all([
+      const [profileRes, businessRes, eventRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', s.user_id).maybeSingle(),
         db.from('business_profiles').select('company_name').eq('user_id', s.user_id).maybeSingle(),
         db.from('events').select('name').eq('id', s.event_id).maybeSingle(),
       ]);
+      const profile = readOne('followup profile read', profileRes);
+      const business = readOne('followup business read', businessRes);
+      const event = readOne('followup event read', eventRes);
 
       return {
         status: s.status,

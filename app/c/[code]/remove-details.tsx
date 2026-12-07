@@ -8,13 +8,19 @@ import { apiSend } from '@/lib/http/client';
  * emailing anyone. Two steps, because it cannot be undone.
  */
 export function RemoveDetails({ code }: { code: string }) {
-  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'error'>('idle');
+  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'unproven' | 'error'>(
+    'idle',
+  );
 
   async function remove() {
     setStep('busy');
     try {
-      await apiSend(`/api/landing/${code}/remove`, 'POST', {});
-      setStep('done');
+      const result = await apiSend<{ removed?: boolean }>(
+        `/api/landing/${code}/remove`,
+        'POST',
+        {},
+      );
+      setStep(result?.removed ? 'done' : 'unproven');
     } catch {
       setStep('error');
     }
@@ -28,12 +34,23 @@ export function RemoveDetails({ code }: { code: string }) {
     );
   }
 
+  if (step === 'unproven') {
+    return (
+      <p role="status" className="text-ink mt-4 text-[13px]">
+        We can&rsquo;t confirm from this browser that these details are yours, so nothing was
+        removed.{' '}
+        <a href="/privacy" className="underline underline-offset-2">
+          Ask for removal on the Privacy page
+        </a>
+        .
+      </p>
+    );
+  }
+
   if (step === 'confirm' || step === 'busy' || step === 'error') {
     return (
       <div className="mt-4 text-[13px]">
-        <p className="text-ink-2">
-          Delete everything the person you met saved about you? This cannot be undone.
-        </p>
+        <p className="text-ink-2">Remove my details? This can&rsquo;t be undone.</p>
         {step === 'error' ? (
           <p role="alert" className="text-crit mt-1">
             That did not work. Try again, or email us from the Privacy page.

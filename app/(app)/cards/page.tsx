@@ -20,7 +20,11 @@ export default async function CardsPage() {
     .eq('user_id', rep.userId)
     .order('created_at', { ascending: false });
 
-  const { data: counts } = await db.from('cards').select('status').eq('user_id', rep.userId);
+  const { data: counts } = await db
+    .from('cards')
+    .select('status, verified_at')
+    .eq('user_id', rep.userId)
+    .is('screen_issued_at', null);
 
   const count = (status: string) => (counts ?? []).filter((c) => c.status === status).length;
 
@@ -30,7 +34,7 @@ export default async function CardsPage() {
       <div className="mt-3">
         <CardsOverview
           batches={batches ?? []}
-          inStock={count('available')}
+          inStock={(counts ?? []).filter((c) => c.status === 'available' && c.verified_at).length}
           handedOut={count('assigned')}
           lost={count('voided')}
         />

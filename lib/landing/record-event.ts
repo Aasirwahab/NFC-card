@@ -1,13 +1,14 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
+import { pageGate } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
 import { isNonHumanAgent } from '@/lib/domain/bots';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { claimOnce } from '@/lib/security/once';
-import { checkRateLimit, clientIp, peekRateLimit } from '@/lib/security/rate-limit';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /** Prospect-page clicks worth counting (spec §27 "basic counts"). */
 export type LandingEventType = 'booking_opened' | 'linkedin_opened';
@@ -32,29 +33,25 @@ export async function recordLandingEvent(raw: string, type: LandingEventType): P
     return done();
   }
 
-  const [limit, missesLeft] = await Promise.all([
-    checkRateLimit('landing', ip),
-    peekRateLimit('landingMiss', ip),
-  ]);
-  if (!limit.allowed || !missesLeft) return fail('rate_limited', 429);
+  const limit = await checkRateLimit('landing', ip);
+  if (!limit.allowed) return fail('rate_limited', 429);
 
   if (isNonHumanAgent(requestHeaders.get('user-agent'))) return done();
 
-  const db = serviceClient();
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-  const { data: session } = card
-    ? await db
-        .from('sessions')
-        .select('id, user_id')
-        .eq('card_id', card.id)
-        .eq('status', 'active')
-        .maybeSingle()
-    : { data: null };
-
-  if (!session) {
-    await checkRateLimit('landingMiss', ip);
+  // Only a click the page could have offered counts: Book needs the full brief, and
+  // LinkedIn is also offered on the holding page. Anything else is a silent miss.
+  const gate = await pageGate(code);
+  const offered = gate.kind === 'ready' || (gate.kind === 'held' && type === 'linkedin_opened');
+  if (!offered) {
+    // 'unavailable' is a failed read (or a rep with no profile), never a miss: it must
+    // not spend the visitor's miss budget. 'held' is a page that does exist.
+    if (gate.kind !== 'held' && gate.kind !== 'unavailable') {
+      await checkRateLimit('landingMiss', ip);
+    }
     return done();
   }
+  const { session } = gate;
+  const db = serviceClient();
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
   if (

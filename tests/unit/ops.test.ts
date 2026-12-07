@@ -76,6 +76,7 @@ describe('stock', () => {
     ]);
     expect(stock.get('a')).toEqual({
       inStock: 3,
+      ready: 1,
       handedOut: 1,
       lost: 1,
       needsWriting: 1,
@@ -117,6 +118,9 @@ describe('shared profile schema (rep settings and ops edit)', () => {
     expect(
       profileSchema.safeParse({ full_name: 'Adam', booking_url: 'http://cal.com/adam/15min' })
         .success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Adam', booking_url: 'https://cal.eu/adam' }).success,
     ).toBe(false);
     expect(profileSchema.safeParse({ full_name: 'Adam', contact_email: 'nope' }).success).toBe(
       false,

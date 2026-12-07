@@ -35,6 +35,8 @@ create schema if not exists auth;
 create table if not exists auth.users (
   id         uuid primary key default gen_random_uuid(),
   email      text unique,
+  email_confirmed_at timestamptz,
+  banned_until timestamptz,
   created_at timestamptz not null default now()
 );
 
@@ -59,7 +61,7 @@ end $shim$;
 
 do $shim$
 begin
-  create role service_role;
+  create role service_role bypassrls;
 exception when duplicate_object then null;
 end $shim$;
 

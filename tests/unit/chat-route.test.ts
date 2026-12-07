@@ -4,6 +4,7 @@ import { POST } from '@/app/api/chat/route';
 
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
+  checkDailyBudget: vi.fn(),
   rpc: vi.fn(),
   insert: vi.fn(),
   from: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   history: [] as { role: string; content: string }[],
   bookingUrl: null as string | null,
   responseCount: 0,
+  failTable: null as string | null,
 }));
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
@@ -29,21 +31,31 @@ vi.mock('@/lib/db/service', () => ({
 }));
 vi.mock('@/lib/env', () => ({ env: { CHAT_ENABLED: true } }));
 vi.mock('@/lib/security/rate-limit', () => ({
+  readStrikes: async () => 0,
+  addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
-  peekRateLimit: async () => true,
+  checkDailyBudget: mocks.checkDailyBudget,
 }));
+vi.mock('@/lib/alert', () => ({ alert: () => {} }));
 
 const sessionId = '11111111-1111-4111-8111-111111111111';
 const userId = '22222222-2222-4222-8222-222222222222';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.checkDailyBudget.mockResolvedValue({
+    allowed: true,
+    degraded: false,
+    remaining: 299,
+    retryAfter: 0,
+  });
   mocks.used = 1;
   mocks.owner = false;
   mocks.history = [];
   mocks.bookingUrl = null;
   mocks.responseCount = 0;
+  mocks.failTable = null;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.generateText.mockResolvedValue({
@@ -58,6 +70,7 @@ beforeEach(() => {
         : {
             id: sessionId,
             user_id: userId,
+            details_completed_at: '2026-12-01T10:00:00Z',
             research: { facts: ['SECRET RESEARCH FACT'], domainSource: 'provided' },
             chat_response_count: mocks.responseCount,
           };
@@ -71,8 +84,14 @@ beforeEach(() => {
       order() {
         return this;
       },
-      maybeSingle: async () => ({ data }),
-      limit: async () => ({ data: mocks.history }),
+      maybeSingle: async () =>
+        mocks.failTable === table
+          ? { data: null, error: { message: 'blip' } }
+          : { data, error: null },
+      limit: async () =>
+        mocks.failTable === table
+          ? { data: null, error: { message: 'blip' } }
+          : { data: mocks.history, error: null },
     };
   });
   mocks.rpc.mockImplementation(async (name: string) => {
@@ -283,4 +302,63 @@ it('handles actual SDK schema failure without returning an error or logging a kn
   expect(console.error).toHaveBeenCalledWith(
     JSON.stringify({ event: 'chat_structured_output_failed', sessionId }),
   );
+});
+
+describe('chat route: a failed read is not a miss', () => {
+  it.each(['cards', 'sessions'])(
+    'answers 502 chat_unavailable when the %s read fails',
+    async (t) => {
+      mocks.failTable = t;
+      const response = await ask();
+      expect(response.status).toBe(502);
+      expect((await response.json()).error).toBe('chat_unavailable');
+      expect(mocks.generateText).not.toHaveBeenCalled();
+      expect(mocks.rpc).not.toHaveBeenCalledWith('claim_chat_response', expect.anything());
+    },
+  );
+
+  it('answers 502 without claiming or debiting when the history read fails', async () => {
+    mocks.failTable = 'chat_messages';
+    const response = await ask();
+    expect(response.status).toBe(502);
+    expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalledWith('claim_chat_response', expect.anything());
+    expect(mocks.checkDailyBudget).not.toHaveBeenCalled();
+  });
+});
+
+describe('chat model budget', () => {
+  it('does not debit when the page cap refuses the claim', async () => {
+    mocks.used = null;
+    expect(await (await ask()).json()).toMatchObject({ remaining: 0 });
+    expect(mocks.generateText).not.toHaveBeenCalled();
+    expect(mocks.checkDailyBudget).not.toHaveBeenCalled();
+  });
+
+  it('releases the page slot if the daily budget refuses generation', async () => {
+    mocks.checkDailyBudget.mockResolvedValue({
+      allowed: false,
+      degraded: false,
+      remaining: 0,
+      retryAfter: 60,
+    });
+    expect(await (await ask()).json()).toMatchObject({ remaining: 0 });
+    expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual([
+      'enrichment_snapshot',
+      'claim_chat_response',
+      'release_chat_response',
+    ]);
+    expect(mocks.generateText).not.toHaveBeenCalled();
+  });
+
+  it('claims the slot before debiting, then generates', async () => {
+    await ask();
+    expect(mocks.checkDailyBudget).toHaveBeenCalledExactlyOnceWith('chatAnswers', userId, 300);
+    expect(mocks.rpc.mock.invocationCallOrder[1]!).toBeLessThan(
+      mocks.checkDailyBudget.mock.invocationCallOrder[0]!,
+    );
+    expect(mocks.checkDailyBudget.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.generateText.mock.invocationCallOrder[0]!,
+    );
+  });
 });

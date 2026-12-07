@@ -85,13 +85,17 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
         <p>{fallbackPitch}</p>
       </div>
 
-      <div className="text-ink-3 mt-4 flex items-center gap-2 text-[13px]">
+      <div
+        className="text-ink-3 mt-4 flex items-center gap-2 text-[11px] tracking-[0.08em] uppercase"
+        style={{ fontFamily: 'var(--font-space-mono), ui-monospace, monospace' }}
+      >
         <span className="flex items-center gap-1" aria-hidden="true">
           {[0, 1, 2].map((index) => (
             <span
               key={index}
-              className="bg-accent/45 h-1.5 w-1.5 rounded-full"
+              className="h-1.5 w-1.5 rounded-full"
               style={{
+                background: 'var(--signal, var(--color-accent))',
                 animation: 'insignar-pulse 1.4s ease-in-out infinite',
                 animationDelay: `${index * 0.18}s`,
               }}

@@ -1,9 +1,12 @@
+import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
+import { latestRequestStatus, listProspectRequests } from '@/lib/db/requests';
+import { parseContactFormAnswers } from '@/lib/domain/contact-form';
 import { notFound } from 'next/navigation';
 import { eventHasProblems } from '@/lib/capture/chips';
 import { getEvent, getSessionForRep, listEvents, listPlaybookProblems } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
-import { modelFor } from '@/lib/ai/models';
+import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
 
@@ -29,25 +32,57 @@ export default async function EditSessionPage({
   const session = await getSessionForRep(rep.userId, id);
   if (!session) notFound();
 
-  const [event, events, { data: card }, playbookProblems] = await Promise.all([
-    getEvent(rep.userId, session.event_id),
-    listEvents(rep.userId),
-    serviceClient()
-      .from('cards')
-      .select('code')
-      .eq('id', session.card_id)
-      .eq('user_id', rep.userId)
-      .maybeSingle(),
-    // Fetched alongside the rest rather than after: whether it is needed depends on
-    // the event, and a wasted small query costs less than a second round trip.
-    listPlaybookProblems(rep.userId),
-  ]);
+  const [event, events, { data: card }, playbookProblems, requests, requestStatus] =
+    await Promise.all([
+      getEvent(rep.userId, session.event_id),
+      listEvents(rep.userId),
+      serviceClient()
+        .from('cards')
+        .select('code')
+        .eq('id', session.card_id)
+        .eq('user_id', rep.userId)
+        .maybeSingle(),
+      // Fetched alongside the rest rather than after: whether it is needed depends on
+      // the event, and a wasted small query costs less than a second round trip.
+      listPlaybookProblems(rep.userId),
+      listProspectRequests(rep.userId, id).catch(() => []),
+      latestRequestStatus(rep.userId, id),
+    ]);
 
   // No problems on the event (Unsorted, or none set up): offer the rep's playbook problems instead.
   const fallbackProblems = eventHasProblems(event?.niches ?? []) ? [] : playbookProblems;
 
+  const shared = [
+    ...(session.prospect_submitted_email
+      ? [{ label: 'Email', value: session.prospect_submitted_email }]
+      : []),
+    ...(session.prospect_submitted_phone
+      ? [{ label: 'Phone', value: session.prospect_submitted_phone }]
+      : []),
+    ...parseContactFormAnswers(session.prospect_form_answers),
+  ];
   return (
     <div>
+      <ProspectRequestInbox initial={requests} sessionId={id} />
+      {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
+        <p className="text-ink-2 my-3 text-sm">
+          {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}
+          {requestStatus.status === 'done' ? 'completed' : 'withdrawn'}.
+        </p>
+      ) : null}
+      {shared.length ? (
+        <section className="border-line bg-surface my-4 rounded-xl border p-4">
+          <h2 className="text-ink font-semibold">Shared by the prospect</h2>
+          <dl className="mt-2 space-y-2 text-sm wrap-anywhere">
+            {shared.map(({ label, value }, index) => (
+              <div key={index}>
+                <dt className="text-ink-2 font-medium">{label}</dt>
+                <dd className="text-ink whitespace-pre-wrap">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
       <div>
         <DetailsForm
           session={session}
@@ -57,8 +92,8 @@ export default async function EditSessionPage({
           cardCode={card?.code ?? ''}
           events={events.map((e) => ({ id: e.id, name: e.name }))}
           lookupEnabled={Boolean(env.SEARCH_PROVIDER)}
-          scanEnabled={Boolean(env.MODEL_VISION)}
-          aiEnabled={modelFor('chat').id !== 'mock'}
+          scanEnabled={visionModel() !== null}
+          aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
         />
       </div>

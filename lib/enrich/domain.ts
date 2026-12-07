@@ -23,6 +23,8 @@
  * PURE. The fetching is the caller's.
  */
 
+import { isBlockedHost } from '@/lib/capture/card-fields';
+
 /** Consumer mail providers: an address here says nothing about the employer. */
 const FREE_MAIL = new Set([
   'gmail.com',
@@ -81,8 +83,16 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** The employer's domain from a work email, or null for free mail or nonsense. */
 export function domainFromEmail(email: string | null): string | null {
-  const domain = email?.trim().toLowerCase().split('@')[1];
-  if (!domain || !domain.includes('.') || FREE_MAIL.has(domain)) return null;
+  const raw = email?.trim().toLowerCase().split('@')[1];
+  if (!raw || !raw.includes('.')) return null;
+  // An international domain (bücher.de) becomes its punycode form (xn--bcher-kva.de).
+  let domain: string;
+  try {
+    domain = new URL(`https://${raw}`).hostname;
+  } catch {
+    return null;
+  }
+  if (!domain.includes('.') || FREE_MAIL.has(domain) || isBlockedHost(domain)) return null;
   return domain.split('.').every((label) => LABEL.test(label)) ? domain : null;
 }
 
@@ -101,7 +111,7 @@ export function domainFromWebsite(website: string | null): string | null {
     return null;
   }
   host = host.replace(/^www\./, '');
-  if (!host.includes('.') || FREE_MAIL.has(host)) return null;
+  if (!host.includes('.') || FREE_MAIL.has(host) || isBlockedHost(host)) return null;
   return host.split('.').every((label) => LABEL.test(label)) ? host : null;
 }
 

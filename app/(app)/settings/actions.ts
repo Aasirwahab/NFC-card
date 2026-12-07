@@ -1,9 +1,11 @@
 'use server';
 
+import { contactFormSchema } from '@/lib/domain/contact-form';
+
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requireRep } from '@/lib/db/server';
-import { blank, profileSchema } from '@/lib/schemas/profile';
+import { blank, bookingUrlSchema, profileSchema } from '@/lib/schemas/profile';
 import { checkBookingLink } from '@/lib/booking/check';
 import { serviceClient } from '@/lib/db/service';
 
@@ -79,26 +81,49 @@ function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Check the form and try again.';
 }
 
+const settingsProfileSchema = profileSchema.omit({ booking_url: true });
+
 export async function saveProfileAction(
   _previous: SettingsState,
   formData: FormData,
 ): Promise<SettingsState> {
   const rep = await requireRep();
 
-  const parsed = profileSchema.safeParse(Object.fromEntries(formData));
+  const parsed = settingsProfileSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: firstIssue(parsed.error) };
 
-  // A broken calendar on a prospect's page costs the meeting: refuse a link that
-  // does not exist. A timeout or network error does not block saving.
-  if (parsed.data.booking_url && (await checkBookingLink(parsed.data.booking_url)) === 'missing') {
-    return {
-      error: 'That booking link does not open a calendar. Copy it again from Cal.com, then save.',
-    };
+  const db = serviceClient();
+  const submitted = formData.get('booking_url');
+  let bookingUrl: string | null | undefined;
+  if (submitted !== null) {
+    const { data: stored, error } = await db
+      .from('profiles')
+      .select('booking_url')
+      .eq('id', rep.userId)
+      .maybeSingle();
+    if (error) return { error: 'Could not save your profile.' };
+
+    if (submitted !== (stored?.booking_url ?? '')) {
+      const booking = bookingUrlSchema.safeParse(submitted);
+      if (!booking.success) return { error: firstIssue(booking.error) };
+      bookingUrl = booking.data;
+      if (bookingUrl && (await checkBookingLink(bookingUrl)) === 'missing') {
+        return {
+          error:
+            'That booking link does not open a calendar. Copy it again from Cal.com, then save.',
+        };
+      }
+    }
   }
 
-  const { error } = await serviceClient()
-    .from('profiles')
-    .upsert({ id: rep.userId, ...parsed.data }, { onConflict: 'id' });
+  const { error } = await db.from('profiles').upsert(
+    {
+      id: rep.userId,
+      ...parsed.data,
+      ...(bookingUrl !== undefined ? { booking_url: bookingUrl } : {}),
+    },
+    { onConflict: 'id' },
+  );
 
   if (error) return { error: 'Could not save your profile.' };
 
@@ -279,4 +304,29 @@ export async function deletePlaybookAction(formData: FormData): Promise<void> {
     .eq('id', id.data)
     .eq('user_id', rep.userId);
   revalidatePath('/settings');
+}
+
+/** Each rep owns the optional form shown on their prospect note page. */
+export async function saveContactFormAction(
+  _previous: SettingsState,
+  formData: FormData,
+): Promise<SettingsState> {
+  const rep = await requireRep();
+  let config: unknown;
+  try {
+    config = JSON.parse(String(formData.get('contact_form') ?? ''));
+  } catch {
+    return { error: 'Check your contact form and try again.' };
+  }
+  const parsed = contactFormSchema.safeParse(config);
+  if (!parsed.success) return { error: firstIssue(parsed.error) };
+  const { data, error } = await serviceClient()
+    .from('profiles')
+    .update({ contact_form: parsed.data })
+    .eq('id', rep.userId)
+    .select('id');
+  if (error) return { error: 'Could not save your contact form.' };
+  if (!data?.length) return { error: 'Save your name first, then set your contact form.' };
+  revalidatePath('/settings');
+  return { saved: true };
 }

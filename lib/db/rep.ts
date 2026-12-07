@@ -1,4 +1,5 @@
 import 'server-only';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { serviceClient } from './service';
 import type { Row } from './types';
 
@@ -94,6 +95,8 @@ export type SessionListItem = Pick<
   | 'first_viewed_at'
   | 'linkedin_url'
   | 'prospect_email'
+  | 'prospect_submitted_email'
+  | 'prospect_submitted_phone'
 > & {
   /** The card this lead belongs to: its printed code is the handle for the lead. */
   cards: { code: string } | null;
@@ -102,7 +105,7 @@ export type SessionListItem = Pick<
 const SESSION_LIST_COLUMNS =
   'id, event_id, event_sequence_number, colour_tag, prospect_name, prospect_company, ' +
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
-  'linkedin_url, prospect_email, cards(code)';
+  'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
 
 export type SessionFilter = {
   eventId?: string;
@@ -249,7 +252,7 @@ export async function getSetupProgress(userId: string): Promise<SetupProgress> {
   return {
     photo: Boolean(profile?.photo_url),
     business: Boolean(business && business.services.length > 0),
-    booking: Boolean(profile?.booking_url),
+    booking: Boolean(parseBookingUrl(profile?.booking_url)),
     playbook: (playbook ?? 0) > 0,
     tapTested: (tapped ?? 0) > 0,
   };

@@ -1,11 +1,22 @@
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
-import { ChevronRight, UserPlus } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
+import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
+import { contactLinks } from '@/lib/landing/contact-links';
+import { formatEventDate } from '@/lib/landing/meta';
 import { openingLine } from '@/lib/chat/assistant';
-import { midSentence, publicEventName, relevantServices, templatePitch } from '@/lib/domain/pitch';
+import {
+  midSentence,
+  pitchParagraphs,
+  promisesBooking,
+  publicEventName,
+  relevantServices,
+  templatePitch,
+} from '@/lib/domain/pitch';
+import { pitchSourceLabel } from '@/lib/landing/pitch-source';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
 import { Booking } from './booking';
@@ -18,6 +29,13 @@ import { LinkedInConnect } from './linkedin-connect';
 import { RemoveDetails } from './remove-details';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
+import { LeaveDetails } from './leave-details';
+import { SaveContact } from './save-contact';
+import { TrustStrip } from './trust-strip';
+import { ProspectRequest } from './prospect-request';
+import { ReplyAction } from './reply-action';
+import { ContactRow } from './contact-row';
+import { ProspectShowcase } from './showcase';
 
 /**
  * The prospect landing page (spec §16). THIS IS THE PRODUCT — everything else
@@ -43,7 +61,7 @@ export function ProspectView({
   /** The rep's own preview (§14.5): the page as-is, but nothing that spends the prospect's questions. */
   preview?: boolean;
 }) {
-  const { session, rep, business, eventName, view, code, playbook, held } = resolved;
+  const { session, rep, business, eventName, eventDate, view, code, playbook, held } = resolved;
 
   const pitchInput = {
     prospectName: session.prospect_name,
@@ -75,25 +93,41 @@ export function ProspectView({
   const services = relevantServices(business?.services ?? [], [...topics, customTopic ?? '']);
 
   const first = firstName(rep.fullName);
+  const tagline = business?.tagline?.trim() || null;
+  const primaryCta = choosePrimaryCta({
+    hasBooking: Boolean(bookingLink),
+    canReply: !preview && resolved.repliesOpen,
+  });
+  const metaDate = publicEvent ? formatEventDate(eventDate) : null;
+  // LinkedIn and the website already have their own place on this page: only direct contact is added.
+  const directContact = contactLinks({ phone: rep.phone, contactEmail: rep.contactEmail }).filter(
+    (link) => link.kind === 'call' || link.kind === 'email',
+  );
+  const bookText = bookingLink ? bookLabel(bookingLink.calLink, first) : null;
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
   // claim about when it will be ready. Removing details and the privacy links stay.
   if (held) {
     return (
-      <div className={`${styles.surface} ${styles.publicPage}`}>
+      <div className={`${styles.surface} ${styles.publicPage} ${styles.prospectPage}`}>
         <Header rep={rep} business={business} />
         <main className="flex-1">
           {!preview ? <HeldWatcher code={code} /> : null}
           <h1 className={styles.headline}>{first} is preparing this page</h1>
-          <p className={styles.companyLine}>It is not ready to show yet.</p>
+          <p className={styles.companyLine}>
+            It is not ready to show yet. You can save {first}&rsquo;s contact in the meantime.
+          </p>
           <div className={styles.cta}>
-            <SaveContact code={code} repName={first} primary />
+            <StickyAction enabled={!preview}>
+              <SaveContact code={code} repName={first} primary />
+            </StickyAction>
             <div className={styles.quietActions}>
               {linkedin ? (
                 <LinkedInConnect code={code} href={linkedin} repName={first} preview={preview} />
               ) : null}
             </div>
           </div>
+          <TrustStrip first={first} website={business?.website} />
         </main>
         <Footer removeCode={preview ? undefined : code} />
       </div>
@@ -107,7 +141,10 @@ export function ProspectView({
 
       <main className="flex-1">
         {/* Greeting first; everything below it arrives a moment later (see .arrive). */}
-        <h1 className={styles.headline}>
+        <h1
+          className={prospectFirst ? `${styles.headline} ${styles.greeting}` : styles.headline}
+          data-size={prospectFirst ? greetingSize(prospectFirst) : undefined}
+        >
           {prospectFirst
             ? `Hi ${prospectFirst}`
             : lead
@@ -116,9 +153,16 @@ export function ProspectView({
         </h1>
         {/* Only what the system knows: whose card this is, and the place if the rep named one. */}
         <p className={styles.metaLine}>
-          {publicEvent ? `A note from ${first}, after ${publicEvent}` : `A note from ${first}`}
+          <span className={styles.signalDot} aria-hidden="true" />
+          {publicEvent
+            ? metaDate
+              ? `${publicEvent} · ${metaDate}`
+              : `Great meeting you at ${publicEvent}`
+            : `A note from ${first}`}
         </p>
         <div className={styles.arrive}>
+          {/* The rep's own one-line promise, from their business profile. Nothing is made up. */}
+          {tagline ? <p className={styles.outcomeLine}>{tagline}</p> : null}
           {prospectFirst && lead ? (
             <h2 className={styles.topicLine}>About {midSentence(lead)}</h2>
           ) : null}
@@ -134,16 +178,32 @@ export function ProspectView({
           ) : null}
         </div>
 
+        <div className={styles.rule} aria-hidden="true" />
+
         <section
           className={styles.pitchSection}
           aria-label={`A note from ${firstName(rep.fullName)}`}
         >
+          {/* Where the note came from. Never the typed text, only whether there was any. */}
+          {view.state === 'completed' || view.state === 'crafting' || view.state === 'failed' ? (
+            <p className={styles.sourceCaption}>
+              {pitchSourceLabel({ problems: topics, customProblems: customTopic })}
+            </p>
+          ) : null}
           {view.state === 'completed' ? (
-            <Pitch text={view.pitch} />
+            <>
+              <Pitch text={view.pitch} signer={rep.fullName} />
+              {!bookingLink && promisesBooking(view.pitch) ? (
+                <p className="text-ink-2 mt-3 text-[13px]">
+                  Booking isn&rsquo;t set up yet. Save {first}&rsquo;s contact or share your details
+                  below.
+                </p>
+              ) : null}
+            </>
           ) : view.state === 'crafting' ? (
             <Crafting code={code} fallbackPitch={fallbackPitch} />
           ) : view.state === 'failed' ? (
-            <Pitch text={fallbackPitch} />
+            <Pitch text={fallbackPitch} signer={rep.fullName} />
           ) : (
             <PendingBody
               eventName={publicEvent}
@@ -154,44 +214,43 @@ export function ProspectView({
         </section>
 
         <section className={styles.cta}>
-          {bookingLink ? (
+          {primaryCta === 'book' && bookingLink && bookText ? (
             <Booking
               code={code}
               sessionId={session.id}
               prospectName={session.prospect_name}
               link={bookingLink}
-              repName={first}
+              label={bookText}
               preview={preview}
             />
-          ) : linkedin ? (
-            // No calendar: LinkedIn is the one action, kept in thumb reach while reading.
-            <StickyAction enabled={!preview}>
-              <LinkedInConnect
-                code={code}
-                href={linkedin}
-                repName={first}
-                preview={Boolean(preview)}
-                primary
-              />
+          ) : primaryCta === 'reply' ? (
+            // No calendar: the rep replying personally is the one action, docked in thumb reach.
+            <StickyAction>
+              <ReplyAction first={first} />
             </StickyAction>
           ) : (
             <StickyAction enabled={!preview}>
+              <SaveContact code={code} repName={first} primary />
+            </StickyAction>
+          )}
+          {primaryCta === 'book' && !preview && resolved.repliesOpen ? (
+            <ReplyAction first={first} quiet />
+          ) : null}
+          {/* Quiet alternatives: one main action, these never compete with it. */}
+          <div className={styles.quietActions}>
+            {primaryCta !== 'save' ? (
               <SaveContact
                 code={code}
                 repName={first}
-                primary
-                label={
-                  lead
-                    ? `Save ${first}’s contact to follow up about ${midSentence(lead)}`
+                preview={preview}
+                bookLabel={
+                  offerBookAfterSave({ hasBooking: Boolean(bookingLink) })
+                    ? (bookText ?? undefined)
                     : undefined
                 }
               />
-            </StickyAction>
-          )}
-          {/* Quiet alternatives: one main action, these never compete with it. */}
-          <div className={styles.quietActions}>
-            {bookingLink || linkedin ? <SaveContact code={code} repName={first} /> : null}
-            {bookingLink && linkedin ? (
+            ) : null}
+            {linkedin ? (
               <LinkedInConnect
                 code={code}
                 href={linkedin}
@@ -200,15 +259,30 @@ export function ProspectView({
               />
             ) : null}
           </div>
+          <ContactRow links={directContact} />
         </section>
+        <TrustStrip first={first} website={business?.website} />
 
         {playbook && view.state !== 'pending' ? (
           <PlaybookBlock playbook={playbook} repName={first} />
         ) : null}
 
+        {/* Optional: whatever the rep added in Settings; renders nothing when empty. */}
+        <ProspectShowcase showcase={resolved.showcase} />
+
         {business && services.length > 0 && view.state !== 'crafting' ? (
           <SolutionPoints services={services} companyName={business.companyName} />
         ) : null}
+
+        {!preview && rep.contactForm.enabled ? (
+          <LeaveDetails
+            code={code}
+            first={first}
+            config={rep.contactForm}
+            canEdit={!resolved.screenQr}
+          />
+        ) : null}
+        {!preview ? <ProspectRequest code={code} first={first} /> : null}
 
         <div className={styles.chatRegion}>
           <ChatWidget
@@ -273,6 +347,12 @@ function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] || fullName;
 }
 
+/** The big greeting shrinks for long names so it never runs off a phone. */
+function greetingSize(name: string): 'l' | 'm' | 's' {
+  const length = `Hi ${name}`.length;
+  return length <= 7 ? 'l' : length <= 10 ? 'm' : 's';
+}
+
 function initials(fullName: string): string {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   const first = parts[0]?.[0] ?? '?';
@@ -328,17 +408,12 @@ export function Header({
   );
 }
 
-function Pitch({ text }: { text: string }) {
-  const paragraphs = text
-    .split(/\n{2,}/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
+function Pitch({ text, signer }: { text: string; signer: string }) {
   // Two short paragraphs are enough to read at a glance; the rest opens on tap.
   // A trailing sign-off ("— Sam") stays visible.
-  const signOff = paragraphs.length > 1 && /^[—–-]\s/.test(paragraphs[paragraphs.length - 1]!);
-  const tail = signOff ? paragraphs.pop() : null;
-  const shown = paragraphs.slice(0, 2);
-  const rest = paragraphs.slice(2);
+  const { body, signOff } = pitchParagraphs(text, signer);
+  const shown = body.slice(0, 2);
+  const rest = body.slice(2);
   return (
     <div className={`${styles.pitch} ${styles.arrive}`}>
       {shown.map((paragraph, index) => (
@@ -352,7 +427,12 @@ function Pitch({ text }: { text: string }) {
           ))}
         </details>
       ) : null}
-      {tail ? <p>{tail}</p> : null}
+      {signOff ? (
+        // The rep's first name as a handwritten signature; the text stays real text.
+        <p className={styles.signOff}>
+          <span className={styles.signature}>{firstName(signer)}</span>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -377,7 +457,7 @@ function PendingBody({
       <p>
         {hasBooking
           ? 'If you want to pick up where we left off, choose a time below to talk it through.'
-          : 'If you want to pick up where we left off, save my contact below and get in touch.'}
+          : 'If you want to pick up where we left off, reply below or save my contact.'}
       </p>
     </div>
   );
@@ -404,37 +484,6 @@ function SolutionPoints({ services, companyName }: { services: string[]; company
         ))}
       </ul>
     </details>
-  );
-}
-
-/**
- * "Save the rep's contact" (Phase 5). A plain link to a vCard, which both iOS
- * and Android open straight into "Add contact". It is a real, working button —
- * the rule for this page is that nothing on it pretends to work.
- */
-export function SaveContact({
-  code,
-  repName,
-  compact = false,
-  primary = false,
-  label,
-}: {
-  code: string;
-  repName: string;
-  compact?: boolean;
-  primary?: boolean;
-  /** Overrides the default text, e.g. to name the topic on the page's one main action. */
-  label?: string;
-}) {
-  return (
-    <a
-      id="page-action-save-contact"
-      href={`/c/${code}/contact`}
-      className={primary ? styles.primaryAction : compact ? styles.compactSave : styles.saveContact}
-    >
-      <UserPlus className="h-4 w-4" aria-hidden="true" />
-      {label ?? (compact ? 'Save contact' : <>Save {repName}&rsquo;s contact</>)}
-    </a>
   );
 }
 

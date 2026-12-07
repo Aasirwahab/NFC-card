@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
-import { modelFor, pitchUsesMock } from '@/lib/ai/models';
+import { spendDailyBudget } from '@/lib/security/budget';
+import { chatUsesMock, modelFor } from '@/lib/ai/models';
 import { serviceClient } from '@/lib/db/service';
 import { draftPlaybook } from '@/lib/playbook/draft';
 import { checkRateLimit } from '@/lib/security/rate-limit';
@@ -11,10 +12,13 @@ const bodySchema = z.object({ problem: z.string().trim().min(2).max(200) });
 export const POST = withRep(async (rep, request) => {
   const parsed = bodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
-  if (pitchUsesMock()) return fail('model_not_configured', 501);
+  if (chatUsesMock()) return fail('model_not_configured', 501);
 
   const limit = await checkRateLimit('lookup', rep.userId);
   if (!limit.allowed) return fail('rate_limited', 429);
+
+  const over = await spendDailyBudget(rep.userId, 'playbookDraft');
+  if (over) return over;
 
   const db = serviceClient();
   const [{ data: business }, { data: knowledge }] = await Promise.all([

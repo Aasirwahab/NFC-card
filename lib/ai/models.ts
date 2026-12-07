@@ -64,6 +64,11 @@ export function pitchUsesMock(): boolean {
   return idFor('pitch') === 'mock';
 }
 
+/** True when the chat model (note reading, playbook drafting) is the offline mock. */
+export function chatUsesMock(): boolean {
+  return idFor('chat') === 'mock';
+}
+
 /** The card-reading model, or null when card scanning is not configured. */
 export function visionModel(): ResolvedModel | null {
   const id = env.MODEL_VISION;

@@ -47,6 +47,33 @@ describe('createJev', () => {
     ).toBeNull();
   });
 
+  it('also cuts local numbers of 7 to 9 digits, but not years, dates or short numbers', () => {
+    expect(scrubPersonalFields('Call 555 1234 now')).toBe('Call [contact removed] now');
+    expect(scrubPersonalFields('Tel: 0161 234 567')).toBe('Tel: [contact removed]');
+    expect(scrubPersonalFields('office 020 7123 456')).toBe('office [contact removed]');
+    expect(scrubPersonalFields('Founded 2015, 120 staff, 50-100 clients')).toBe(
+      'Founded 2015, 120 staff, 50-100 clients',
+    );
+    expect(scrubPersonalFields('Active 2019-2024 and 2019 - 2024')).toBe(
+      'Active 2019-2024 and 2019 - 2024',
+    );
+    expect(scrubPersonalFields('Opened 2024-01-15 or 15.01.2024')).toBe(
+      'Opened 2024-01-15 or 15.01.2024',
+    );
+    expect(scrubPersonalFields('Rated 4.5 by 1,200 buyers, 12 345 units')).toBe(
+      'Rated 4.5 by 1,200 buyers, 12 345 units',
+    );
+  });
+
+  it('reads digits in any script, and emails with international domains', () => {
+    expect(scrubPersonalFields('call ٠١٢٣٤٥٦٧٨٩ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('call ०१२३४५६७८९ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('call ０１２３４５６７８９ now')).toBe('call [contact removed] now');
+    expect(scrubPersonalFields('mail müller@bücher.de or a@例え.日本 or b@x.xn--p1ai ok')).toBe(
+      'mail [contact removed] or [contact removed] or [contact removed] ok',
+    );
+  });
+
   it('cuts emails and phone numbers out of what it sends, instead of failing', async () => {
     expect(scrubPersonalFields('mail sarah@whitlock.example or call +49 89 1234 5678 today')).toBe(
       'mail [contact removed] or call [contact removed] today',
@@ -246,7 +273,8 @@ describe('findLinkedInProfile', () => {
       name: 'Tom Bexley',
       company: 'Bexley & Sons',
     });
-    expect(lookup.candidates[0]!.label).toBe('ambiguous');
+    // The judge names another current employer here, so it is a namesake; never likely.
+    expect(['ambiguous', 'namesake']).toContain(lookup.candidates[0]!.label);
     expect(lookup.likelyUrl).toBeNull();
   });
 

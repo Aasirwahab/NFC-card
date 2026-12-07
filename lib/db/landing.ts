@@ -1,9 +1,19 @@
 import 'server-only';
+import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
-import { heldForReview, viewForSession, type ProspectView } from '@/lib/domain/render-state';
+import {
+  isHeld,
+  isUnverifiedSticker,
+  viewForSession,
+  type ProspectView,
+} from '@/lib/domain/render-state';
 import type { ContactCard } from '@/lib/domain/vcard';
 import { publicEventName, templatePitch } from '@/lib/domain/pitch';
+import { publicWebsiteHref } from '@/lib/domain/public-profile';
+import { mayOpenCard } from '@/lib/cards/screen-access';
 import { parseBookingUrl } from '@/lib/booking/link';
+import { DbReadError, readMany, readOne } from '@/lib/db/read';
+import { loadShowcase, type Showcase } from './showcase';
 import { serviceClient } from './service';
 import type { Row } from './types';
 
@@ -49,6 +59,8 @@ const PROSPECT_SESSION_COLUMNS = [
   'pitch_approved_revision',
   'first_viewed_at',
   'chat_response_count',
+  'registered_at',
+  'followup_outcome',
 ].join(', ');
 
 export type ProspectSession = Pick<
@@ -68,6 +80,8 @@ export type ProspectSession = Pick<
   | 'pitch_approved_revision'
   | 'first_viewed_at'
   | 'chat_response_count'
+  | 'registered_at'
+  | 'followup_outcome'
 >;
 
 /** What the rep view needs: enough to say "Card 3 — Blue, Tom at BuildRite". */
@@ -96,8 +110,14 @@ export type RepProfile = {
   bookingUrl: string | null;
   /** The rep's own LinkedIn profile, from Setup. */
   linkedinUrl: string | null;
+  /** Direct contact, shown only when set and valid (see lib/landing/contact-links). */
+  phone: string | null;
+  contactEmail: string | null;
+  /** IANA zone the rep works in; used to show "we met at HH:MM". */
+  timezone: string;
   /** The rep reviews each pitch before a prospect sees it (Setup). */
   reviewBeforeLive: boolean;
+  contactForm: ContactForm;
 };
 
 export type BusinessProfile = {
@@ -109,7 +129,8 @@ export type BusinessProfile = {
 };
 
 export type Resolved =
-  | { audience: 'missing' }
+  /** `otherBrowser`: a live Phone Card session whose binding cookie this browser lacks. */
+  | { audience: 'missing'; otherBrowser?: true }
   /**
    * The database could not be reached. Distinct from 'missing' on purpose: a
    * genuine miss tells the visitor the card is not active, and saying that
@@ -132,11 +153,23 @@ export type Resolved =
       code: string;
       /** The card's owner, so a first tap can be filed under their account. */
       ownerId: string;
+      cardId: string;
+      /**
+       * Written but not yet checked (T-028). The portfolio shows, but nothing is
+       * recorded and nothing is claimed: no tap, no session, no chat. Details a
+       * visitor shares are stored as a lead for the owner, marked unverified.
+       */
+      unverified: boolean;
+      screenQr?: true;
       cardStatus: Row<'cards'>['status'];
       /** A live session with no details yet: the tap counts, the page stays the portfolio. */
       sessionId: string | null;
+      /** Where and when the rep met this prospect, when a live session names it. */
+      met?: { eventName: string | null; registeredAt: string | null } | null;
       rep: RepProfile;
       business: BusinessProfile | null;
+      /** The rep's optional showcase; empty means the section stays hidden. */
+      showcase: Showcase;
     }
   | {
       audience: 'rep';
@@ -148,14 +181,20 @@ export type Resolved =
       audience: 'prospect';
       code: string;
       session: ProspectSession;
+      screenQr?: true;
       view: ProspectView;
       /** Held for the rep's review: nothing of the pitch may leave (page, email). */
       held: boolean;
       rep: RepProfile;
       business: BusinessProfile | null;
+      showcase: Showcase;
       eventName: string | null;
+      /** events.event_date (YYYY-MM-DD), when the rep set one. */
+      eventDate: string | null;
       /** The rep's own playbook entry for the problem raised, if they wrote one. */
       playbook: Playbook | null;
+      /** A follow-up request would be accepted now (not booked, closed or expired). */
+      repliesOpen: boolean;
     };
 
 export type Playbook = { why: string | null; checks: string[]; resourceUrl: string | null };
@@ -167,11 +206,23 @@ export type { ProspectView };
  * @param repId   the signed-in rep's user id, or null for an anonymous visitor
  */
 export async function resolveCode(code: string, repId: string | null): Promise<Resolved> {
+  try {
+    return await lookupCode(code, repId);
+  } catch (error) {
+    // A read that failed is not a card that is missing: show the page's normal
+    // temporary-error state rather than "not found", and let the visitor retry.
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'resolve_code_unavailable', error: error.message }));
+    return { audience: 'unavailable' };
+  }
+}
+
+async function lookupCode(code: string, repId: string | null): Promise<Resolved> {
   const db = serviceClient();
 
   const { data: card, error: cardError } = await db
     .from('cards')
-    .select('id, user_id, status, written_at, verified_at')
+    .select('id, user_id, status, written_at, verified_at, screen_issued_at')
     .eq('code', code)
     .maybeSingle();
 
@@ -183,10 +234,26 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
   }
 
   // A sticker that has been written but not yet checked is still on the desk.
-  // Whoever taps it (a staff phone that is not signed in, say) must not claim the
-  // card or file a lead, so it shows the neutral page and records nothing.
-  if (card && card.status === 'available' && card.written_at && !card.verified_at) {
-    return { audience: 'unavailable' };
+  // Whoever taps it sees the owner's portfolio (T-028), but must not claim the card
+  // or file a tap: no session, no view, nothing recorded. Chat, status and click
+  // counts stay off (see pageGate). The signed-in owner of an unchecked sticker keeps
+  // the neutral page, as before.
+  if (card && !card.screen_issued_at && isUnverifiedSticker(card)) {
+    if (decideAudience(card, repId) === 'rep') return { audience: 'unavailable' };
+    const face = await repFace(card.user_id);
+    return face
+      ? {
+          audience: 'owner',
+          code,
+          ownerId: card.user_id,
+          cardId: card.id,
+          unverified: true,
+          cardStatus: card.status,
+          sessionId: null,
+          met: null,
+          ...face,
+        }
+      : { audience: 'unavailable' };
   }
 
   // The audience is decided before the session is read, so each audience costs
@@ -204,23 +271,33 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
 
   // ------------------------------------------------------------- the rep
   if (audience === 'rep') {
-    const { data: repSession } = await db
-      .from('sessions')
-      .select(REP_SESSION_COLUMNS)
-      .eq('card_id', card.id)
-      .eq('status', 'active')
-      .maybeSingle<RepSession>();
+    const repSession = readOne(
+      'rep session read',
+      await db
+        .from('sessions')
+        .select(REP_SESSION_COLUMNS)
+        .eq('card_id', card.id)
+        .eq('status', 'active')
+        .maybeSingle<RepSession>(),
+    );
 
+    if (card.screen_issued_at && !repSession) return { audience: 'missing' };
     return { audience: 'rep', code, cardStatus: card.status, session: repSession ?? null };
   }
 
   // -------------------------------------------------------- the prospect
-  const { data: session } = await db
-    .from('sessions')
-    .select(PROSPECT_SESSION_COLUMNS)
-    .eq('card_id', card.id)
-    .eq('status', 'active')
-    .maybeSingle<ProspectSession>();
+  const session = readOne(
+    'prospect session read',
+    await db
+      .from('sessions')
+      .select(PROSPECT_SESSION_COLUMNS)
+      .eq('card_id', card.id)
+      .eq('status', 'active')
+      .maybeSingle<ProspectSession>(),
+  );
+
+  if (!(await mayOpenCard(card, code, session)))
+    return session ? { audience: 'missing', otherBrowser: true } : { audience: 'missing' };
 
   // A known card with no live session is the rep's own business card (2026-09-25
   // review). This deliberately relaxes §22.2's "byte-identical to an unknown
@@ -238,8 +315,12 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
           audience: 'owner',
           code,
           ownerId: card.user_id,
+          cardId: card.id,
+          unverified: false,
+          ...(card.screen_issued_at ? { screenQr: true as const } : {}),
           cardStatus: card.status,
           sessionId: session?.id ?? null,
+          met: session ? await metAt(session) : null,
           ...face,
         }
       : // A real card whose owner has no profile yet. Not a miss: a prospect must not
@@ -247,10 +328,83 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
         { audience: 'unavailable' };
   }
 
-  return prospectView(code, session);
+  const resolved = await prospectView(code, session);
+  if (card.screen_issued_at && resolved.audience === 'prospect') resolved.screenQr = true;
+  return resolved;
+}
+
+/**
+ * Whether the prospect page would show this card's FULL page right now, for the
+ * routes that hang off the page (chat, clicks, status, removal). It applies the
+ * same predicates `resolveCode` does, so they cannot drift:
+ *
+ *   missing ...... no card (a plain miss for the caller)
+ *   unverified ... written but not checked: the owner's portfolio
+ *   no_session ... a card with no live prospect: the rep's portfolio
+ *   no_details ... a live session with no details yet: the portfolio
+ *   unavailable .. a failed read, or the rep has no profile: never a miss
+ *   held ......... holding page while the rep reviews
+ *   ready ........ the brief itself
+ */
+export type PageGate =
+  | { kind: 'missing' | 'unverified' | 'no_session' | 'unavailable' }
+  | { kind: 'no_details'; session: ProspectSession; screenQr: boolean }
+  | { kind: 'held' | 'ready'; session: ProspectSession };
+
+export async function pageGate(code: string): Promise<PageGate> {
+  try {
+    return await readGate(code);
+  } catch (error) {
+    // A failed read is never a miss and never "ready": callers must not charge the
+    // miss limiter, fall back to a default, or act on a half-read page.
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'page_gate_unavailable', error: error.message }));
+    return { kind: 'unavailable' };
+  }
+}
+
+async function readGate(code: string): Promise<PageGate> {
+  const db = serviceClient();
+
+  const card = readOne(
+    'gate card read',
+    await db
+      .from('cards')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
+      .eq('code', code)
+      .maybeSingle(),
+  );
+  if (!card) return { kind: 'missing' };
+  if (!card.screen_issued_at && isUnverifiedSticker(card)) return { kind: 'unverified' };
+
+  const session = readOne(
+    'gate session read',
+    await db
+      .from('sessions')
+      .select(PROSPECT_SESSION_COLUMNS)
+      .eq('card_id', card.id)
+      .eq('status', 'active')
+      .maybeSingle<ProspectSession>(),
+  );
+  if (!(await mayOpenCard(card, code, session))) return { kind: 'missing' };
+  if (!session) return { kind: 'no_session' };
+  if (!session.details_completed_at)
+    return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
+
+  const profile = readOne(
+    'gate profile read',
+    await db.from('profiles').select('review_before_live').eq('id', session.user_id).maybeSingle(),
+  );
+  if (!profile) return { kind: 'unavailable' };
+
+  return isHeld(profile.review_before_live, session)
+    ? { kind: 'held', session }
+    : { kind: 'ready', session };
 }
 
 export type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
+
+const REPLY_CLOSING_BOOKING_STATUSES = ['confirmed', 'rescheduled'];
 
 /**
  * Everything around the session that the prospect page shows. Shared by the real
@@ -264,18 +418,25 @@ async function prospectView(
 ): Promise<ProspectResolved | { audience: 'unavailable' }> {
   const db = serviceClient();
 
-  const [face, { data: event }, playbook] = await Promise.all([
+  const [face, eventRes, playbook, bookedRes] = await Promise.all([
     repFace(session.user_id),
-    db.from('events').select('name').eq('id', session.event_id).maybeSingle(),
+    db.from('events').select('name, event_date').eq('id', session.event_id).maybeSingle(),
     playbookFor(session.user_id, session.problems ?? []),
+    db
+      .from('bookings')
+      .select('status')
+      .eq('session_id', session.id)
+      .in('status', REPLY_CLOSING_BOOKING_STATUSES)
+      .limit(1),
   ]);
+
+  const event = readOne('prospect event read', eventRes);
 
   // Without a profile there is no rep name to sign the page with. Rather than
   // render something broken, treat it as a miss.
   if (!face) return { audience: 'unavailable' };
 
-  const held =
-    !forRep && !session.rep_pitch?.trim() && heldForReview(face.rep.reviewBeforeLive, session);
+  const held = !forRep && isHeld(face.rep.reviewBeforeLive, session);
 
   return {
     audience: 'prospect',
@@ -285,8 +446,40 @@ async function prospectView(
     view: viewForSession(session, held),
     ...face,
     eventName: publicEventName(event?.name),
+    eventDate: event?.event_date ?? null,
     playbook,
+    repliesOpen: repliesOpen(session, bookedRes),
   };
+}
+
+/**
+ * Mirrors replace_prospect_request's gates, so "Reply to" is never a dead button.
+ * Any read error closes replies: Save contact is always safe.
+ */
+export function repliesOpen(
+  session: Pick<ProspectSession, 'details_completed_at' | 'first_viewed_at' | 'followup_outcome'>,
+  booked: { data?: { status: string }[] | null; error?: unknown },
+  now = Date.now(),
+): boolean {
+  if (booked.error) return false;
+  if (['dropped', 'replied'].includes(session.followup_outcome ?? '')) return false;
+  if ((booked.data ?? []).some((b) => REPLY_CLOSING_BOOKING_STATUSES.includes(b.status)))
+    return false;
+  if (session.details_completed_at) return true;
+  // The first real tap is recorded after render, so its reply action can already show.
+  const firstView = session.first_viewed_at ? Date.parse(session.first_viewed_at) : null;
+  return firstView === null || now - firstView < 24 * 60 * 60 * 1000;
+}
+
+/** The event and time a live session was registered at, for the portfolio's caption. */
+async function metAt(
+  session: Pick<ProspectSession, 'event_id' | 'registered_at'>,
+): Promise<{ eventName: string | null; registeredAt: string | null }> {
+  const event = readOne(
+    'portfolio event read',
+    await serviceClient().from('events').select('name').eq('id', session.event_id).maybeSingle(),
+  );
+  return { eventName: publicEventName(event?.name), registeredAt: session.registered_at ?? null };
 }
 
 /**
@@ -298,13 +491,16 @@ async function playbookFor(userId: string, problems: string[]): Promise<Playbook
   const wanted = problems.map((p) => p.trim().toLowerCase()).filter(Boolean);
   if (wanted.length === 0) return null;
 
-  const { data } = await serviceClient()
-    .from('playbook_entries')
-    .select('problem, why, checks, resource_url')
-    .eq('user_id', userId);
+  const data = readMany(
+    'playbook read',
+    await serviceClient()
+      .from('playbook_entries')
+      .select('problem, why, checks, resource_url')
+      .eq('user_id', userId),
+  );
 
   for (const problem of wanted) {
-    const hit = (data ?? []).find((e) => e.problem.trim().toLowerCase() === problem);
+    const hit = data.find((e) => e.problem.trim().toLowerCase() === problem);
     if (hit && (hit.why || hit.checks.length > 0 || hit.resource_url)) {
       return { why: hit.why, checks: hit.checks, resourceUrl: hit.resource_url };
     }
@@ -315,13 +511,15 @@ async function playbookFor(userId: string, problems: string[]): Promise<Playbook
 /** The rep's public face: what any page on their card may show about them. */
 async function repFace(
   userId: string,
-): Promise<{ rep: RepProfile; business: BusinessProfile | null } | null> {
+): Promise<{ rep: RepProfile; business: BusinessProfile | null; showcase: Showcase } | null> {
   const db = serviceClient();
 
-  const [{ data: profile }, { data: business }] = await Promise.all([
+  const [profileRes, businessRes, showcase] = await Promise.all([
     db
       .from('profiles')
-      .select('full_name, title, photo_url, booking_url, linkedin_url, review_before_live')
+      .select(
+        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone',
+      )
       .eq('id', userId)
       .maybeSingle(),
     db
@@ -329,7 +527,20 @@ async function repFace(
       .select('company_name, tagline, logo_url, services, website')
       .eq('user_id', userId)
       .maybeSingle(),
+    // The showcase is optional garnish: if it cannot be read, the page still opens
+    // without it rather than turning into "unavailable".
+    loadShowcase(userId).catch((error: unknown): Showcase => {
+      console.error(
+        JSON.stringify({
+          event: 'showcase_unavailable',
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return { items: [], quote: null };
+    }),
   ]);
+  const profile = readOne('rep profile read', profileRes);
+  const business = readOne('rep business read', businessRes);
 
   if (!profile) return null;
 
@@ -340,7 +551,11 @@ async function repFace(
       photoUrl: profile.photo_url,
       bookingUrl: profile.booking_url,
       linkedinUrl: profile.linkedin_url,
+      phone: profile.phone ?? null,
+      contactEmail: profile.contact_email ?? null,
+      timezone: profile.timezone ?? 'UTC',
       reviewBeforeLive: profile.review_before_live,
+      contactForm: parseContactForm(profile.contact_form),
     },
     business: business
       ? {
@@ -351,6 +566,7 @@ async function repFace(
           website: business.website,
         }
       : null,
+    showcase,
   };
 }
 
@@ -367,22 +583,28 @@ export async function previewForRep(
 ): Promise<ProspectResolved | null> {
   const db = serviceClient();
 
-  const { data: session } = await db
-    .from('sessions')
-    .select(`${PROSPECT_SESSION_COLUMNS}, card_id`)
-    .eq('id', sessionId)
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .maybeSingle<ProspectSession & { card_id: string }>();
+  const session = readOne(
+    'preview session read',
+    await db
+      .from('sessions')
+      .select(`${PROSPECT_SESSION_COLUMNS}, card_id`)
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .maybeSingle<ProspectSession & { card_id: string }>(),
+  );
 
   if (!session) return null;
 
-  const { data: card } = await db
-    .from('cards')
-    .select('code')
-    .eq('id', session.card_id)
-    .eq('user_id', userId)
-    .maybeSingle();
+  const card = readOne(
+    'preview card read',
+    await db
+      .from('cards')
+      .select('code')
+      .eq('id', session.card_id)
+      .eq('user_id', userId)
+      .maybeSingle(),
+  );
 
   if (!card) return null;
 
@@ -394,29 +616,43 @@ export async function previewForRep(
  * The rep behind a card, for "Save the rep's contact". Only the REP's own details
  * are read — the vCard route never touches the prospect's (§ Phase 5).
  *
- * Same visibility as the page: a card with no live session is a miss.
+ * Same visibility as the page: an unverified (written, not checked) sticker shows the
+ * owner's portfolio, which offers Save contact, so it serves the owner's contact too
+ * without reading a session or adding an event note. A verified card with no live
+ * session also serves the rep's contact without the event note.
  */
 export async function contactForCode(code: string): Promise<ContactCard | null> {
   const db = serviceClient();
 
-  const { data: card } = await db
-    .from('cards')
-    .select('id, user_id')
-    .eq('code', code)
-    .maybeSingle();
+  const card = readOne(
+    'contact card read',
+    await db
+      .from('cards')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
+      .eq('code', code)
+      .maybeSingle(),
+  );
   if (!card) return null;
-
-  const { data: live } = await db
-    .from('sessions')
-    .select('user_id, event_id')
-    .eq('card_id', card.id)
-    .eq('status', 'active')
-    .maybeSingle();
+  // A written-but-unverified sticker has no live prospect to speak of: the contact is
+  // the owner's own, with no session or event read at all.
+  const live =
+    !card.screen_issued_at && isUnverifiedSticker(card)
+      ? null
+      : readOne(
+          'contact session read',
+          await db
+            .from('sessions')
+            .select('id, user_id, event_id')
+            .eq('card_id', card.id)
+            .eq('status', 'active')
+            .maybeSingle(),
+        );
+  if (!(await mayOpenCard(card, code, live))) return null;
   // No live prospect: the card is the rep's own business card, so the contact
   // is still theirs — just without "Met at {event}".
   const session = live ?? { user_id: card.user_id, event_id: null };
 
-  const [{ data: profile }, { data: business }, { data: event }] = await Promise.all([
+  const [profileRes, businessRes, eventRes] = await Promise.all([
     db
       .from('profiles')
       .select('full_name, title, phone, contact_email, linkedin_url')
@@ -429,8 +665,11 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
       .maybeSingle(),
     session.event_id
       ? db.from('events').select('name').eq('id', session.event_id).maybeSingle()
-      : Promise.resolve({ data: null }),
+      : Promise.resolve({ data: null, error: null }),
   ]);
+  const profile = readOne('contact profile read', profileRes);
+  const business = readOne('contact business read', businessRes);
+  const event = readOne('contact event read', eventRes);
   if (!profile) return null;
 
   return {
@@ -440,7 +679,7 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     phone: profile.phone,
     email: profile.contact_email,
     linkedinUrl: profile.linkedin_url,
-    website: business?.website ?? null,
+    website: publicWebsiteHref(business?.website),
     note: publicEventName(event?.name) ? `Met at ${publicEventName(event?.name)}` : null,
   };
 }

@@ -1,5 +1,5 @@
 import type { JevClient } from '@/lib/jev/client';
-import type { SearchFn } from '@/lib/search/types';
+import { SearchUnavailableError, type SearchFn } from '@/lib/search/types';
 
 /**
  * "Which LinkedIn profile is theirs?" Search-result text only: we NEVER load
@@ -60,20 +60,25 @@ const ALIASES: readonly (readonly string[])[] = [
 ];
 
 export function normaliseName(text: string): string[] {
-  return text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z\s'-]/g, ' ')
-    .split(/\s+/)
-    .map((t) => t.replace(/^['-]+|['-]+$/g, ''))
-    .filter(
-      (t) =>
-        t.length > 0 &&
-        !['mr', 'mrs', 'ms', 'dr', 'prof', 'sir', 'mba', 'cfa', 'frics', 'mrics', 'phd'].includes(
-          t,
-        ),
-    );
+  return (
+    text
+      .normalize('NFD')
+      // Accents are dropped from LATIN letters only (José = Jose); Cyrillic ё stays apart from е.
+      .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+      .toLowerCase()
+      // Any script's letters AND its marks survive (Мария, محمد, अमीत vs अमित stay distinct);
+      // only Latin accents were dropped above.
+      .replace(/[^\p{L}\p{M}\s'-]/gu, ' ')
+      .split(/\s+/)
+      .map((t) => t.replace(/^['-]+|['-]+$/g, ''))
+      .filter(
+        (t) =>
+          t.length > 0 &&
+          !['mr', 'mrs', 'ms', 'dr', 'prof', 'sir', 'mba', 'cfa', 'frics', 'mrics', 'phd'].includes(
+            t,
+          ),
+      )
+  );
 }
 
 /** True when a and b differ by at most one inserted, dropped or changed letter. */
@@ -107,7 +112,17 @@ export function nameRelation(typed: string, candidateName: string): NameRelation
   // Only a first name typed (with the company): a matching first name is at most "close",
   // so it can be suggested but never becomes "Likely" on its own.
   if (t.length === 1) return sameFirst(tFirst, cFirst) === 'different' ? 'different' : 'close';
-  if (tLast !== cLast) return 'different';
+  // A romanised name written the other way round (Wang Xiaoming / Xiaoming Wang): the same two
+  // words, but family and given name swapped can also be two different people, so at most "close".
+  if (t.length === 2 && c.length === 2 && tFirst === cLast && tLast === cFirst) return 'close';
+  if (tLast !== cLast) {
+    // Compound surnames: "María García López" typed, "Maria Garcia" on the profile (or the
+    // reverse). The shared token may just as well be a MIDDLE name ("John James Smith" vs
+    // "John James"), so this is at most "close": suggested, never "Likely" on its own.
+    const compound = t.slice(1).includes(cLast) || c.slice(1).includes(tLast);
+    if (!compound) return 'different';
+    return sameFirst(tFirst, cFirst) === 'different' ? 'different' : 'close';
+  }
   return sameFirst(tFirst, cFirst);
 }
 
@@ -117,6 +132,7 @@ export function nameRelation(typed: string, candidateName: string): NameRelation
 export function profileUrl(raw: string): string | null {
   try {
     const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
     if (!/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
     const m = u.pathname.match(/^\/in\/([^/?#]+)/i);
     return m ? `https://www.linkedin.com/in/${m[1]}` : null;
@@ -132,7 +148,33 @@ export function splitHeadline(title: string): { name: string; rest: string } {
   return { name: (first ?? '').trim(), rest: rest.join(' - ').trim() };
 }
 
+/** Shown to the rep. */
 const MAX_CANDIDATES = 5;
+/** Scored before cutting to MAX_CANDIDATES, so the right person ranked 6th by the search is not lost. */
+const POOL = 15;
+/** Per search wave; two waves stay well inside the route's 30s. A cut-off wave never yields "Likely". */
+const WAVE_MS = 12_000;
+
+type Settled<T> = PromiseSettledResult<T> | { status: 'timeout' };
+
+/** The promise's outcome, or "timeout" if it has not settled within ms. */
+async function settleWithin<T>(pending: Promise<T>, ms: number): Promise<Settled<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<Settled<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ status: 'timeout' }), ms);
+  });
+  try {
+    return await Promise.race([
+      pending.then(
+        (value): Settled<T> => ({ status: 'fulfilled', value }),
+        (reason: unknown): Settled<T> => ({ status: 'rejected', reason }),
+      ),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** "Bluewave Logistics Limited" -> "Bluewave Logistics": profiles rarely carry the legal suffix. */
 export function searchCompany(company: string): string {
@@ -160,40 +202,59 @@ export async function findLinkedInProfile(input: {
   search: SearchFn;
   jev: JevClient | null;
   name: string;
+  /** The standard romanisation of a non-Latin name from a card scan: profiles are often in Latin. */
+  altName?: string | null;
   company?: string | null;
   /** The industry and problems picked on the capture screen: they help order namesakes. */
   context?: LeadContext;
+  /** Per search wave; tests shorten it. */
+  waveMs?: number;
 }): Promise<ProfileLookup> {
+  const waveMs = input.waveMs ?? WAVE_MS;
   const startedAt = Date.now();
   const company = input.company?.trim() ? searchCompany(input.company.trim()) : null;
   // Two shapes, measured on 8 well-known people (2026-09-29): the plain phrase query
-  // found more profiles than the site: operator, which returned lookalikes and
-  // colleagues. Try the plain one; only if it yields no profile at all, the site: one.
+  // found more profiles; the site: one finds others. Both run together and BOTH are kept:
+  // keeping only the plain one let a single namesake hide the right person (review 2026-12-04).
   const plain = `"${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`;
   const scoped = `site:linkedin.com/in "${phrase(input.name)}"${company ? ` "${phrase(company)}"` : ''}`;
-  // Both searches start together, but the answer waits only as long as it must: the
-  // plain one usually finds a profile, and the slower scoped one is then ignored.
-  const plainPending = input.search(plain, { count: 10 });
-  const scopedPending = input.search(scoped, { count: 10 });
-  scopedPending.catch(() => undefined);
   // A failure of one query must not sink the lookup: the other still answers. Only when
-  // both failed is the search "unavailable"; if the plain one answered with no profile,
-  // a failing scoped one just means "nothing found".
-  let results: Awaited<typeof plainPending>;
-  try {
-    const plainResults = await plainPending;
-    results = plainResults.some((r) => profileUrl(r.url))
-      ? plainResults
-      : await scopedPending.catch(() => plainResults);
-  } catch {
-    results = await scopedPending;
+  // neither answered is the search "unavailable". Each query gets the same time limit, so
+  // neither vendor can hold the whole lookup; but a query that was cut off may have held a
+  // second person of that name, so then nothing is recommended as "Likely" (the rep picks).
+  const alt = input.altName?.trim();
+  const altName = alt && alt.toLowerCase() !== input.name.trim().toLowerCase() ? alt : null;
+  const names = altName ? [input.name, altName] : [input.name];
+  const queries = [plain, scoped];
+  if (altName)
+    queries.push(`"${phrase(altName)}"${company ? ` "${phrase(company)}"` : ''} LinkedIn`);
+  // The best relation of the profile's name to ANY name we hold for the person.
+  const order: NameRelation[] = ['same', 'alias', 'close', 'different'];
+  const relationTo = (candidate: string): NameRelation =>
+    names
+      .map((n) => nameRelation(n, candidate))
+      .reduce((best, r) => (order.indexOf(r) < order.indexOf(best) ? r : best), 'different');
+  const firstWave = await Promise.all(
+    queries.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+  );
+  if (!firstWave.some((r) => r.status === 'fulfilled')) {
+    const failed = firstWave.find((r) => r.status === 'rejected');
+    throw failed ? failed.reason : new SearchUnavailableError();
   }
+  let incomplete = firstWave.some((r) => r.status !== 'fulfilled');
+  let results = firstWave.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
 
-  // Nothing yet (a nickname, a typo, a company the profile does not mention, or a
-  // different spelling of it): ask two looser questions at once. One drops the company;
-  // the other keeps only the surname exact, so Tom finds Thomas and Zaid finds Zaidh.
-  // Skipped when the first wave was already slow: the route stops at 30s and searches cost money.
-  if (!results.some((r) => profileUrl(r.url)) && Date.now() - startedAt < 9_000) {
+  // No profile with this person's exact name yet (a nickname, a typo, a middle name, a
+  // company the profile does not mention, or a different spelling of it): ask looser
+  // questions at once. One drops the company; the other keeps only the surname exact, so Tom
+  // finds Thomas and Zaid finds Zaidh. Skipped when the first wave was already slow: the
+  // route stops at 30s and searches cost money.
+  const nameFound = results.some((r) => {
+    if (!profileUrl(r.url)) return false;
+    const rel = relationTo(splitHeadline(r.title).name);
+    return rel === 'same' || rel === 'alias';
+  });
+  if (!nameFound && Date.now() - startedAt < 9_000) {
     const nameTokens = normaliseName(input.name.replace(/'/g, ''));
     const first = nameTokens[0];
     const last = nameTokens.length > 1 ? nameTokens[nameTokens.length - 1] : null;
@@ -205,11 +266,26 @@ export async function findLinkedInProfile(input: {
     if (first && last) {
       loose.push(`site:linkedin.com/in "${last}" ${first}${company ? ` ${phrase(company)}` : ''}`);
     }
-    const settled = await Promise.allSettled(loose.map((q) => input.search(q, { count: 10 })));
-    results = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    // The romanised spelling gets the same looser searches (profiles are often in Latin).
+    if (altName) {
+      loose.push(`site:linkedin.com/in "${phrase(altName)}"`);
+      const altTokens = normaliseName(altName.replace(/'/g, ''));
+      const altFirst = altTokens[0];
+      const altLast = altTokens.length > 1 ? altTokens[altTokens.length - 1] : null;
+      if (altFirst && altLast) {
+        loose.push(
+          `site:linkedin.com/in "${altLast}" ${altFirst}${company ? ` ${phrase(company)}` : ''}`,
+        );
+      }
+    }
+    const settled = await Promise.all(
+      loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+    );
+    if (settled.some((r) => r.status !== 'fulfilled')) incomplete = true;
+    results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
   }
 
-  const seen = new Set<string>();
+  const byUrl = new Map<string, number>();
   const parsed: {
     url: string;
     headline: string;
@@ -220,26 +296,47 @@ export async function findLinkedInProfile(input: {
   }[] = [];
   for (const r of results) {
     const url = profileUrl(r.url);
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
+    if (!url) continue;
+    const at = byUrl.get(url);
+    if (at !== undefined) {
+      // The same profile from another query: keep its extra snippet text as evidence.
+      const known = parsed[at]!;
+      if (r.snippet && !known.snippet.includes(r.snippet)) {
+        known.snippet = `${known.snippet} ${r.snippet}`.trim().slice(0, 600);
+      }
+      continue;
+    }
+    byUrl.set(url, parsed.length);
     const { name, rest } = splitHeadline(r.title);
     parsed.push({
       url,
       headline: r.title,
       snippet: r.snippet,
-      relation: nameRelation(input.name, name),
+      relation: relationTo(name),
       rest,
       candidateName: name,
     });
-    if (parsed.length === MAX_CANDIDATES) break;
   }
 
+  // Every result is kept until here, so a name match from the looser searches cannot be
+  // crowded out; then profiles bearing the person's name go first (stable) and the pool is cut.
+  const rank: Record<NameRelation, number> = { same: 0, alias: 0, close: 1, different: 2 };
+  const ordered = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]);
+  const pool = ordered.slice(0, POOL);
+  // A profile bearing the person's name that did not fit in the pool was never judged, so
+  // it could be the other half of a tie: no recommendation then (the rep picks).
+  if (ordered.slice(POOL).some((p) => p.relation !== 'different')) incomplete = true;
+
   const candidates = await Promise.all(
-    parsed.map(async (p): Promise<ProfileCandidate> => {
-      const company$ = await companyRelation(input.jev, company, p.rest, p.snippet, [
-        input.name,
-        p.candidateName,
-      ]);
+    pool.map(async (p): Promise<ProfileCandidate> => {
+      const company$ = await companyRelation(
+        input.jev,
+        company,
+        p.rest,
+        p.snippet,
+        [...names, p.candidateName],
+        altName ? [altName] : [],
+      );
       const base = classify(p.relation, company$);
       // Only a nudge for ordering: when the company text settles nothing, a headline that
       // fits the picked industry ranks above one that does not. It never makes a "Likely".
@@ -248,7 +345,11 @@ export async function findLinkedInProfile(input: {
         const fit = await industryFit(
           input.jev,
           input.context,
-          redactNames(`${p.rest}. ${p.snippet}`, [input.name, p.candidateName]),
+          redactNames(
+            `${p.rest}. ${p.snippet}`,
+            [...names, p.candidateName],
+            altName ? [altName] : [],
+          ),
         );
         if (fit !== null) score = Math.min(LIKELY_MIN - 0.01, score + 0.25 * fit);
       }
@@ -258,13 +359,17 @@ export async function findLinkedInProfile(input: {
 
   candidates.sort((a, b) => b.score - a.score);
 
+  // Ties are judged across the whole pool, not just the five shown.
   const exact = candidates.filter((c) => c.label === 'exact_match' && c.score >= LIKELY_MIN);
   // Two strong matches (a big company with two people of that name) is a tie: recommend nothing.
+  // A search that was cut off may have held the other half of a tie: no recommendation then.
   const likely =
-    exact.length === 1 && candidates.filter((c) => c.label === 'exact_match').length === 1
+    !incomplete &&
+    exact.length === 1 &&
+    candidates.filter((c) => c.label === 'exact_match').length === 1
       ? exact[0]!
       : null;
-  return { candidates, likelyUrl: likely?.url ?? null };
+  return { candidates: candidates.slice(0, MAX_CANDIDATES), likelyUrl: likely?.url ?? null };
 }
 
 // ------------------------------------------------------------ judgement
@@ -279,21 +384,65 @@ const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * often part of the company ("Whitlock Homes") and blanking it would destroy the
  * very evidence Jev is asked to judge. PURE; exported for tests.
  */
-export function redactNames(rawText: string, rawNames: string[]): string {
+export function redactNames(
+  rawText: string,
+  rawNames: string[],
+  /** Names whose every word (2+ letters) is blanked, not just the first: a romanisation may be written either way round. */
+  everyWord: string[] = [],
+): string {
   // Accents are dropped from both sides so "René" and "Rene" are the same person.
-  const flat = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const flat = (t: string) =>
+    t.normalize('NFD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1');
   const text = flat(rawText);
   const names = rawNames.map(flat);
-  const phrases = names.map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => n.length >= 3);
+  // Chinese, Japanese and Thai are written without spaces between words.
+  const unspaced = (w: string) =>
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(w);
+  // Full names: as typed, and (for unspaced scripts) with the spaces taken out: 王 小明 -> 王小明.
+  // "王小明, CPA" -> "王小明": credentials after a comma are not part of the name. Korean is
+  // spaced but often written closed up (김 철수 / 김철수), so it gets both forms too.
+  const closedUp = (w: string) => unspaced(w) || /\p{Script=Hangul}/u.test(w);
+  const phrases = names
+    .map((n) => n.split(',')[0]!.replace(/\s+/g, ' ').trim())
+    .flatMap((n) => (closedUp(n) ? [n, n.replace(/ /g, '')] : [n]))
+    .filter((n) => n.length >= 3 || (n.length >= 2 && closedUp(n)));
+  // A name part on its own is blanked only in spaced scripts (first name, with letter
+  // boundaries). In unspaced scripts any part can also be part of a company name (王 in
+  // 王氏集团, 太郎 in 太郎製作所), and blanking it would destroy the very employer evidence being
+  // judged, so only the full name is blanked there. Accepted gap: a lone CJK name part in a
+  // snippet can reach Jev (which never sees the full name, emails or phone numbers).
   const firsts = names
+    .filter((n) => !unspaced(n))
     .map((n) => normaliseName(n)[0])
     .filter((w): w is string => Boolean(w && w.length >= 2));
+  // "Li, Wei" (family name first, a comma) is a name, not a name plus credentials: every word goes.
+  // A Thai name is written first name, space, family name, and each part is blanked on its own.
+  const CREDENTIAL = new Set(['cpa', 'jr', 'sr', 'md', 'esq', 'ii', 'iii', 'pe']);
+  const reversed = names
+    .filter((n) => /^[^,\s]{2,40},\s*[^,]{2,40}$/.test(n.trim()) && !unspaced(n.split(',')[0]!))
+    .flatMap((n) => n.split(',').flatMap((part) => normaliseName(part)))
+    .filter((w) => !CREDENTIAL.has(w));
+  const thai = names
+    .filter((n) => /\p{Script=Thai}/u.test(n) && /\s/.test(n.trim()))
+    .flatMap((n) => n.split(/[\s,]+/));
+  const each = [...everyWord.flatMap((n) => normaliseName(flat(n))), ...reversed].filter(
+    (w) => w.length >= 2 && !unspaced(w),
+  );
   let out = text;
-  for (const phrase of phrases.sort((a, b) => b.length - a.length)) {
-    out = out.replace(new RegExp(escapeRe(phrase), 'gi'), 'PERSON');
+  for (const phrase of [...new Set(phrases)].sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(escapeRe(phrase), 'giu'), 'PERSON');
   }
-  for (const first of new Set(firsts)) {
-    out = out.replace(new RegExp(`\\b${escapeRe(first)}\\b`, 'gi'), 'PERSON');
+  // Thai has no letter boundaries to test, so its name parts are blanked wherever they stand.
+  for (const part of new Set(thai.filter((w) => w.length >= 2))) {
+    out = out.replace(new RegExp(escapeRe(part), 'giu'), 'PERSON');
+  }
+  for (const first of new Set([...firsts, ...each])) {
+    // Letter boundaries in any script: \b only knows ASCII, so "Мария" would slip through,
+    // and "Al" must spare "Alpha".
+    out = out.replace(
+      new RegExp(`(?<![\\p{L}\\p{M}])${escapeRe(first)}(?![\\p{L}\\p{M}])`, 'giu'),
+      'PERSON',
+    );
   }
   return out;
 }
@@ -304,12 +453,17 @@ async function companyRelation(
   employerText: string,
   snippet: string,
   names: string[],
+  everyWord: string[] = [],
 ): Promise<{ relation: CompanyRelation; sameProbability: number | null }> {
   if (!company) return { relation: 'not_stated', sameProbability: null };
-  const text = redactNames(`${employerText}. ${snippet}`.trim(), names);
+  const text = redactNames(`${employerText}. ${snippet}`.trim(), names, everyWord);
   // "Former Director at X" is not "works at X": the strongest signal for a likely
   // match must be a CURRENT employer (found in the labelled test: 1 false match).
-  if (PAST_ROLE.test(text)) return { relation: 'not_stated', sameProbability: null };
+  // But "Director at X. Formerly at Y" is a current role at X, so a past-role word no
+  // longer blanks the text: Jev is asked about the CURRENT employer, and a match that
+  // sits beside past-role words is capped below "Likely" so the rep confirms it.
+  const pastRole = PAST_ROLE.test(text);
+  if (pastRole && !jev) return { relation: 'not_stated', sameProbability: null };
   if (!jev) {
     // No judge: a plain substring test is the only evidence, and it can only say "same".
     return text.toLowerCase().includes(company.toLowerCase())
@@ -321,17 +475,22 @@ async function companyRelation(
     // The person's name is blanked out here on purpose: Jev judges the employer text only.
     state: `Target company: ${company}. Text from a search result about a person (name removed): ${text || '(nothing)'}`,
     question:
-      'Does the text say the person works for the target company? Choose same_company only if the employer named is that company; similar_name_different_company if a differently named but similar company is named; different_company if another company is named; not_stated if no employer is named.',
+      'Does the text say the person CURRENTLY works for the target company? Choose same_company only if the current employer named is that company (a past employer does not count); similar_name_different_company if a differently named but similar company is named; different_company if another company is the current employer; not_stated if no current employer is named.',
     options: {
-      same_company: 'The employer named is the target company',
+      same_company: 'The current employer named is the target company',
       similar_name_different_company: 'A similarly named but different company is the employer',
-      different_company: 'A clearly different company is the employer',
-      not_stated: 'No employer is named',
+      different_company: 'A clearly different company is the current employer',
+      not_stated: 'No current employer is named',
     },
   });
   if (!pick) return { relation: 'not_stated', sameProbability: null };
   const relation = (pick.choice === 'other' ? 'not_stated' : pick.choice) as CompanyRelation;
-  return { relation, sameProbability: pick.probabilities['same_company'] ?? null };
+  const p = pick.probabilities['same_company'] ?? null;
+  if (pastRole && relation === 'same_company') {
+    // Past-role words in the text: a current match still counts, but never as "Likely" alone.
+    return { relation, sameProbability: Math.min(p ?? 0.6, (LIKELY_MIN - 0.01) / 0.95) };
+  }
+  return { relation, sameProbability: p };
 }
 
 /** Does the (name-free) headline text fit the industry or problems the rep picked? 0 to 1, or null. */

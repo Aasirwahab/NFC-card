@@ -20,6 +20,12 @@ function knownTimezone(value: string): string {
   }
 }
 
+// The rep's Cal.com event, embedded on every prospect page (§19.1).
+export const bookingUrlSchema = blank(300).refine(
+  (v) => v === null || parseBookingUrl(v) !== null,
+  'Paste your Cal.com link, e.g. https://cal.com/you/15min. Only cal.com and app.cal.com links are supported.',
+);
+
 export const profileSchema = z.object({
   full_name: z.string().trim().min(2, 'Enter your name.').max(120),
   language: z.enum(['en-GB', 'en-US']).default('en-GB'),
@@ -33,11 +39,7 @@ export const profileSchema = z.object({
   bio: blank(600),
   linkedin_url: blank(300),
   phone: blank(40),
-  // The rep's Cal.com event, embedded on every prospect page (§19.1).
-  booking_url: blank(300).refine(
-    (v) => v === null || parseBookingUrl(v) !== null,
-    'Paste your Cal.com link, e.g. https://cal.com/you/15min',
-  ),
+  booking_url: bookingUrlSchema,
   // On the vCard a prospect saves from the page. Optional, and deliberately not
   // the sign-in address, which is not the rep's to publish by default.
   contact_email: blank(254).refine(

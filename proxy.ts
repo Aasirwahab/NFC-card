@@ -27,7 +27,15 @@ import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
 const SIGN_IN = '/sign-in';
 
 /** Routes that require a signed-in rep. */
-const PROTECTED_PREFIXES = ['/dashboard', '/events', '/sessions', '/cards', '/settings', '/ops'];
+const PROTECTED_PREFIXES = [
+  '/dashboard',
+  '/events',
+  '/sessions',
+  '/cards',
+  '/settings',
+  '/ops',
+  '/awaiting-approval',
+];
 
 /** Routes a signed-in rep should not linger on. */
 const AUTH_PREFIXES = ['/sign-in', '/sign-up'];
@@ -36,14 +44,23 @@ const AUTH_PREFIXES = ['/sign-in', '/sign-up'];
  * Public marketing pages never read the session, so they skip the auth round trip
  * (it cost signed-in visitors ~0.3–0.5 s on every load of a static page).
  */
-const PUBLIC_PAGES = ['/insignar', '/facts', '/vs', '/privacy', '/how-it-works', '/legacy'];
+const PUBLIC_PAGES = ['/insignar', '/facts', '/vs', '/privacy', '/how-it-works'];
 
 const isPublicPage = (pathname: string) =>
   pathname === '/' ||
   PUBLIC_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
 
+/** Routes that authenticate themselves (health, cron and worker secrets): no session lookup. */
+const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/'];
+
 export async function proxy(request: NextRequest) {
-  if (isPublicPage(request.nextUrl.pathname)) return NextResponse.next();
+  const { pathname: path } = request.nextUrl;
+  if (
+    isPublicPage(path) ||
+    SELF_AUTH_API.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))
+  ) {
+    return NextResponse.next();
+  }
 
   let response = NextResponse.next({ request });
 

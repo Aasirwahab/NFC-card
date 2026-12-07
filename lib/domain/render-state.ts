@@ -39,6 +39,33 @@ export function heldForReview(
   return !(finished && session.pitch_approved_revision === session.details_revision);
 }
 
+/**
+ * The page's held rule, in one place: the rep's own words always go live, and
+ * otherwise `heldForReview` decides. The page, the status poll, the chat and
+ * every action route use this, so none can drift from what the page shows. PURE.
+ */
+export function isHeld(
+  reviewBeforeLive: boolean,
+  session: {
+    rep_pitch?: string | null;
+    enrichment_status: string;
+    details_revision: number;
+    pitch_approved_revision: number | null;
+  },
+): boolean {
+  return !session.rep_pitch?.trim() && heldForReview(reviewBeforeLive, session);
+}
+
+/**
+ * A written sticker awaiting verification shows the owner's portfolio and contact
+ * card. It can collect portfolio leads, while brief actions stay gated. PURE.
+ */
+export function isUnverifiedSticker(
+  card: { status: string; written_at: string | null; verified_at: string | null } | null,
+): boolean {
+  return Boolean(card && card.status === 'available' && card.written_at && !card.verified_at);
+}
+
 export function viewForSession(
   session: {
     enrichment_status: string;
@@ -62,7 +89,7 @@ export function viewForSession(
       // A completed session with no pitch should be impossible, but rendering a
       // blank page because of it would be the one failure this product cannot
       // have. Fall through to the deterministic template instead.
-      return session.generated_pitch
+      return session.generated_pitch?.trim()
         ? { state: 'completed', pitch: session.generated_pitch }
         : { state: 'failed' };
     case 'queued':

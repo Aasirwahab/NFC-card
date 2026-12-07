@@ -9,6 +9,7 @@ import { heldForReview } from '@/lib/domain/render-state';
 import { ApprovePitch } from './approve-pitch';
 import { PitchTools } from './pitch-tools';
 import { WebsiteCheck } from './website-check';
+import { prospectFonts } from '@/app/c/[code]/fonts';
 
 export const metadata = { title: 'Preview', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -110,7 +111,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
 
       <div
         data-rep-preview
-        className="border-line shadow-lifted bg-ground mt-6 overflow-hidden rounded-[28px] border"
+        className={`${prospectFonts} border-line shadow-lifted bg-ground mt-6 overflow-hidden rounded-[28px] border`}
       >
         <ProspectView resolved={resolved} preview />
       </div>

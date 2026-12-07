@@ -1,5 +1,6 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
+import { repMayUseApp } from '@/lib/auth/approval';
 import { getRep, type RepIdentity } from '@/lib/db/server';
 
 /**
@@ -34,6 +35,10 @@ export function withRep<Args extends unknown[]>(
   return async (request: Request, ...args: Args): Promise<Response> => {
     const rep = await getRep();
     if (!rep) return fail('unauthenticated', 401);
+    // Invitation-only early access: signed in is not enough.
+    const approval = await repMayUseApp(rep.confirmedEmail ?? '');
+    if (approval === null) return fail('approval_unavailable', 503);
+    if (!approval) return fail('not_approved', 403);
 
     try {
       return await handler(rep, request, ...args);

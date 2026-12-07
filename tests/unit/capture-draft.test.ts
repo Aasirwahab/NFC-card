@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { serializeCaptureDraft } from '@/lib/capture/draft';
 
 describe('capture drafts', () => {
   const draft = {
@@ -14,21 +13,29 @@ describe('capture drafts', () => {
     customProblems: '',
   };
 
-  it('keeps the form fields across JSON storage', () => {
-    const before = Date.now();
-    const stored = JSON.parse(serializeCaptureDraft(draft));
+  const empty = { ...draft, name: '', company: '', niche: '', problems: [] };
 
-    expect(stored).toEqual({ ...draft, savedAt: expect.any(Number) });
+  it('keeps the changed form fields, with their starting values, across JSON storage', () => {
+    const before = Date.now();
+    const stored = JSON.parse(serializeCaptureDraft(draft, empty));
+
+    expect(stored.fields).toEqual({
+      name: draft.name,
+      company: draft.company,
+      niche: draft.niche,
+      problems: draft.problems,
+    });
+    expect(stored.base).toEqual({ name: '', company: '', niche: '', problems: [] });
     expect(stored.savedAt).toBeGreaterThanOrEqual(before);
     expect(stored.savedAt).toBeLessThanOrEqual(Date.now());
   });
 
   it('excludes private notes and any other fields from local storage', () => {
     const withPrivateNote = { ...draft, memorable: 'Private', memorable_info: 'Private' };
-    const stored = JSON.parse(serializeCaptureDraft(withPrivateNote));
+    const text = serializeCaptureDraft(withPrivateNote, empty);
 
-    expect(stored).not.toHaveProperty('memorable');
-    expect(stored).not.toHaveProperty('memorable_info');
+    expect(text).not.toContain('memorable');
+    expect(text).not.toContain('Private');
   });
 });
 
@@ -119,5 +126,106 @@ describe('chipProblemsAllAreas', () => {
   });
   it('falls back to the playbook when the event has no problems', () => {
     expect(chipProblemsAllAreas([{ name: 'A', problems: [] }], [], ['Common'])).toEqual(['Common']);
+  });
+});
+
+import {
+  draftAction,
+  draftExpired,
+  draftValues,
+  restorableDraft,
+  sameDraft,
+  serializeCaptureDraft,
+  type CaptureDraft,
+} from '@/lib/capture/draft';
+
+describe('drafts follow unsaved changes', () => {
+  const base: CaptureDraft = {
+    name: 'Sarah',
+    company: 'Whitlock',
+    website: '',
+    email: '',
+    phone: '',
+    linkedin: '',
+    niche: 'Property',
+    problems: ['A'],
+    customProblems: 'old note',
+  };
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const edit = (over: Partial<CaptureDraft>, at = now - 1000) => ({
+    ...JSON.parse(serializeCaptureDraft({ ...base, ...over }, base)),
+    savedAt: at,
+  });
+
+  it('keeps only the changed fields, each with the value it started from', () => {
+    const d = JSON.parse(serializeCaptureDraft({ ...base, phone: '0770' }, base));
+    expect(d.fields).toEqual({ phone: '0770' });
+    expect(d.base).toEqual({ phone: '' });
+  });
+
+  it('restores the edits when nothing on the server changed', () => {
+    expect(restorableDraft(edit({ phone: '0770' }), base, now)?.phone).toBe('0770');
+  });
+
+  it('does not care whether the phone clock is ahead or behind the server', () => {
+    // Ahead: stamped in the future. Behind: stamped hours ago but inside the 12 hours.
+    expect(restorableDraft(edit({ phone: '0770' }, now + 3 * 3600_000), base, now)?.phone).toBe(
+      '0770',
+    );
+    expect(restorableDraft(edit({ phone: '0770' }, now - 11 * 3600_000), base, now)?.phone).toBe(
+      '0770',
+    );
+  });
+
+  it('still restores after a write that touched no details (the form values are unchanged)', () => {
+    // A page rewrite, enrichment or a first view leave the fields as they were: same baseline.
+    expect(restorableDraft(edit({ email: 'a@b.co' }), { ...base }, now)?.email).toBe('a@b.co');
+  });
+
+  it('lets a real server change to the same field win, and still restores the other fields', () => {
+    const d = edit({ phone: '0770', email: 'a@b.co' });
+    const r = restorableDraft(d, { ...base, phone: '0161 999' }, now);
+    expect(r?.phone).toBe('0161 999');
+    expect(r?.email).toBe('a@b.co');
+    expect(
+      restorableDraft(edit({ phone: '0770' }), { ...base, phone: '0161 999' }, now),
+    ).toBeNull();
+  });
+
+  it('gives nothing back for a draft equal to the form, or older than 12 hours', () => {
+    expect(restorableDraft(edit({}), base, now)).toBeNull();
+    expect(restorableDraft(edit({ phone: '1' }, now - 13 * 3600_000), base, now)).toBeNull();
+    expect(draftExpired({ savedAt: now - 13 * 3600_000 }, now)).toBe(true);
+    expect(draftExpired({}, now)).toBe(true);
+  });
+
+  it('keeps a note the rep cleared to nothing', () => {
+    expect(restorableDraft(edit({ customProblems: '' }), base, now)?.customProblems).toBe('');
+    expect(draftValues({ customProblems: '' }, base).customProblems).toBe('');
+  });
+
+  it('still reads an older flat draft', () => {
+    const old = { savedAt: now - 1000, ...base, phone: '0770', line: 'quick' };
+    const r = restorableDraft(old, base, now);
+    expect(r?.phone).toBe('0770');
+    expect(r?.customProblems).toBe('old note\nquick');
+  });
+
+  it("folds an older draft's separate quick note into the note", () => {
+    expect(draftValues({ line: 'said hi' }, { ...base, customProblems: '' }).customProblems).toBe(
+      'said hi',
+    );
+    expect(draftValues({ name: 5 }, base).name).toBe('Sarah');
+  });
+
+  it('compares drafts by value', () => {
+    expect(sameDraft(base, { ...base, problems: ['A'] })).toBe(true);
+    expect(sameDraft(base, { ...base, problems: ['B'] })).toBe(false);
+  });
+
+  it('writes after any unsaved change, clears when back to saved values, skips right after a save', () => {
+    expect(draftAction({ saved: false, dirty: true })).toBe('write');
+    expect(draftAction({ saved: false, dirty: false })).toBe('clear');
+    expect(draftAction({ saved: true, dirty: false })).toBe('skip');
   });
 });

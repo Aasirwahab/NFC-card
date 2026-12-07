@@ -1,7 +1,11 @@
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { fail, json } from '@/lib/api';
+import { mayOpenCard } from '@/lib/cards/screen-access';
+import { DbReadError, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
+import { isUnverifiedSticker } from '@/lib/domain/render-state';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
+import { prospectAnswerHash } from '@/lib/landing/contact';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
@@ -12,8 +16,8 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  * the session, the chat, the booking record and the queued jobs go, and the card is
  * voided so it cannot be re-used for the same person.
  *
- * The answer is the same whether or not there was a record, so this reveals nothing
- * about which codes exist. Limited to 5 an hour per IP.
+ * It needs proof it is the prospect's own browser (see below). The answer is the same
+ * whether or not anything was deleted, so this reveals nothing about which codes exist. Limited to 5 an hour per IP.
  *
  *   200 { ok: true }    404 not_found (malformed code)    429 rate_limited
  */
@@ -27,29 +31,61 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
-  const { data: card } = await db.from('cards').select('id').eq('code', code).maybeSingle();
-
-  if (card) {
-    const { data: session } = await db
-      .from('sessions')
-      .select('id, user_id')
-      .eq('card_id', card.id)
-      .eq('status', 'active')
-      .maybeSingle();
-
-    if (session) {
-      const { error } = await db.rpc('delete_session', {
-        p_session_id: session.id,
-        p_user_id: session.user_id,
-      });
-      if (error) {
-        console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
-        return fail('internal_error', 500);
-      }
-      // No personal data in the log: only that a prospect used the control.
-      console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
-    }
+  // A failed read must not look like "nothing to remove": answering ok without
+  // deleting would tell the prospect their details are gone when they are not.
+  let card, session;
+  try {
+    card = readOne(
+      'remove card read',
+      await db
+        .from('cards')
+        .select('id, status, written_at, verified_at, screen_issued_at')
+        .eq('code', code)
+        .maybeSingle(),
+    );
+    session =
+      card && !isUnverifiedSticker(card)
+        ? readOne(
+            'remove session read',
+            await db
+              .from('sessions')
+              .select('id, user_id, prospect_answer_token_hash')
+              .eq('card_id', card.id)
+              .eq('status', 'active')
+              .maybeSingle(),
+          )
+        : null;
+  } catch (error) {
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+    return fail('internal_error', 500);
   }
 
-  return json({ ok: true });
+  // A written-but-unverified sticker is the neutral page: nothing here, same answer.
+  // Knowing the code is not enough: the same proof the page uses is needed. A Phone
+  // Card needs its screen cookie; a physical card needs the prospect-answers cookie
+  // of the browser that submitted details. Without it nothing happens, same answer.
+  const hash = prospectAnswerHash(code, undefined, await cookies());
+  const proven =
+    !!card &&
+    !!session &&
+    (card.screen_issued_at
+      ? await mayOpenCard(card, code, session)
+      : !!hash && hash === session.prospect_answer_token_hash);
+  if (card && session && proven) {
+    const { error } = await db.rpc('delete_session', {
+      p_session_id: session.id,
+      p_user_id: session.user_id,
+    });
+    if (error) {
+      console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+      return fail('internal_error', 500);
+    }
+    // No personal data in the log: only that a prospect used the control.
+    console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
+  }
+
+  // removed: false tells this browser only that it could not prove the record is its own,
+  // so the page never claims an erasure that did not happen.
+  return json({ ok: true, removed: proven });
 }

@@ -1,9 +1,11 @@
 import { BackLink } from '@/components/back-link';
+import { requireRep } from '@/lib/db/server';
 import { EventForm } from './event-form';
 
 export const metadata = { title: 'New event' };
 
-export default function NewEventPage() {
+export default async function NewEventPage() {
+  await requireRep();
   return (
     <div>
       <BackLink href="/events">Events</BackLink>

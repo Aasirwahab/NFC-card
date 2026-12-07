@@ -2,10 +2,18 @@ import { Building2, CalendarDays, Globe } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
-import { linkedinHref } from '@/lib/domain/linkedin';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
-import { LinkedInConnect } from './linkedin-connect';
-import { Footer, Header, SaveContact } from './prospect-view';
+import { bookLabel } from '@/lib/landing/cta';
+import { contactLinks } from '@/lib/landing/contact-links';
+import { formatMetTime } from '@/lib/landing/meta';
+import { HeldWatcher } from './held-watcher';
+import { ContactRow } from './contact-row';
+import { ProspectShowcase } from './showcase';
+import { Footer, Header } from './prospect-view';
+import { SaveContact } from './save-contact';
+import { ShareDetails } from './share-details';
+import { StickyAction } from './sticky-action';
+import { TrustStrip } from './trust-strip';
 
 /**
  * "One card, two jobs" (2026-09-25 review).
@@ -25,8 +33,18 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
   const { code, rep, business } = resolved;
   const first = rep.fullName.trim().split(/\s+/)[0] || rep.fullName;
   const booking = parseBookingUrl(rep.bookingUrl);
-  const linkedin = linkedinHref(rep.linkedinUrl);
   const website = publicWebsiteHref(business?.website);
+  const links = contactLinks({
+    phone: rep.phone,
+    contactEmail: rep.contactEmail,
+    linkedinUrl: rep.linkedinUrl,
+    website: business?.website,
+  });
+  const metTime = resolved.met?.eventName
+    ? formatMetTime(resolved.met.registeredAt, rep.timezone)
+    : null;
+  // A live session with no details yet, on a physical card: the rep is on their way to write one.
+  const writing = Boolean(resolved.sessionId) && !resolved.screenQr;
   const tagline = business?.tagline?.trim();
   const company = business?.companyName?.trim();
   const services = (business?.services ?? [])
@@ -35,35 +53,67 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
     .slice(0, 8);
 
   return (
-    <div className={`${styles.surface} ${styles.publicPage} ${styles.ownerPage}`}>
+    <div
+      className={`${styles.surface} ${styles.publicPage} ${styles.ownerPage} ${styles.prospectPage}`}
+    >
       <Header rep={rep} business={business} />
 
       <main className="flex-1">
-        <h1 className={styles.headline}>Meet {first}</h1>
-        {tagline ? <p className={`${styles.tagline} mt-3`}>{tagline}</p> : null}
+        <h1
+          className={`${styles.headline} ${styles.greeting}`}
+          data-size={first.length <= 2 ? 'l' : first.length <= 5 ? 'm' : 's'}
+        >
+          Meet {first}
+        </h1>
+        {/* No prospect is known here, so the welcome is generic: only the rep's own words follow. */}
+        <p className={styles.handwritten}>Good to meet you.</p>
+        {resolved.met?.eventName ? (
+          <p className={styles.metaLine}>
+            <span className={styles.signalDot} aria-hidden="true" />
+            {`We met at ${resolved.met.eventName}${metTime ? ` · ${metTime}` : ''}`}
+          </p>
+        ) : null}
+        {tagline ? <p className={styles.tagline}>{tagline}</p> : null}
+        <div className={styles.rule} aria-hidden="true" />
+
+        {writing ? (
+          <>
+            <p className={styles.writingPill} role="status">
+              <span className={styles.writingDots} aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              {first} is writing you a personal note. It appears here.
+            </p>
+            <HeldWatcher code={code} waitingFor="writing" />
+          </>
+        ) : null}
 
         <div className={styles.ownerActions}>
-          {booking ? (
-            // A plain link, not the embed: there is no session to attach a
-            // booking to, and the rep's Cal.com page stands on its own.
-            <a
-              href={`${booking.calOrigin}/${booking.calLink}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={styles.primaryAction}
-            >
-              <CalendarDays className="h-4 w-4" aria-hidden="true" />
-              Book a meeting with {first}
-            </a>
-          ) : (
-            <SaveContact code={code} repName={first} primary />
-          )}
-          {linkedin ? (
-            // preview: no session to count against, so never recorded.
-            <LinkedInConnect code={code} href={linkedin} repName={first} preview />
-          ) : null}
+          {/* One dominant action, docked in the thumb zone: the calendar, else the contact. */}
+          <StickyAction>
+            {booking ? (
+              // A plain link, not the embed: there is no session to attach a
+              // booking to, and the rep's Cal.com page stands on its own.
+              <a
+                href={`${booking.calOrigin}/${booking.calLink}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.primaryAction}
+              >
+                <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                {bookLabel(booking.calLink, first)}
+              </a>
+            ) : (
+              <SaveContact code={code} repName={first} primary />
+            )}
+          </StickyAction>
           {booking ? <SaveContact code={code} repName={first} /> : null}
         </div>
+        <ContactRow links={links} variant="portfolio" />
+        <ProspectShowcase showcase={resolved.showcase} />
+        <TrustStrip first={first} website={business?.website} />
 
         {services.length > 0 ? (
           <section className={styles.ownerSection}>
@@ -79,6 +129,9 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
             Happy to talk about what you&rsquo;re looking for.
           </p>
         )}
+
+        <ShareDetails code={code} first={first} />
+        {resolved.screenQr ? <HeldWatcher code={code} waitingFor="portfolio" /> : null}
 
         {company || website ? (
           <section className={styles.ownerSection}>
@@ -110,7 +163,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         ) : null}
       </main>
 
-      <Footer />
+      <Footer removeCode={resolved.screenQr ? code : undefined} />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import Cal from '@calcom/embed-react';
 import { CalendarDays } from 'lucide-react';
 import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
+import { useCtaChain } from './cta-chain';
 import { StickyAction } from './sticky-action';
 
 /**
@@ -23,17 +24,21 @@ export function Booking({
   sessionId,
   prospectName,
   link,
-  repName,
+  label,
   preview,
 }: {
   code: string;
   sessionId: string;
   prospectName: string | null;
   link: CalLink;
-  repName: string;
+  /** The button text, e.g. "Book a 15-min call". */
+  label: string;
   preview: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [clicked, setClicked] = useState(false);
+  // Opened by this button, or by the next step offered after saving the contact.
+  const { bookRequests } = useCtaChain();
+  const open = clicked || bookRequests > 0;
   const calendar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) calendar.current?.scrollIntoView({ block: 'start' });
@@ -55,22 +60,21 @@ export function Booking({
           id="page-action-book"
           type="button"
           onClick={() => {
-            setOpen(true);
+            setClicked(true);
             // A count, not a gate: a failure here must never stop anyone booking.
             apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
           }}
           className={`${styles.primaryAction} mt-4`}
         >
           <CalendarDays className="h-4 w-4" aria-hidden="true" />
-          Book a meeting with {repName}
+          {label}
         </button>
       </StickyAction>
     );
   }
 
-  // Cal.com's cloud serves its embed from app.cal.com; a self-hosted Cal serves its own.
-  const cloud = link.calOrigin === 'https://cal.com';
-
+  // parseBookingUrl only admits Cal.com's cloud origins, so the embed script is
+  // always the library's own default (app.cal.com), never a rep-typed origin.
   return (
     <div
       ref={calendar}
@@ -80,8 +84,6 @@ export function Booking({
     >
       <Cal
         calLink={link.calLink}
-        calOrigin={cloud ? undefined : link.calOrigin}
-        embedJsUrl={cloud ? undefined : `${link.calOrigin}/embed/embed.js`}
         config={{
           [`metadata[${SESSION_METADATA_KEY}]`]: sessionId,
           ...(prospectName ? { name: prospectName } : {}),

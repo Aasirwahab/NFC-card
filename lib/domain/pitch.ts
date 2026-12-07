@@ -188,3 +188,60 @@ function listPhrase(items: string[]): string {
 export function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
+
+/**
+ * The note as display paragraphs: a trailing "— Sam" sign-off split off, and one long
+ * paragraph broken at a sentence boundary near its middle, so it reads as two short ones.
+ * Display only; the stored text is untouched.
+ */
+export function pitchParagraphs(
+  text: string,
+  signer: string,
+): { body: string[]; signOff: string | null } {
+  let body = text.replace(/\r\n?/g, '\n').trim();
+  // A last line that is just the rep's name after a dash, like "— Sam" or "- Sam Rivera".
+  const sign = /\n[ \t]*([—–-][ \t]+([^\n]{1,40}))$/.exec(body);
+  // signer is the rep's full name; the line must be exactly it or its first word.
+  const full = signer.trim().toLowerCase().replace(/\s+/g, ' ');
+  const name = sign?.[2]!.trim().toLowerCase().replace(/\s+/g, ' ') ?? '';
+  const named = sign !== null && full !== '' && (name === full || name === full.split(' ')[0]);
+  const signOff = named ? sign[1]!.trim() : null;
+  if (named) body = body.slice(0, sign.index).trim();
+  let paragraphs = body
+    .split(/\n(?:[ \t]*\n)+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length === 1) {
+    const one = paragraphs[0]!;
+    const cuts = sentenceEnds(one);
+    if (cuts.length >= 3) {
+      // Break at the first sentence end that reaches half the text; slice the original.
+      const cut = cuts.find((index) => index >= one.length / 2) ?? cuts[cuts.length - 1]!;
+      paragraphs = [one.slice(0, cut).trim(), one.slice(cut).trim()];
+    }
+  }
+  return { body: paragraphs, signOff };
+}
+
+const ABBREVIATIONS = /\b(?:e\.g|i\.e|etc|Ltd|Inc|Co|Mr|Mrs|Ms|Dr|St|vs|approx|No)\.$/i;
+
+/**
+ * Indexes just after a sentence end: . ! or ? then whitespace and a capital, not after
+ * an abbreviation or an initial ("J. Smith").
+ */
+function sentenceEnds(text: string): number[] {
+  const ends: number[] = [];
+  for (const match of text.matchAll(/[.!?]+["'”’)\]]*(?=\s+["'“‘(]?[A-Z0-9])/g)) {
+    const end = match.index + match[0].length;
+    const before = text.slice(Math.max(0, end - 10), end).replace(/["'”’)\]]+$/, '');
+    const initial = /(?:^|[\s(“"])[A-Z]\.$/.test(before) || /(?:[A-Za-z]\.){2,}$/.test(before);
+    if (!ABBREVIATIONS.test(before) && !initial) ends.push(end);
+  }
+  return ends;
+}
+
+/** True when the pitch sends the reader "below" to book: stored pitches can outlive the rep's booking link. */
+export const promisesBooking = (text: string) =>
+  /\b(?:pick|choose|select|grab|find|book)\s+(?:a\s+|your\s+)?(?:good\s+)?(?:time|slot|call|meeting)\b[^.!?\n]{0,30}\bbelow\b|\bbook(?:ing)?\b[^.!?\n]{0,40}\bbelow\b/i.test(
+    text,
+  );

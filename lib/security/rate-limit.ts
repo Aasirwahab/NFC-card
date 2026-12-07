@@ -22,16 +22,30 @@ const redis =
     ? new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
     : null;
 
-/** The §22.2 table, as code. */
+/**
+ * The §22.2 table, as code. Per-IP limits are generous on purpose: one venue Wi-Fi or
+ * mobile-carrier NAT is one IP for a whole room. `landingMiss` only COUNTS unknown
+ * codes; it never blocks a valid one.
+ */
 const LIMITS = {
   /** GET /c/[code] */
-  landing: { tokens: 30, window: '1 m' },
+  landing: { tokens: 200, window: '1 m' },
+  /** GET /c/[code]/scan, before the browser loads the landing page. */
+  screenScan: { tokens: 200, window: '1 m' },
   /** GET /c/[code] that resolves to nothing. Tighter, because this is enumeration. */
   landingMiss: { tokens: 10, window: '1 m' },
   /** POST /api/chat */
   chat: { tokens: 10, window: '1 m' },
   /** POST /api/landing/[code]/email */
   landingEmail: { tokens: 3, window: '1 h' },
+  /** Public contact and request operations, keyed independently by IP and card. */
+  prospectAnswers: { tokens: 30, window: '1 m' },
+  /** Contact or request submissions can send an alert. */
+  prospectContact: { tokens: 5, window: '1 h' },
+  /** POST /api/landing/[code]/share: one visitor's submissions, spent only on a valid body. */
+  cardLeadIp: { tokens: 60, window: '1 h' },
+  /** The same route per card, spent only once the card is confirmed to show a portfolio. */
+  cardLeadCard: { tokens: 30, window: '1 h' },
   /** Rep-side lookups (company site, LinkedIn candidates): each one is a paid search call. */
   lookup: { tokens: 30, window: '10 m' },
   /** Photographing a business card: its own budget, so lookups as you type never block a scan. */
@@ -41,7 +55,7 @@ const LIMITS = {
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
   /** The early access form on the home page. */
-  earlyAccess: { tokens: 5, window: '1 h' },
+  earlyAccess: { tokens: 60, window: '1 h' },
 } as const satisfies Record<string, { tokens: number; window: `${number} ${'m' | 'h' | 's'}` }>;
 
 export type LimitName = keyof typeof LIMITS;
@@ -110,21 +124,41 @@ export async function checkRateLimit(name: LimitName, key: string): Promise<Rate
   }
 }
 
+const dailyLimiters = new Map<string, Ratelimit>();
+
 /**
- * Whether `key` still has budget on a limiter, WITHOUT spending any of it.
- *
- * The miss limiter is spent by misses and read by every request: an IP that has
- * burned through its misses is refused for real codes too, so walking the code
- * space stops yielding hits instead of merely being counted. Fails open, like
- * checkRateLimit.
+ * A per-key allowance that resets at midnight UTC (fixed one-day windows are
+ * aligned to the Unix epoch). Used for the per-user paid-work budgets in
+ * `budget.ts`. Fails open exactly like checkRateLimit; `degraded` tells the
+ * caller so it can raise an alert.
  */
-export async function peekRateLimit(name: LimitName, key: string): Promise<boolean> {
-  const instance = limiter(name);
-  if (!instance) return true;
+export async function checkDailyBudget(
+  name: string,
+  key: string,
+  tokens: number,
+): Promise<RateLimitResult> {
+  if (!redis) return ALLOWED_DEGRADED;
+
+  const id = `${name}:${tokens}`;
+  let instance = dailyLimiters.get(id);
+  if (!instance) {
+    instance = new Ratelimit({
+      redis,
+      limiter: Ratelimit.fixedWindow(tokens, '1 d'),
+      prefix: `taplead:budget:${name}`,
+      analytics: false,
+    });
+    dailyLimiters.set(id, instance);
+  }
 
   try {
-    const { remaining } = await instance.getRemaining(key);
-    return remaining > 0;
+    const { success, remaining, reset } = await instance.limit(key);
+    return {
+      allowed: success,
+      degraded: false,
+      remaining,
+      retryAfter: Math.max(0, Math.ceil((reset - Date.now()) / 1000)),
+    };
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -133,7 +167,7 @@ export async function peekRateLimit(name: LimitName, key: string): Promise<boole
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return true;
+    return ALLOWED_DEGRADED;
   }
 }
 
@@ -148,4 +182,50 @@ export function clientIp(headers: Headers): string {
   const forwarded = headers.get('x-forwarded-for');
   const first = forwarded?.split(',')[0]?.trim();
   return first || headers.get('x-real-ip') || 'unknown';
+}
+
+/**
+ * Chat strike counters (prompt-injection lockout). A strike is a pre-filter hit, a model
+ * `injection` outcome or a prompt-leak replacement. Fixed counters with an expiry, kept
+ * apart from the sliding-window limiters. Both fail open like the limiters: with Redis
+ * down every count reads 0 and the other guardrail layers still apply.
+ */
+const STRIKE_PREFIX = 'taplead:chat:strike:';
+
+export async function readStrikes(key: string): Promise<number> {
+  if (!redis) return 0;
+  try {
+    return Number((await redis.get<number>(`${STRIKE_PREFIX}${key}`)) ?? 0) || 0;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'chat_strikes_unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return 0;
+  }
+}
+
+/** Adds a strike and returns the new count (0 when the counter is unavailable). */
+export async function addStrike(key: string, ttlSeconds: number): Promise<number> {
+  if (!redis) return 0;
+  try {
+    const redisKey = `${STRIKE_PREFIX}${key}`;
+    // One round trip: a key can never be left without an expiry.
+    const [count] = await redis
+      .multi()
+      .incr(redisKey)
+      .expire(redisKey, ttlSeconds, 'NX')
+      .exec<[number, number]>();
+    return count;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'chat_strikes_unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return 0;
+  }
 }

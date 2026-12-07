@@ -2,6 +2,7 @@
 
 import { createContext, useEffect, useRef, useState } from 'react';
 import styles from '@/app/ui-slice.module.css';
+import { CtaChainProvider } from './cta-chain';
 
 export const ChatOpenContext = createContext(false);
 
@@ -62,9 +63,11 @@ export function ProspectShell({
 
   return (
     <ChatOpenContext.Provider value={chatOpen}>
-      <div ref={root} className={className} data-chat-open={chatOpen}>
-        {children}
-      </div>
+      <CtaChainProvider>
+        <div ref={root} className={className} data-chat-open={chatOpen}>
+          {children}
+        </div>
+      </CtaChainProvider>
     </ChatOpenContext.Provider>
   );
 }

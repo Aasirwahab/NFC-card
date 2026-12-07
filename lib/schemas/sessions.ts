@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { CODE_ALPHABET, CODE_LENGTH } from '@/lib/domain/codes';
+import { isPlausibleEmail } from '@/lib/capture/card-fields';
+import { linkedinHref } from '@/lib/domain/linkedin';
 import { domainFromWebsite } from '@/lib/enrich/domain';
 
 /**
@@ -17,6 +19,14 @@ const code = z
   .length(CODE_LENGTH)
   .regex(new RegExp(`^[${CODE_ALPHABET}]+$`), 'not a valid card code');
 
+// Only the server's first-tap paths may use the prospect registration marker.
+const registeredBy = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine((value) => value !== 'prospect_tap');
+
 /**
  * POST /api/sessions/register
  *
@@ -28,7 +38,7 @@ export const registerRequestSchema = z.object({
   session_id: z.string().uuid(),
   code,
   event_id: z.string().uuid(),
-  registered_by: z.string().trim().min(1).max(120),
+  registered_by: registeredBy,
   /** The optional two-second anchor taken at the table (§10.3). */
   first_name: z.string().trim().max(80).optional(),
 });
@@ -44,7 +54,7 @@ export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export const tapRegisterRequestSchema = z.object({
   session_id: z.string().uuid(),
   code,
-  registered_by: z.string().trim().min(1).max(120),
+  registered_by: registeredBy,
 });
 
 export type TapRegisterRequest = z.infer<typeof tapRegisterRequestSchema>;
@@ -68,9 +78,15 @@ const optionalEmail = z
   .transform((value) => (value === '' ? null : value))
   .nullable()
   .default(null)
-  .refine((value) => value === null || z.string().email().safeParse(value).success, {
-    message: 'Enter a valid email address.',
-  });
+  .refine(
+    (value) =>
+      value === null ||
+      (value.length <= 254 &&
+        (z.string().email().safeParse(value).success || isPlausibleEmail(value.toLowerCase()))),
+    {
+      message: 'Enter a valid email address.',
+    },
+  );
 
 /**
  * A link as a rep types it: "linkedin.com/in/someone" works as well as the full
@@ -99,6 +115,20 @@ const optionalUrl = z
       }
     },
     { message: 'Enter a link, like linkedin.com/in/their-name' },
+  );
+
+/** A LinkedIn profile: an https linkedin.com link (any subdomain) to /in/<someone>. Empty is allowed. */
+const optionalLinkedin = optionalUrl
+  .refine((value) => value === null || value.length <= 300, {
+    message: 'That LinkedIn link is too long.',
+  })
+  .refine(
+    (value) => {
+      if (value === null) return true;
+      if (!linkedinHref(value)) return false;
+      return /^\/in\/[^/]+/i.test(new URL(value).pathname);
+    },
+    { message: 'Enter their LinkedIn profile, like linkedin.com/in/their-name' },
   );
 
 /**
@@ -130,7 +160,7 @@ export const sessionDetailsSchema = z.object({
   prospect_phone: optionalText(40),
   /** Beats the email domain and any guess when deciding what to research. */
   prospect_website: optionalWebsite,
-  linkedin_url: optionalUrl,
+  linkedin_url: optionalLinkedin,
   niche: optionalText(80),
   /** Quick-select problems from the event's niche configuration (§3). */
   problems: z.array(z.string().trim().min(1).max(200)).max(12).default([]),
@@ -145,6 +175,46 @@ export const sessionDetailsSchema = z.object({
 });
 
 export type SessionDetails = z.infer<typeof sessionDetailsSchema>;
+
+/** The two fields whose rules tightened after rows were already saved. */
+const STRICT_LINK_FIELDS = ['linkedin_url', 'prospect_website'] as const;
+export type StoredLinks = { linkedin_url: string | null; prospect_website: string | null };
+
+/** Every other rule as before; these two are only trimmed, so an old stored value can be read back. */
+const legacySchema = sessionDetailsSchema.extend({
+  linkedin_url: optionalText(2000),
+  prospect_website: optionalText(200),
+});
+
+/** Did the strict schema fail only on the two tightened fields? Then a stored row may excuse it. */
+export function failedOnlyOnLinks(issues: { path: PropertyKey[] }[]): boolean {
+  return issues.every((i) => (STRICT_LINK_FIELDS as readonly PropertyKey[]).includes(i.path[0]!));
+}
+
+/**
+ * A save sends every field, so an old row whose LinkedIn link or website would fail today's rules
+ * must not block an unrelated edit. A value IDENTICAL to the stored one is accepted as it is
+ * (grandfathered); a changed one still has to pass the strict rule. Returns null when the
+ * body is not acceptable. PURE.
+ */
+export function grandfatherLinks(raw: unknown, stored: StoredLinks | null): SessionDetails | null {
+  const strict = sessionDetailsSchema.safeParse(raw);
+  if (strict.success) return strict.data;
+  if (!stored || !failedOnlyOnLinks(strict.error.issues)) return null;
+  const lenient = legacySchema.safeParse(raw);
+  if (!lenient.success) return null;
+  const data: Record<string, unknown> = { ...lenient.data };
+  const failed = new Set(strict.error.issues.map((i) => i.path[0] as keyof StoredLinks));
+  for (const field of failed) {
+    if (lenient.data[field] !== (stored[field]?.trim() || null)) return null;
+  }
+  // A link that passed today's rules is stored in today's form (https added, host only).
+  const input = raw as Record<string, unknown>;
+  if (!failed.has('linkedin_url')) data.linkedin_url = optionalLinkedin.parse(input.linkedin_url);
+  if (!failed.has('prospect_website'))
+    data.prospect_website = optionalWebsite.parse(input.prospect_website);
+  return data as SessionDetails;
+}
 
 /**
  * True when the rep has captured no way to reach this prospect if they never
