@@ -114,7 +114,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
                     <>
                       {' · '}
                       <Link
-                        href={`/sessions/${b.sessionId}`}
+                        href={`/sessions/${b.sessionId}/edit`}
                         className="underline underline-offset-2"
                       >
                         Conversation

@@ -7,7 +7,7 @@ import { normaliseRequestContact } from '@/lib/domain/prospect-requests';
 function sqlRegex(file: string, pattern: RegExp): RegExp {
   const match = readFileSync(`supabase/migrations/${file}`, 'utf8').match(pattern);
   if (!match) throw new Error(`no phone check in ${file}`);
-  return new RegExp(match[1]);
+  return new RegExp(match[1]!);
 }
 
 const callCheck = sqlRegex(
@@ -31,7 +31,7 @@ describe('phone constraints accept what the normalisers produce', () => {
     expect(out).toMatch(callCheck);
   });
   it.each(samples)('card lead: %s', (raw) => {
-    const lead = normaliseCardLead({ name: 'A', email: 'a@b.co', phone: raw });
+    const lead = normaliseCardLead({ name: 'A', email: 'a@b.co', phone: raw, consent: true });
     expect(lead?.phone).toMatch(leadCheck);
   });
 });
