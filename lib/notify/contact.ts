@@ -43,7 +43,12 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
 
     const lastAlert = await deps.lastAlertAt(sessionId);
     const now = (deps.now ?? Date.now)();
-    if (lastAlert && now - new Date(lastAlert).getTime() < CONTACT_ALERT_WINDOW_MS) {
+    // An explicit request ("call me" / "send details") is never suppressed by the cooldown.
+    if (
+      !data.request &&
+      lastAlert &&
+      now - new Date(lastAlert).getTime() < CONTACT_ALERT_WINDOW_MS
+    ) {
       deps.log('contact_alert_skipped', { sessionId, reason: 'recent_alert' });
       return;
     }

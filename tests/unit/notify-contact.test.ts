@@ -115,6 +115,18 @@ describe('the notify_contact handler', () => {
       expect(sent).toEqual([]);
     },
   );
+  it('never suppresses an explicit request inside the cooldown', async () => {
+    const recent = new Date(NOW - 2 * 60_000).toISOString();
+    const asked: ContactAlertData = {
+      ...tom,
+      consentAt: '2026-11-14T12:28:00.000Z',
+      request: { kind: 'call', channel: 'call' },
+    };
+    const { handler, context, sent, recorded } = harness(asked, recent);
+    await handler(context());
+    expect(sent).toHaveLength(1);
+    expect(recorded).toEqual([SESSION]);
+  });
   it('records a sent alert and skips a second one within 10 minutes, logging it', async () => {
     const first = harness(tom);
     await first.handler(first.context());
