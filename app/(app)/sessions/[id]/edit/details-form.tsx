@@ -98,7 +98,7 @@ export function DetailsForm({
   events: { id: string; name: string }[];
   /** True when a search provider is configured, so the "find it" buttons can work. */
   lookupEnabled: boolean;
-  /** True when a card-reading model is configured. */
+  /** True when photos without a contact QR can be sent to the card reader. */
   scanEnabled: boolean;
   aiEnabled: boolean;
   justRegistered: boolean;
@@ -1325,6 +1325,10 @@ function CardScan({
         setMessage('From their contact QR. Tap any field below to correct it.');
         return;
       }
+      if (!scanEnabled) {
+        setMessage('No LinkedIn or contact QR found. Try a clearer photo or type their details.');
+        return;
+      }
       const blob = await shrinkToJpeg(file, 1400);
       if (stale()) return;
       const read = await apiUpload<CardFields>('/api/capture/card', blob, {
@@ -1366,7 +1370,6 @@ function CardScan({
     }
   }
 
-  if (!scanEnabled) return null;
   return (
     <div className="mt-4">
       <button
@@ -1376,7 +1379,11 @@ function CardScan({
         className={styles.scanButton}
       >
         <Camera className="h-5 w-5" aria-hidden="true" />
-        {scanning ? 'Reading card…' : 'Scan card, badge or QR'}
+        {scanning
+          ? 'Reading photo…'
+          : scanEnabled
+            ? 'Scan card, badge or QR'
+            : 'Scan LinkedIn or contact QR'}
       </button>
       <input
         ref={camera}

@@ -45,6 +45,7 @@ const STATUS =
   /\b(open to work|looking for|seeking|hiring|available for|job seeker|unemployed|actively|student|studying|aspiring)\b/i;
 const PLACE =
   /,|\b(area|greater|region|metropolitan|united (kingdom|states|arab emirates)|county)\b/i;
+const BARE_DISCIPLINE = /^(software engineering|business development|sales)$/i;
 const CUT = /(\.{3}|…)/;
 /** Company endings that make an unspaced non-Latin phrase a company rather than a job title. */
 const NON_LATIN_COMPANY =
@@ -73,7 +74,7 @@ function company(text: string): string | null {
  */
 function bareCompany(text: string): string | null {
   const c = company(text);
-  if (!c || TITLE_WORDS.test(c)) return null;
+  if (!c || TITLE_WORDS.test(c) || BARE_DISCIPLINE.test(c)) return null;
   if (/[^\p{Script=Latin}\p{N}\s&.'’+\-/()]/u.test(c)) return NON_LATIN_COMPANY.test(c) ? c : null;
   const words = c.split(' ');
   if (words.length > 4) return null;
