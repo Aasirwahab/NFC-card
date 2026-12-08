@@ -19,7 +19,7 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  * The rep sees a notice on Today for a pending removal or erasure.
  * Same-origin only; limited to 5 an hour per card and IP, and 30 an hour per card.
  *
- *   200 { ok: true, removed, scope? }    403 forbidden    404 not_found    429 rate_limited
+ *   200 { ok: true, removed, scope?: 'session' | 'pending' | 'request' | 'lead' }    403 forbidden    404 not_found    429 rate_limited
  */
 export const dynamic = 'force-dynamic';
 
@@ -122,7 +122,8 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     }
     if (leads && leads.length > 0) {
       console.info(JSON.stringify({ event: 'prospect_removed_own_record', proof: 'lead' }));
-      return json({ ok: true, removed: true, scope: 'session' });
+      // Only the visitor's own shared details went: the page (the rep's portfolio) stays.
+      return json({ ok: true, removed: true, scope: 'lead' });
     }
   }
 
