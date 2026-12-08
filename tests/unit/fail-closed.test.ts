@@ -59,7 +59,7 @@ describe('rate limits with Redis down', () => {
     for (let i = 0; i < 4; i += 1) results.push(await checkRateLimit('landingEmail', 'ip-mem'));
     expect(results.map((r) => r.allowed)).toEqual([true, true, true, false]);
     expect(results.every((r) => r.degraded)).toBe(true);
-    expect(results[3].retryAfter).toBeGreaterThan(0);
+    expect(results[3]!.retryAfter).toBeGreaterThan(0);
     // Another visitor is unaffected.
     expect((await checkRateLimit('landingEmail', 'ip-other')).allowed).toBe(true);
     expect(state.alert).toHaveBeenCalledWith(

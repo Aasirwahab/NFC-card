@@ -160,7 +160,7 @@ function memoryLimit(name: LimitName, key: string): RateLimitResult {
       allowed: false,
       degraded: true,
       remaining: 0,
-      retryAfter: Math.max(1, Math.ceil((hits[0] + span - now) / 1000)),
+      retryAfter: Math.max(1, Math.ceil(((hits[0] ?? now) + span - now) / 1000)),
     };
   }
   hits.push(now);

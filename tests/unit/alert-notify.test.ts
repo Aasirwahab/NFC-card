@@ -30,11 +30,11 @@ describe('notifyStaff', () => {
   it('emails every staff address for an alert worth waking up for', async () => {
     expect(await notifyStaff('queue_stalled', { staleQueued: 5 })).toBe('sent');
     expect(m.send).toHaveBeenCalledTimes(2);
-    expect(m.send.mock.calls[0][0]).toMatchObject({
+    expect(m.send.mock.calls[0]![0]).toMatchObject({
       to: 'a@x.test',
       subject: '[INSIGNAR alert] queue_stalled',
     });
-    expect(m.send.mock.calls[0][0].text).toContain('"staleQueued": 5');
+    expect(m.send.mock.calls[0]![0].text).toContain('"staleQueued": 5');
     expect(m.claim).toHaveBeenCalledWith('alert-email:queue_stalled', 3600);
   });
 

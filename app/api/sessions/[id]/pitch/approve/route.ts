@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * The rep approves (or withdraws approval of) the current pitch. Only matters
@@ -22,6 +23,7 @@ const bodySchema = z.object({
 
 export const POST = withRep(async (rep, request, context: Context) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
   const parsed = bodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
 
