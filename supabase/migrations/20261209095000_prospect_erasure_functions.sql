@@ -41,14 +41,16 @@ begin
      and visitor_token_hash in (
        v_session.prospect_visit_token_hash, v_session.prospect_answer_token_hash, v_visitor_hash
      );
-  -- Leads saved before v0.3.0 carry neither link. On this card, the one with the prospect's
-  -- own email is theirs (card_leads.email is stored lower-case).
-  if v_session.prospect_email is not null then
-    delete from public.card_leads
-     where card_id = v_session.card_id
-       and session_id is null and visitor_token_hash is null
-       and email = lower(btrim(v_session.prospect_email));
-  end if;
+  -- Leads saved before v0.3.0 carry neither link. On this card, one left since this session
+  -- was registered under an email the prospect gave (the rep's record or their own answers)
+  -- is theirs; card_leads.email is stored lower-case. prospect_remove_session links these
+  -- first, so they are hidden during the grace period too.
+  delete from public.card_leads
+   where card_id = v_session.card_id
+     and session_id is null and visitor_token_hash is null
+     and created_at >= v_session.registered_at
+     and email in (lower(btrim(v_session.prospect_email)),
+                   lower(btrim(v_session.prospect_submitted_email)));
 
   -- Session locks serialize this with deliveries that know the session, directly or
   -- through a booking. Save the hashes before deleting their source rows.
@@ -92,6 +94,13 @@ begin
      where card_id = v_session.card_id and visitor_token_hash = p_visitor_token_hash
        and session_id is null;
   end if;
+  -- The same rule delete_session uses for leads from before v0.3.0, which carry no link.
+  update public.card_leads set session_id = p_session_id
+   where card_id = v_session.card_id
+     and session_id is null and visitor_token_hash is null
+     and created_at >= v_session.registered_at
+     and email in (lower(btrim(v_session.prospect_email)),
+                   lower(btrim(v_session.prospect_submitted_email)));
   if v_session.erasure_requested_at is null then
     insert into public.prospect_removals(user_id, event_id, proof, status, session_id, visitor_token_hash)
     values (p_user_id, v_session.event_id, p_proof, 'pending', p_session_id, p_visitor_token_hash);

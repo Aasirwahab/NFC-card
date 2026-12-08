@@ -1,9 +1,9 @@
 set local lock_timeout = '5s';
 
 -- While a prospect's removal is pending (sessions.erasure_requested_at is set) nothing may
--- write to their session or act on it: no view or tap alert, no rep edit, approval or paid
--- re-run, and no release or void that would hand the card on while it is still marked
--- removed. Every check is in the same statement as the write, so a removal that commits
+-- write to their session or act on it: no view or tap alert, no rep edit, approval, rating,
+-- follow-up mark, request completion, event move or paid re-run, and no release or void that
+-- would hand the card on while it is still marked removed. Every check is in the same statement as the write, so a removal that commits
 -- first always wins. Restore clears erasure_requested_at and lifts all of them.
 --
 -- Old code never sets erasure_requested_at, so v0.2.2 behaves exactly as before.
@@ -15,6 +15,10 @@ set local lock_timeout = '5s';
 --   approve_pitch             20261021100000_review_before_live.sql
 --   confirm_prospect_website  20261208170000_enrichment_revision_lifecycle.sql
 --   requeue_enrichment        20261208170000_enrichment_revision_lifecycle.sql
+--   rate_pitch                20260922090000_rep_pitch_review.sql
+--   mark_followup_sent        20261106090000_followup_state.sql
+--   mark_prospect_request_done 20261114110000_prospect_requests.sql
+--   move_session_to_event     20260929091000_move_session_event.sql
 
 create or replace function public.release_card(
   p_session_id uuid,
@@ -103,8 +107,8 @@ declare
   v_source    text := case when p_source = 'qr' then 'qr' else 'nfc' end;
 begin
   -- SET expressions read the row as it was before this update, so the source is
-  -- written exactly when first_viewed_at is. A view that lands after a removal
-  -- records nothing and queues no tap alert.
+  -- written exactly when first_viewed_at is. A view that lands after a removal, or after
+  -- the session was released or voided, records nothing and queues no tap alert.
   update public.sessions
      set view_count        = view_count + 1,
          last_viewed_at    = now(),
@@ -112,6 +116,7 @@ begin
                                   else first_view_source end,
          first_viewed_at   = coalesce(first_viewed_at, now())
    where id = p_session_id
+     and status = 'active'
      and erasure_requested_at is null
   returning (view_count = 1), user_id into v_was_first, v_user_id;
 
@@ -292,6 +297,156 @@ begin
          run_after = now(),
          last_error = null
    where jobs.status = 'queued';
+
+  return v_session;
+end $fn$;
+
+create or replace function public.rate_pitch(
+  p_session_id uuid,
+  p_user_id    uuid,
+  p_rating     smallint,
+  p_reason     text
+) returns public.pitch_ratings
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_session public.sessions;
+  v_row     public.pitch_ratings;
+begin
+  select * into v_session
+    from public.sessions
+   where id = p_session_id and user_id = p_user_id and status = 'active'
+     and erasure_requested_at is null;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  if v_session.generated_pitch is null then
+    raise exception 'nothing_to_rate' using errcode = 'P0001';
+  end if;
+
+  insert into public.pitch_ratings
+    (session_id, user_id, pitch, model, prompt, rating, reason)
+  values
+    (p_session_id, p_user_id, v_session.generated_pitch, v_session.generated_pitch_model,
+     v_session.generated_pitch_prompt, p_rating, nullif(btrim(p_reason), ''))
+  on conflict (session_id, md5(pitch)) do update
+     set rating   = excluded.rating,
+         reason   = excluded.reason,
+         rated_at = now()
+  returning * into v_row;
+
+  return v_row;
+end $fn$;
+
+create or replace function public.mark_followup_sent(p_session_id uuid, p_user_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_updated int;
+begin
+  update public.sessions
+     set followup_sent_at = now()
+   where id = p_session_id
+     and user_id = p_user_id
+     and status = 'active' and erasure_requested_at is null
+     and followup_sent_at is null
+     and followup_outcome is null;
+
+  get diagnostics v_updated = row_count;
+  if v_updated = 1 then
+    insert into public.session_events(session_id, type) values (p_session_id, 'followup_sent');
+  end if;
+
+  if exists (
+    select 1 from public.sessions
+     where id = p_session_id and user_id = p_user_id and status = 'active' and erasure_requested_at is null
+       and followup_outcome is not null
+  ) then
+    raise exception 'followup_closed' using errcode = 'P0001';
+  end if;
+
+  -- Keep the draft row from the no-tap job in step, if there is one.
+  update public.followup_drafts
+     set sent_at = coalesce(sent_at, now())
+   where session_id = p_session_id
+     and exists (
+       select 1 from public.sessions s
+        where s.id = p_session_id and s.user_id = p_user_id and s.status = 'active' and s.erasure_requested_at is null
+     );
+
+  return exists (
+    select 1 from public.sessions
+     where id = p_session_id and user_id = p_user_id and status = 'active' and erasure_requested_at is null
+  );
+end $fn$;
+
+create or replace function public.mark_prospect_request_done(
+  p_session_id uuid, p_request_id uuid, p_user_id uuid
+) returns boolean
+language plpgsql security definer set search_path = public, pg_temp
+as $fn$
+begin
+  perform 1 from public.sessions
+  where id = p_session_id and user_id = p_user_id and status = 'active'
+    and erasure_requested_at is null for update;
+  if not found then return false; end if;
+  update public.prospect_requests set status = 'done', done_at = now()
+  where id = p_request_id and session_id = p_session_id and status = 'open';
+  if found then
+    update public.sessions set followup_sent_at = now() where id = p_session_id;
+    return true;
+  end if;
+  return exists (select 1 from public.prospect_requests
+                 where id = p_request_id and session_id = p_session_id and status = 'done');
+end $fn$;
+
+create or replace function public.move_session_to_event(
+  p_session_id uuid,
+  p_event_id   uuid,
+  p_user_id    uuid
+) returns public.sessions
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_session public.sessions;
+  v_seq     int;
+begin
+  select * into v_session
+    from public.sessions
+   where id = p_session_id and user_id = p_user_id and status = 'active'
+     and erasure_requested_at is null
+   for update;
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  if v_session.event_id = p_event_id then
+    return v_session;
+  end if;
+
+  update public.events
+     set next_card_sequence = next_card_sequence + 1
+   where id = p_event_id and user_id = p_user_id
+  returning next_card_sequence - 1 into v_seq;
+  if v_seq is null then
+    raise exception 'event_not_found' using errcode = 'P0002';
+  end if;
+
+  update public.sessions
+     set event_id = p_event_id,
+         event_sequence_number = v_seq,
+         colour_tag = public.colour_for_sequence(v_seq)
+   where id = p_session_id
+  returning * into v_session;
 
   return v_session;
 end $fn$;

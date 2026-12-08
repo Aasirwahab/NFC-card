@@ -441,6 +441,7 @@ describe('writes that land after a removal', () => {
     ['approve_pitch (withdraw)', 'select public.approve_pitch($1, $2, false)'],
     ['confirm_prospect_website', "select public.confirm_prospect_website($1, $2, 'https://x.co')"],
     ['requeue_enrichment', 'select public.requeue_enrichment($1, $2)'],
+    ['rate_pitch', "select public.rate_pitch($1, $2, 1::smallint, 'meh')"],
   ])('refuses %s', async (_name, sql) => {
     const { sessionId, userId } = await pendingWithPitch();
     await expect(db.query(sql, [sessionId, userId])).rejects.toThrow(/session_not_found/);
@@ -452,22 +453,106 @@ describe('writes that land after a removal', () => {
       ).rows,
     ).toEqual([]);
   });
+  it('marks no follow-up sent, completes no request and moves the session to no event', async () => {
+    const { sessionId, userId } = await pendingWithPitch();
+    const {
+      rows: [request],
+    } = await db.query<{ id: string }>(
+      `insert into public.prospect_requests
+         (session_id, kind, channel, contact_value, consent_version, requester_token_hash)
+       values ($1, 'call', 'call', '+447700900123', 'v1', repeat('a',64)) returning id`,
+      [sessionId],
+    );
+    expect(
+      (await db.query('select public.mark_followup_sent($1, $2) as ok', [sessionId, userId])).rows,
+    ).toEqual([{ ok: false }]);
+    expect(
+      (
+        await db.query('select public.mark_prospect_request_done($1, $2, $3) as ok', [
+          sessionId,
+          request!.id,
+          userId,
+        ])
+      ).rows,
+    ).toEqual([{ ok: false }]);
+    const {
+      rows: [event],
+    } = await db.query<{ id: string }>(
+      "insert into public.events(user_id, name) values ($1, 'Other') returning id",
+      [userId],
+    );
+    await expect(
+      db.query('select public.move_session_to_event($1, $2, $3)', [sessionId, event!.id, userId]),
+    ).rejects.toThrow(/session_not_found/);
+    expect(
+      (
+        await db.query(
+          `select s.followup_sent_at, r.status from public.sessions s
+             join public.prospect_requests r on r.session_id = s.id where s.id = $1`,
+          [sessionId],
+        )
+      ).rows,
+    ).toEqual([{ followup_sent_at: null, status: 'open' }]);
+  });
+
+  it('records no view on a released or voided session', async () => {
+    const { sessionId, userId } = await register();
+    await db.query('select public.void_session($1, $2)', [sessionId, userId]);
+    expect(
+      (await db.query('select public.record_prospect_view($1) as first', [sessionId])).rows,
+    ).toEqual([{ first: false }]);
+    expect(
+      (
+        await db.query("select 1 from public.jobs where session_id = $1 and type = 'notify_tap'", [
+          sessionId,
+        ])
+      ).rows,
+    ).toEqual([]);
+  });
 });
 
-it('erases a pre-v0.3.0 lead with no session or token when its email is the prospect’s', async () => {
-  const { sessionId, userId, cardId } = await register();
-  await db.query("update public.sessions set prospect_email = ' Pat@Example.com' where id = $1", [
-    sessionId,
-  ]);
-  for (const email of ['pat@example.com', 'someone@example.com']) {
-    await db.query(
-      `insert into public.card_leads (user_id, card_id, name, email, consent_version)
-       values ($1, $2, 'Visitor', $3, 'v1')`,
+describe('pre-v0.3.0 leads with no session or token', () => {
+  const legacy = (userId: string, cardId: string, email: string, createdAt = 'now()') =>
+    db.query(
+      `insert into public.card_leads (user_id, card_id, name, email, consent_version, created_at)
+       values ($1, $2, 'Visitor', $3, 'v1', ${createdAt})`,
       [userId, cardId, email],
     );
-  }
-  await db.query('select public.delete_session($1, $2)', [sessionId, userId]);
-  expect(
-    (await db.query('select email from public.card_leads where card_id = $1', [cardId])).rows,
-  ).toEqual([{ email: 'someone@example.com' }]);
+  const emails = async (cardId: string) =>
+    (
+      await db.query<{ email: string }>(
+        'select email from public.card_leads where card_id = $1 order by email',
+        [cardId],
+      )
+    ).rows.map((r) => r.email);
+
+  it('are erased with the session when the email is one the prospect gave since registration', async () => {
+    const { sessionId, userId, cardId } = await register();
+    await db.query(
+      `update public.sessions set prospect_email = ' Pat@Example.com',
+         prospect_submitted_email = 'INFO@example.com' where id = $1`,
+      [sessionId],
+    );
+    // The prospect's own answers address, left since registration: theirs.
+    await legacy(userId, cardId, 'info@example.com');
+    await legacy(userId, cardId, 'someone@example.com');
+    // The rep's recorded address, but left before this session existed: another visit.
+    await legacy(userId, cardId, 'pat@example.com', "now() - interval '30 days'");
+    await db.query('select public.delete_session($1, $2)', [sessionId, userId]);
+    expect(await emails(cardId)).toEqual(['pat@example.com', 'someone@example.com']);
+  });
+
+  it('are hidden with the session while the removal is pending', async () => {
+    const { sessionId, userId, cardId } = await register();
+    await db.query(
+      "update public.sessions set prospect_submitted_email = 'pat@example.com' where id = $1",
+      [sessionId],
+    );
+    await legacy(userId, cardId, 'pat@example.com');
+    await remove(sessionId, userId, 'first_visit');
+    expect(
+      (await db.query('select session_id from public.card_leads where card_id = $1', [cardId]))
+        .rows,
+    ).toEqual([{ session_id: sessionId }]);
+  });
 });
