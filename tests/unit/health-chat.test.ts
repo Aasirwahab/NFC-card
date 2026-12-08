@@ -1,0 +1,45 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+
+const envState = vi.hoisted(() => ({ CHAT_ENABLED: true, MODEL_CHAT: 'mock' }));
+vi.mock('@/lib/env', () => ({ env: envState }));
+vi.mock('@/lib/security/once', () => ({
+  claimOnce: vi.fn(),
+  pingRedis: vi.fn(async () => ({ status: 'ok' })),
+}));
+vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
+vi.mock('@/lib/jobs/handlers', () => ({ handlers: { enrich: () => {} } }));
+vi.mock('@/lib/db/service', () => ({
+  serviceClient: () => ({
+    from: () => {
+      const chain: Record<string, unknown> = {};
+      for (const k of ['select', 'eq', 'in', 'order']) chain[k] = () => chain;
+      chain.gte = async () => ({ count: 0, data: [], error: null });
+      chain.limit = async () => ({ data: [], error: null });
+      return chain;
+    },
+  }),
+}));
+
+import { GET } from '@/app/api/health/route';
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(Date.now() + 60_000));
+});
+
+it('reports chat degraded (still 200) when chat is on with the mock model', async () => {
+  envState.CHAT_ENABLED = true;
+  envState.MODEL_CHAT = 'mock';
+  const res = await GET();
+  expect(res.status).toBe(200);
+  expect((await res.json()).checks.chat).toBe('degraded');
+});
+
+it('reports chat ok with a real model, or with chat switched off', async () => {
+  envState.MODEL_CHAT = 'some/model';
+  expect((await (await GET()).json()).checks.chat).toBe('ok');
+  vi.setSystemTime(new Date(Date.now() + 60_000));
+  envState.CHAT_ENABLED = false;
+  envState.MODEL_CHAT = 'mock';
+  expect((await (await GET()).json()).checks.chat).toBe('ok');
+});

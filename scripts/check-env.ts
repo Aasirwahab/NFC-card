@@ -47,4 +47,17 @@ if (
   );
 }
 
+// Same idea for chat: with the mock model, visitors get canned answers. Loud, not fatal.
+if (
+  (process.env.VERCEL_ENV ?? '') === 'production' &&
+  (process.env.CHAT_ENABLED ?? 'true').trim() !== 'false' &&
+  (!process.env.MODEL_CHAT?.trim() || process.env.MODEL_CHAT.trim() === 'mock')
+) {
+  console.warn(
+    '\n!! WARNING: VERCEL_ENV=production, CHAT_ENABLED is on, but MODEL_CHAT is "mock" or unset.\n' +
+      '!! Visitors will get canned chat replies and /api/health reports checks.chat: "degraded".\n' +
+      '!! Set MODEL_CHAT and MODEL_API_KEY, or set CHAT_ENABLED=false.\n',
+  );
+}
+
 console.log('Environment check passed.');
