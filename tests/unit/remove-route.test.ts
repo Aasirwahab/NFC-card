@@ -137,3 +137,35 @@ it('does nothing when the request cookie matches no request on this card', async
   expect(await call()).toEqual([200, { ok: true, removed: false }]);
   expect(state.rpc).not.toHaveBeenCalled();
 });
+
+it('deletes for the first-visit browser, even if it never submitted or asked anything', async () => {
+  state.session = {
+    id: 's1',
+    user_id: 'u1',
+    prospect_answer_token_hash: null,
+    prospect_visit_token_hash: hash,
+  };
+  state.jar.prospect_visit = TOKEN;
+  expect(await call()).toEqual([200, { ok: true, removed: true }]);
+  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+});
+
+it('does nothing for a different browser than the first visitor, or when none was recorded', async () => {
+  state.session = {
+    id: 's1',
+    user_id: 'u1',
+    prospect_answer_token_hash: null,
+    prospect_visit_token_hash: hash,
+  };
+  state.jar.prospect_visit = 'b'.repeat(64);
+  await call();
+  state.session = {
+    id: 's1',
+    user_id: 'u1',
+    prospect_answer_token_hash: null,
+    prospect_visit_token_hash: null,
+  };
+  state.jar.prospect_visit = TOKEN;
+  await call();
+  expect(state.rpc).not.toHaveBeenCalled();
+});

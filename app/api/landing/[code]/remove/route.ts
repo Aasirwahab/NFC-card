@@ -16,7 +16,8 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  * the session, the chat, the booking record and the queued jobs go, and the card is
  * voided so it cannot be re-used for the same person.
  *
- * It needs proof it is the prospect's own browser (see below). The answer is the same
+ * It needs proof it is the prospect's own browser (see below): any of the answers,
+ * request or first-visit cookies. The answer is the same
  * whether or not anything was deleted, so this reveals nothing about which codes exist. Limited to 5 an hour per IP.
  *
  *   200 { ok: true }    404 not_found (malformed code)    429 rate_limited
@@ -49,7 +50,7 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
             'remove session read',
             await db
               .from('sessions')
-              .select('id, user_id, prospect_answer_token_hash')
+              .select('id, user_id, prospect_answer_token_hash, prospect_visit_token_hash')
               .eq('card_id', card.id)
               .eq('status', 'active')
               .maybeSingle(),
@@ -64,13 +65,20 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   // A written-but-unverified sticker is the neutral page: nothing here, same answer.
   // Knowing the code is not enough: the same proof the page uses is needed. A Phone
   // Card needs its screen cookie; a physical card needs the prospect-answers cookie
-  // of the browser that submitted details, or the request cookie of one that asked for a call. Without it nothing happens, same answer.
+  // of the browser that submitted details, the request cookie of one that asked for a call, or the
+  // first-visit cookie of the browser that first opened the card. Without it nothing happens, same answer.
   const jar = await cookies();
   const hash = prospectAnswerHash(code, undefined, jar);
   let proven = false;
   if (card && session) {
     if (card.screen_issued_at) proven = await mayOpenCard(card, code, session);
     else if (hash && hash === session.prospect_answer_token_hash) proven = true;
+    else if (
+      // The first browser to open the card holds this token (route /visit).
+      session.prospect_visit_token_hash &&
+      contactTokenHash(jar.get('prospect_visit')?.value) === session.prospect_visit_token_hash
+    )
+      proven = true;
     else {
       // A prospect who only asked for a call back holds the request cookie, not the
       // answers one. It proves the browser if it matches a request on this card.

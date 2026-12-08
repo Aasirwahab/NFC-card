@@ -27,6 +27,7 @@ import { EmailMe } from './email-me';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { LinkedInConnect } from './linkedin-connect';
 import { RemoveDetails } from './remove-details';
+import { VisitMark } from './visit-mark';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
 import { LeaveDetails } from './leave-details';
@@ -519,7 +520,12 @@ export function Footer({
           Privacy
         </Link>
       </div>
-      {removeCode ? <RemoveDetails code={removeCode} /> : null}
+      {removeCode ? (
+        <>
+          <VisitMark code={removeCode} />
+          <RemoveDetails code={removeCode} />
+        </>
+      ) : null}
       <p className="mt-4 w-full basis-full text-[12px]">
         <Link href="/?ref=card" className="text-ink-3">
           Made with INSIGNAR
