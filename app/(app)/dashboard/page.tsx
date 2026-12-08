@@ -2,7 +2,7 @@ import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
 import { SharedDetailsList } from '@/components/shared-details';
 import { getStaff } from '@/lib/auth/staff';
 import { listUpcomingBookings } from '@/lib/db/bookings';
-import { formatLondon } from '@/lib/booking/upcoming';
+import { formatInZone } from '@/lib/booking/upcoming';
 import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
 import { listProspectRemovals } from '@/lib/db/removals';
@@ -17,6 +17,7 @@ import { TapGuide } from '@/components/tap-guide';
 import { SessionRow } from '@/components/session-row';
 import { FollowupCard } from '@/components/followup-card';
 import {
+  getProfile,
   getSetupProgress,
   listEvents,
   listFollowups,
@@ -49,7 +50,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings, removals] =
+  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings, removals, profile] =
     await Promise.all([
       listEvents(rep.userId),
       listSessions(rep.userId, { eventId }),
@@ -59,7 +60,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       listCardLeads(rep.userId),
       getStaff().then((staff) => listUpcomingBookings(rep.userId, Boolean(staff))),
       listProspectRemovals(rep.userId),
+      getProfile(rep.userId),
     ]);
+  const timezone = profile?.timezone ?? 'UTC';
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
@@ -107,7 +110,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
               <li key={removal.id}>
                 A prospect removed their details
                 {removal.eventName ? ` (${removal.eventName})` : ''} ·{' '}
-                {formatLondon(removal.removedAt)}
+                {formatInZone(removal.removedAt, timezone)}
                 {removal.proof === 'first_visit'
                   ? '. They had only opened the card, without sending anything.'
                   : ''}
@@ -127,7 +130,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
               <li key={b.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <span className="text-ink">{b.name ?? b.email ?? 'Someone'}</span>
                 <span className="text-ink-2">
-                  {formatLondon(b.startsAt)}
+                  {formatInZone(b.startsAt, timezone)}
                   {b.sessionId ? (
                     <>
                       {' · '}
