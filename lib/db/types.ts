@@ -1434,7 +1434,7 @@ export type Database = {
       };
       purge_expired_sessions: {
         Args: { p_months: number; p_now?: string; p_limit?: number };
-        Returns: number;
+        Returns: number | null;
       };
       pick_event: {
         Args: { p_user_id: string };

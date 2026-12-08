@@ -143,7 +143,9 @@ export async function GET(request: Request) {
           error = result.error.message;
           break;
         }
-        total += result.data ?? 0;
+        // null: another purge holds the database lock. Not "nothing due": stop, publish nothing.
+        if (result.data === null) break;
+        total += result.data;
         if ((result.data ?? 0) < PURGE_BATCH) {
           // A short batch is not proof: a due session can be skipped while locked.
           const due = await serviceClient().rpc('purge_backlog_exists', {

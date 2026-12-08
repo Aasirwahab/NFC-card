@@ -243,6 +243,124 @@ describe('purge backstop for racing Cal.com deliveries', () => {
   });
 });
 
+describe('late work for a session pending removal', () => {
+  const pend = (id: string) =>
+    db.query('update public.sessions set erasure_requested_at = now() where id = $1', [id]);
+  const restore = (id: string) =>
+    db.query('update public.sessions set erasure_requested_at = null where id = $1', [id]);
+
+  it('claim_chat_response returns null and counts nothing', async () => {
+    const { sessionId } = await register();
+    const count = async () =>
+      (
+        await db.query<{ c: number }>(
+          'select chat_response_count as c from public.sessions where id = $1',
+          [sessionId],
+        )
+      ).rows[0]!.c;
+    await pend(sessionId);
+    const r = await db.query<{ r: number | null }>('select public.claim_chat_response($1) as r', [
+      sessionId,
+    ]);
+    expect(r.rows[0]!.r).toBeNull();
+    expect(await count()).toBe(0);
+    await restore(sessionId);
+    expect(
+      (await db.query<{ r: number }>('select public.claim_chat_response($1) as r', [sessionId]))
+        .rows[0]!.r,
+    ).toBe(1);
+  });
+
+  it('register_card does not replay a session pending removal', async () => {
+    const { userId, eventId, codes } = await seedFixture(db, { cards: 1 });
+    const sessionId = crypto.randomUUID();
+    const args = [sessionId, codes[0], eventId, userId, 'Rep'];
+    await db.query('select public.register_card($1, $2, $3, $4, $5, null)', args);
+    await pend(sessionId);
+    await expect(
+      db.query('select public.register_card($1, $2, $3, $4, $5, null)', args),
+    ).rejects.toThrow('card_already_assigned');
+    await restore(sessionId);
+    await db.query('select public.register_card($1, $2, $3, $4, $5, null)', args);
+  });
+
+  it('a code that does not exist stops at card_not_found before any lock or row', async () => {
+    const { userId, eventId } = await seedFixture(db, { cards: 0 });
+    for (const sql of [
+      `select public.register_card(gen_random_uuid(), 'NOPE0000', '${eventId}', '${userId}', 'Rep', null)`,
+      `select public.mark_card_lost('NOPE0000', '${userId}')`,
+      `select public.ops_reassign_card('NOPE0000', '${userId}')`,
+    ]) {
+      await expect(db.query(sql)).rejects.toThrow('card_not_found');
+    }
+  });
+
+  it('keeps an enrich job dormant while the removal is pending, and claimable after a restore', async () => {
+    const { sessionId, userId } = await register();
+    await db.query(
+      `update public.sessions set details_completed_at = now(), enrichment_status = 'queued', details_revision = 1 where id = $1`,
+      [sessionId],
+    );
+    await db.query(
+      `insert into public.jobs(type, session_id, user_id, payload) values ('enrich', $1, $2, '{"details_revision":1}')`,
+      [sessionId, userId],
+    );
+    await pend(sessionId);
+    const claim = () =>
+      db.query<{ id: string }>(`select id from public.claim_jobs('w', 5, array['enrich'])`);
+    expect((await claim()).rows).toEqual([]);
+    const status = async () =>
+      (
+        await db.query<{ enrichment_status: string }>(
+          'select enrichment_status from public.sessions where id = $1',
+          [sessionId],
+        )
+      ).rows[0]!.enrichment_status;
+    expect(await status()).toBe('queued');
+    await restore(sessionId);
+    expect((await claim()).rows).toHaveLength(1);
+    expect(await status()).toBe('processing');
+  });
+
+  it('chat turns and drafts write nothing for a voided or deleted session, without an error', async () => {
+    const voided = await register();
+    await db.query("update public.sessions set status = 'voided' where id = $1", [
+      voided.sessionId,
+    ]);
+    const gone = crypto.randomUUID();
+    for (const id of [voided.sessionId, gone]) {
+      await db.query(`select public.record_chat_turn($1, 'q', 'a')`, [id]);
+      await db.query(`select public.record_assistant_turn($1, 'q', 'a')`, [id]);
+      expect(
+        (
+          await db.query<{ r: boolean }>(
+            `select public.save_followup_draft($1, 'email', 'x') as r`,
+            [id],
+          )
+        ).rows[0]!.r,
+      ).toBe(false);
+    }
+    expect(
+      (
+        await db.query('select 1 from public.chat_messages where session_id = $1', [
+          voided.sessionId,
+        ])
+      ).rows,
+    ).toEqual([]);
+  });
+
+  it('purge returns null, not 0, while another purge holds the database lock', async () => {
+    // One connection re-enters its own advisory lock, so the busy branch is checked in the
+    // definition; the cron side is covered in cron-purge-claim.test.ts.
+    const fn = (
+      await db.query<{ src: string }>(
+        `select pg_get_functiondef('public.purge_expired_sessions(int,timestamptz,int)'::regprocedure) as src`,
+      )
+    ).rows[0]!.src;
+    expect(fn).toMatch(/pg_try_advisory_xact_lock[\s\S]*return null/);
+  });
+});
+
 describe('questions from a session pending removal', () => {
   async function question() {
     const fx = await register();

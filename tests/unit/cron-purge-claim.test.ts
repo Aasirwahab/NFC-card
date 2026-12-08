@@ -227,6 +227,19 @@ describe('cron retention purge lease', () => {
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
   });
 
+  it('stops without a backlog check or any marker when another purge holds the database lock', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.rpc.mockImplementation(async (name: string) => ({
+      data: name === 'purge_expired_sessions' ? null : false,
+      error: null,
+    }));
+    await call();
+    expect(m.rpc).not.toHaveBeenCalledWith('purge_backlog_exists', expect.anything());
+    expect(m.publish).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+  });
+
   it('alerts when the purge fails and has not succeeded for 3 days', async () => {
     m.lease.mockResolvedValue('tok');
     m.rpc.mockImplementation(async (name: string) =>

@@ -115,7 +115,8 @@ const PUBLISH = `if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set',
  * Sets the flag `flagKey` (read by isHeld) for `seconds`, but only while `token` still holds
  * the lease on `leaseKey`: checked and written in one atomic Redis script, so a holder whose
  * lease expired cannot publish "done" or a cooldown over its successor's run. Returns whether
- * it was written. With no Redis there is nothing to publish and nobody to race: true.
+ * it was written. The two keys are in different hash slots: fine on Upstash's single-shard
+ * REST service, a CROSSSLOT error on Redis Cluster (then give them a shared {hash tag}). With no Redis there is nothing to publish and nobody to race: true.
  */
 export async function publishIfLeased(
   leaseKey: string,

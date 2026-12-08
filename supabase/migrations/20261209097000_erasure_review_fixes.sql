@@ -8,7 +8,13 @@ set local lock_timeout = '5s';
 -- drop function public.purge_backlog_exists(int, timestamptz);
 -- drop function public.lock_card(uuid), public.lock_session(uuid), public.lock_bookings(), public.try_lock_card(uuid),
 --   public.try_lock_session(uuid), public.lock_session_tree(uuid); drop function public.record_chat_unanswered(uuid, text);
--- drop index if exists public.bookings_rescheduled_from; alter table public.bookings drop column rescheduled_from_uid;
+-- drop index if exists public.bookings_rescheduled_from;
+-- alter table public.bookings drop column rescheduled_from_uid, drop column legacy_unlinked;
+-- drop function public.card_id_for_code(text);
+-- Also restored from their own files: claim_jobs (20261208170000), jobs_sync_enrichment (20261208170000),
+-- enable_review_before_live (20261209090000), claim_chat_response (20260922093000).
+-- legacy_unlinked marks the unlinked bookings existing when this file ran (the UPDATE below holds
+-- row locks on them until commit).
 -- (the 3-argument purge_expired_sessions is dropped and the 2-argument one restored from 20261209095000).
 -- Also restored from their own files: delete_session, prospect_remove_session,
 -- restore_prospect_removal (20261209095000), release_card, void_session (20261209096000),
@@ -65,6 +71,21 @@ as $fn$ begin
   return p_session_id is null or pg_try_advisory_xact_lock(hashtextextended('session:' || p_session_id::text, 0));
 end $fn$;
 -- Steps (1) and (2) from a session id alone.
+-- The card id for a code, or card_not_found: callers lock it before touching the card row,
+-- so a code that finds nothing must stop here, never fall through to an unlocked row lock.
+create function public.card_id_for_code(p_code text) returns uuid
+language plpgsql set search_path = public, pg_temp
+as $fn$
+declare
+  v_id uuid;
+begin
+  select id into v_id from public.cards where code = p_code;
+  if not found then raise exception 'card_not_found' using errcode = 'P0002'; end if;
+  return v_id;
+end $fn$;
+revoke execute on function public.card_id_for_code(text) from public, anon, authenticated;
+grant execute on function public.card_id_for_code(text) to service_role;
+
 create function public.lock_session_tree(p_session_id uuid) returns void
 language plpgsql set search_path = public, pg_temp
 as $fn$
@@ -354,10 +375,10 @@ begin
     raise exception 'batch must be 1 to 500';
   end if;
 
-  -- A second purge (a cron run whose lease lapsed) does nothing; the backlog check below
-  -- tells the cron there is still work, so it tries again.
+  -- A second purge (a cron run whose lease lapsed) does nothing and returns null; the cron
+  -- then stops without publishing anything and tries again later.
   if not pg_try_advisory_xact_lock(hashtextextended('purge_expired_sessions', 0)) then
-    return 0;
+    return null; -- busy: distinct from "nothing was due" (0), so the cron cannot call the day done
   end if;
   -- The bookings lock, taken while this transaction holds nothing else. After it, purge only
   -- TRIES the card and session locks, so it never waits on an advisory lock while it holds rows.
@@ -951,6 +972,10 @@ begin
     from public.sessions
    where id = p_session_id and user_id = p_user_id;
   if found then
+    -- A session pending removal is not handed back: its details are not the rep's to read.
+    if v_session.erasure_requested_at is not null then
+      raise exception 'card_already_assigned' using errcode = 'P0001';
+    end if;
     return v_session;
   end if;
 
@@ -958,11 +983,9 @@ begin
   --    then the row lock.
   --    The card is found by code alone: filtering by owner here could miss a card an ops
   --    reassignment is about to hand to this rep, and skip the lock.
-  select id into v_card.id from public.cards where code = p_code;
-  if found then
-    perform public.lock_card(v_card.id);
-    perform public.lock_session(p_session_id);
-  end if;
+  v_card.id := public.card_id_for_code(p_code);
+  perform public.lock_card(v_card.id);
+  perform public.lock_session(p_session_id);
   select * into v_card
     from public.cards
    where code = p_code and user_id = p_user_id
@@ -1054,8 +1077,9 @@ set search_path = public, pg_temp
 as $fn$
 begin
   perform public.lock_session_tree(p_session_id);
-  perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
-  if found then return; end if;
+  perform 1 from public.sessions
+   where id = p_session_id and status = 'active' and erasure_requested_at is null for share;
+  if not found then return; end if;
 
   insert into public.chat_messages(session_id, role, content)
   values (p_session_id, 'user', p_question);
@@ -1078,8 +1102,9 @@ set search_path = public, pg_temp
 as $fn$
 begin
   perform public.lock_session_tree(p_session_id);
-  perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
-  if found then return; end if;
+  perform 1 from public.sessions
+   where id = p_session_id and status = 'active' and erasure_requested_at is null for share;
+  if not found then return; end if;
 
   insert into public.chat_messages(session_id, role, content)
   values (p_session_id, 'user', p_question);
@@ -1104,8 +1129,9 @@ declare
   v_inserted int;
 begin
   perform public.lock_session_tree(p_session_id);
-  perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
-  if found then return false; end if;
+  perform 1 from public.sessions
+   where id = p_session_id and status = 'active' and erasure_requested_at is null for share;
+  if not found then return false; end if;
 
   insert into public.followup_drafts(session_id, channel, draft_text)
   values (p_session_id, p_channel, p_text)
@@ -1588,7 +1614,7 @@ AS $function$
 declare
   v_status text;
 begin
-  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  perform public.lock_card(public.card_id_for_code(p_code));
   select status into v_status
     from public.cards
    where code = p_code and user_id = p_user_id
@@ -1611,7 +1637,7 @@ AS $function$
 declare
   v_card public.cards;
 begin
-  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  perform public.lock_card(public.card_id_for_code(p_code));
   select * into v_card from public.cards where code = p_code for update;
   if not found then
     raise exception 'card_not_found' using errcode = 'P0002';
@@ -1636,7 +1662,7 @@ AS $function$
 declare
   v_event uuid;
 begin
-  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  perform public.lock_card(public.card_id_for_code(p_code));
   perform public.lock_session(p_session_id);
   -- An idempotent replay must not create an "Unsorted" event as a side effect.
   if exists (select 1 from public.sessions
@@ -1684,7 +1710,7 @@ begin
   update public.sessions
      set chat_response_count = chat_response_count + 1
    where id = p_session_id
-     and status = 'active'
+     and status = 'active' and erasure_requested_at is null
      and chat_response_count < p_cap
   returning chat_response_count into v_count;
   return v_count;
@@ -1702,4 +1728,161 @@ begin
      set chat_response_count = chat_response_count - 1
    where id = p_session_id
      and chat_response_count > 0;
+end $fn$;
+
+-- 9. Queued enrich jobs of a session pending removal stay dormant (not claimed, not failed), so
+-- a restore finds the session still queued and re-enrichable; a delete cascades them away.
+CREATE OR REPLACE FUNCTION public.claim_jobs(p_worker text, p_limit integer, p_types text[] DEFAULT NULL::text[])
+ RETURNS SETOF jobs
+ LANGUAGE sql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  with candidates as materialized (
+    select id, type, session_id, run_after, payload, steps
+      from public.jobs
+     where status = 'queued'
+       and run_after <= now()
+       and (p_types is null or type = any(p_types))
+     order by run_after
+     for update skip locked
+     -- Leave room for candidates whose sessions are busy.
+     limit p_limit::bigint * 5
+  ), ready as materialized (
+    select c.id, s.details_revision,
+           coalesce(s.enrichment_last_error = 'daily_budget', false) as budget_denied,
+           -- Pre-migration jobs may have a snapshot but no revision in their payload.
+           case when s.details_revision is not null
+                 and s.enrichment_last_error is distinct from 'daily_budget'
+             then coalesce((c.payload->>'details_revision')::int,
+                           (c.steps #>> '{snapshot,session,details_revision}')::int)
+           end as job_revision
+      from candidates c
+      left join lateral (
+        select details_revision, enrichment_last_error from public.sessions
+         where id = c.session_id and c.type = 'enrich'
+           and erasure_requested_at is null
+         for no key update skip locked
+      ) s on true
+     where c.type <> 'enrich' or c.session_id is null or s.details_revision is not null
+     order by c.run_after
+     limit p_limit
+  ), transitioned as (
+    -- A budget refusal from before this migration could leave a queued job.
+    update public.jobs j
+       set status     = case when r.budget_denied then 'dead' else 'running' end,
+           locked_at  = case when r.budget_denied then null else now() end,
+           locked_by  = case when r.budget_denied then null else p_worker end,
+           attempts   = case when r.budget_denied then j.attempts
+                             when r.job_revision < r.details_revision then 1
+                             else j.attempts + 1 end,
+           updated_at = now(),
+           last_error = case when r.budget_denied then 'daily_budget'
+                             when r.job_revision < r.details_revision then null
+                             else j.last_error end,
+           steps      = case when not r.budget_denied and r.job_revision < r.details_revision
+                             then '{}'::jsonb else j.steps end,
+           payload    = case when r.details_revision is not null
+                               and not r.budget_denied
+                               and (j.payload->>'details_revision' is null or r.job_revision < r.details_revision)
+                             then j.payload || jsonb_build_object(
+                               'details_revision', greatest(r.job_revision, r.details_revision))
+                             else j.payload end
+      from ready r
+     where j.id = r.id
+    returning j.*
+  )
+  select * from transitioned where status = 'running';
+$function$;
+
+CREATE OR REPLACE FUNCTION public.jobs_sync_enrichment()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+  v_revision int;
+begin
+  if new.type <> 'enrich' or new.session_id is null or new.status not in ('running', 'dead') then
+    return new;
+  end if;
+
+  -- A budget cancellation is already reflected on the session.
+  if new.status = 'dead' and new.last_error = 'daily_budget' then
+    return new;
+  end if;
+
+  select * into v_session from public.sessions where id = new.session_id for no key update;
+  if not found or v_session.status <> 'active' or v_session.erasure_requested_at is not null
+     or v_session.enrichment_status not in ('queued', 'processing') then
+    return new;
+  end if;
+
+  -- A snapshot read after a save may have newer inputs than the claim.
+  -- Use the checkpoint only for jobs claimed before revision tagging existed.
+  -- Legacy running jobs with neither marker leave the session 'queued' only
+  -- if a save superseded them.
+  v_revision := coalesce(
+    (new.payload->>'details_revision')::int,
+    (new.steps #>> '{snapshot,session,details_revision}')::int,
+    case when old.status = 'running' and v_session.enrichment_status = 'queued'
+         then v_session.details_revision - 1 else v_session.details_revision end
+  );
+
+  if new.status = 'running' then
+    if v_revision = v_session.details_revision then
+      update public.sessions
+         set enrichment_status     = 'processing',
+             enrichment_started_at = coalesce(enrichment_started_at, now()),
+             enrichment_attempts   = new.attempts
+       where id = new.session_id;
+    end if;
+
+  elsif v_revision = v_session.details_revision then
+    update public.sessions
+       set enrichment_status     = 'failed',
+           enrichment_last_error = new.last_error
+     where id = new.session_id;
+
+    insert into public.session_events (session_id, type, meta)
+    values (new.session_id, 'enrichment_failed',
+            jsonb_build_object('job_id', new.id, 'attempts', new.attempts));
+
+  else
+    update public.sessions
+       set enrichment_status = 'queued', enrichment_last_error = null
+     where id = new.session_id;
+
+    insert into public.jobs(type, session_id, user_id, payload)
+    values ('enrich', new.session_id, v_session.user_id,
+            jsonb_build_object('details_revision', v_session.details_revision))
+    on conflict (session_id, type) where status in ('queued', 'running') do nothing;
+  end if;
+
+  return new;
+end
+$function$;
+
+-- Defined in 20261209090000, before erasure_requested_at existed: now skips a session
+-- pending removal. Grants are unchanged.
+create or replace function public.enable_review_before_live(p_user_id uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_count integer;
+begin
+  update public.sessions s
+     set pitch_approved_at       = now(),
+         pitch_approved_revision = s.details_revision
+   where s.user_id = p_user_id
+     and s.status = 'active' and s.erasure_requested_at is null
+     and s.enrichment_status in ('completed', 'failed')
+     and s.pitch_approved_revision is distinct from s.details_revision;
+  get diagnostics v_count = row_count;
+
+  update public.profiles set review_before_live = true where id = p_user_id;
+  return v_count;
 end $fn$;
