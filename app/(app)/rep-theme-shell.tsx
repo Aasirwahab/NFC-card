@@ -22,6 +22,7 @@ export function RepThemeShell({
   const [theme, setOptimisticTheme] = useOptimistic(initialTheme);
 
   function selectTheme(option: RepTheme) {
+    if (option === theme) return;
     document.cookie = repThemeCookie(option, window.location.protocol === 'https:');
     startTransition(() => {
       setOptimisticTheme(option);

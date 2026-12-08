@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 
-function revealFragment(root: HTMLElement | null, hash: string) {
+function findFragment(root: HTMLElement | null, hash: string) {
   if (!hash || !root) return;
 
   let id: string;
@@ -15,6 +15,10 @@ function revealFragment(root: HTMLElement | null, hash: string) {
   const target = document.getElementById(id);
   const panel = target?.closest('details');
   if (!target || !panel || !root.contains(panel)) return;
+  return { target, panel };
+}
+
+function revealFragment({ target, panel }: { target: HTMLElement; panel: HTMLDetailsElement }) {
   panel.open = true;
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: 'start' });
@@ -30,7 +34,10 @@ export function PortfolioFragments({
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const revealCurrent = () => revealFragment(root.current, window.location.hash);
+    const revealCurrent = () => {
+      const fragment = findFragment(root.current, window.location.hash);
+      if (fragment) revealFragment(fragment);
+    };
     revealCurrent();
     window.addEventListener('hashchange', revealCurrent);
     return () => window.removeEventListener('hashchange', revealCurrent);
@@ -50,7 +57,14 @@ export function PortfolioFragments({
         )
           return;
         const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
-        if (link) revealFragment(root.current, link.getAttribute('href') ?? '');
+        const hash = link?.getAttribute('href');
+        if (!hash) return;
+        const fragment = findFragment(root.current, hash);
+        if (!fragment) return;
+
+        event.preventDefault();
+        if (hash !== window.location.hash) window.history.replaceState(null, '', hash);
+        revealFragment(fragment);
       }}
     >
       {children}

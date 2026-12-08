@@ -241,6 +241,17 @@
   background: rgb(0 0 0 / 65%);
 }
 
+.dialog button:global(.bg-crit-bg) {
+  background: var(--signal-ground);
+  border-color: var(--signal-danger);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dialog button:global(.bg-crit-bg):enabled:hover {
+    background: var(--signal-danger);
+  }
+}
+
 .tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -988,7 +999,8 @@ details[open] > .portfolioSummary svg {
   color: var(--signal-muted);
 }
 
-.signalForms :target {
+.signalForms :target,
+.signalForms details [id]:focus {
   scroll-margin-block: 1rem 5rem;
 }
 

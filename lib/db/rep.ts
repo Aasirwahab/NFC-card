@@ -187,7 +187,9 @@ export async function listEventCountSessions(userId: string, eventId?: string) {
   let page = await readPage();
   const sessions = [...page];
   while (page.length === pageSize) {
-    page = await readPage(page.at(-1)?.id);
+    const lastId = page.at(-1)?.id;
+    if (!lastId) break;
+    page = await readPage(lastId);
     sessions.push(...page);
   }
   return sessions.map(({ rep_pitch, ...session }) => ({

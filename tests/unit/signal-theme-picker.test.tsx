@@ -72,6 +72,10 @@ it('writes the cookie, updates the shell and pressed state, and follows refreshe
   const pending = render('dark');
   expect(pending).toContain('data-theme="light"');
   expect(pending).toContain('aria-pressed="true">light</button>');
+  document.cookie = '';
+  chooseLight?.();
+  expect(document.cookie).toBe('');
+  expect(refresh).toHaveBeenCalledOnce();
 
   optimistic.theme = undefined;
   expect(render('light')).toContain('aria-pressed="true">light</button>');

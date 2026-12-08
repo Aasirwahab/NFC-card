@@ -211,10 +211,24 @@ it('keeps the card available after an error and allows a successful retry', asyn
   view.render();
   expect(view.html()).toContain('Could not mark card K7M3-PQ2X lost.');
   expect(view.html()).toContain('Mark lost: card K7M3-PQ2X');
+  expect(view.trigger.focus).toHaveBeenCalledOnce();
+  expect(view.link.focus).not.toHaveBeenCalled();
   view.open('K7M3-PQ2X');
   await view.action('Mark lost')();
   view.render();
   expect(view.html()).toContain('Card K7M3-PQ2X disabled');
+});
+
+it('clears confirmation when the browser closes the idle dialog', () => {
+  const view = renderCards();
+  view.open('K7M3-PQ2X');
+  const dialog = view.find('aria-labelledby', 'confirm-title');
+  view.dialog.close();
+  const onClose = dialog.onClose as NonNullable<ComponentProps<'dialog'>['onClose']>;
+  onClose({ currentTarget: view.dialog } as unknown as React.SyntheticEvent<HTMLDialogElement>);
+  view.render();
+  expect(view.html()).not.toContain('<dialog');
+  expect(view.dialog.showModal).toHaveBeenCalledOnce();
 });
 
 it('uses a synchronous lock for two submits before the disabled state renders', async () => {

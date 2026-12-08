@@ -24,7 +24,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
-  const focusAfterSubmit = useRef<HTMLAnchorElement | null>(null);
+  const focusAfterSubmit = useRef<HTMLAnchorElement | HTMLButtonElement | null>(null);
   const dialogId = useId();
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -60,8 +60,9 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
   async function markLost() {
     if (!confirmation || submitting.current || !dialog.current?.open) return;
     submitting.current = true;
-    const { card, link } = confirmation;
+    const { card, trigger, link } = confirmation;
     const code = printedCode(card.code);
+    let succeeded = false;
     setBusy(true);
     setMessage(null);
     try {
@@ -70,6 +71,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
       } else {
         await apiSend('/api/cards/lost', 'POST', { code: card.code });
       }
+      succeeded = true;
       setDisabledCards((codes) => [...codes, card.code]);
       setMessage({
         ok: true,
@@ -82,7 +84,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
       });
     } finally {
       dialog.current?.close();
-      focusAfterSubmit.current = link;
+      focusAfterSubmit.current = succeeded ? link : trigger;
       setConfirmation(null);
       setBusy(false);
       submitting.current = false;
@@ -208,6 +210,9 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
           onCancel={(event) => {
             event.preventDefault();
             cancelMarkLost();
+          }}
+          onClose={(event) => {
+            if (!submitting.current && !event.currentTarget.open) setConfirmation(null);
           }}
         >
           <h2 id={`${dialogId}-title`} className="text-xl font-semibold">
