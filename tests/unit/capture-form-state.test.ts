@@ -104,18 +104,14 @@ describe('mergeNoteProblems', () => {
 import { saveStatus } from '@/lib/capture/form-state';
 
 describe('saveStatus', () => {
-  const idle = { saving: false, saved: false, offline: false, heldOnPhone: false };
-  it('says Saving, then Saved, and lets the rep move on only when safe', () => {
+  const idle = { saving: false, saved: false, offline: false };
+  it('says Saving, then Saved, and offers Next card only once the server has confirmed', () => {
     expect(saveStatus({ ...idle, saving: true })).toEqual({ label: 'Saving…', canMoveOn: false });
     expect(saveStatus({ ...idle, saved: true })).toEqual({ label: 'Saved', canMoveOn: true });
   });
-  it('holds on the phone when offline with a local draft, and blocks without one', () => {
-    expect(saveStatus({ ...idle, offline: true, heldOnPhone: true })).toMatchObject({
-      label: expect.stringContaining('on this phone'),
-      canMoveOn: true,
-    });
-    expect(saveStatus({ ...idle, offline: true })).toMatchObject({
-      label: expect.stringContaining('Not saved'),
+  it('offline: keeps the rep here, because the retry only runs on this screen', () => {
+    expect(saveStatus({ ...idle, offline: true })).toEqual({
+      label: 'Not saved yet. Stay on this screen: we will retry when you are back online.',
       canMoveOn: false,
     });
   });

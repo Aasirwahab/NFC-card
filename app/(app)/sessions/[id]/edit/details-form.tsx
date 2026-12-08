@@ -138,9 +138,8 @@ export function DetailsForm({
   const linkedinRequest = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The last save never reached the server (no signal): `heldOnPhone` says the draft was kept.
+  // The last save never reached the server (no signal): the draft stays on this phone and the retry runs here.
   const [offline, setOffline] = useState(false);
-  const [heldOnPhone, setHeldOnPhone] = useState(false);
   // The form as it was when last saved. "Saved" holds only while the form still matches it.
   const [savedJson, setSavedJson] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -529,23 +528,23 @@ export function DetailsForm({
       }
       clearDraft();
       setOffline(false);
-      setHeldOnPhone(false);
       setBaseline(sentDraft);
       setSavedJson(sent);
       router.refresh();
     } catch (caught) {
       // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
       if (caught instanceof NetworkError) {
-        // No signal: write the draft now (not after the autosave pause) so moving on is safe.
-        let held = false;
-        try {
-          window.localStorage.setItem(draftKey, serializeCaptureDraft(sentDraft, baseline));
-          held = true;
-        } catch {
-          /* storage unavailable: the rep stays here until it saves */
+        // No signal: write the draft now (not after the autosave pause). Only when the form is
+        // still exactly what was sent: a newer edit is the autosave's to write, and an older
+        // snapshot must never replace it.
+        if (formRef.current === sent) {
+          try {
+            window.localStorage.setItem(draftKey, serializeCaptureDraft(sentDraft, baseline));
+          } catch {
+            /* storage unavailable: the rep stays here until it saves */
+          }
         }
         setOffline(true);
-        setHeldOnPhone(held);
         setError(null);
       } else {
         setOffline(false);
@@ -580,7 +579,7 @@ export function DetailsForm({
       clearInterval(timer);
     };
   }, [offline]);
-  const status = saveStatus({ saving, saved, offline, heldOnPhone });
+  const status = saveStatus({ saving, saved, offline });
 
   async function regenerate() {
     setError(null);
