@@ -91,6 +91,11 @@ const SEEDS: Seed[] = [
       `insert into public.card_leads (user_id, card_id, name, email, consent_version) values (${q(x.u)}, ${q(x.c)}, 'L', 'l${x.n}@example.com', 'v1')`,
   },
   {
+    table: 'prospect_removals',
+    sql: (x) =>
+      `insert into public.prospect_removals (user_id, event_id, proof) values (${q(x.u)}, ${q(x.e)}, 'answers')`,
+  },
+  {
     table: 'event_digests',
     sql: (x) => `insert into public.event_digests (event_id, round) values (${q(x.e)}, 1)`,
   },

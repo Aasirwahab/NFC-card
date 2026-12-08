@@ -38,7 +38,12 @@ export function prospectAnswerHash(
   );
 }
 
-export async function prospectContactAccess(raw: string, submission: boolean) {
+/**
+ * The checks every card-scoped prospect route shares: a valid code, the limiters, the
+ * signed-in identity, and the card resolved for that identity. The caller decides which
+ * audiences it serves.
+ */
+async function cardGate(raw: string, submission: boolean) {
   const code = normaliseCode(raw);
   const ip = clientIp(await headers());
   const miss = async () => {
@@ -59,6 +64,13 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
   const resolved = await resolveCode(code, rep?.userId ?? null);
   if (resolved.audience === 'unavailable') return fail('unavailable', 503);
   if (resolved.audience === 'rep') return fail('owner_preview', 403);
+  return { code, rep, cookieStore, resolved, miss };
+}
+
+export async function prospectContactAccess(raw: string, submission: boolean) {
+  const gate = await cardGate(raw, submission);
+  if (gate instanceof Response) return gate;
+  const { rep, cookieStore, resolved, miss } = gate;
   if (resolved.audience !== 'prospect') return miss();
   if (
     cookieStore.get(REP_DEVICE_COOKIE)?.value === resolved.session.user_id ||
@@ -67,6 +79,44 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
     return fail('owner_preview', 403);
   if (resolved.held) return fail('not_ready', 409);
   return { resolved, cookieStore, db: serviceClient() };
+}
+
+/**
+ * Access for the first-visit route. Unlike the form routes it does not wait for the
+ * pitch: a physical card whose session is registered can be removed whether its page is
+ * the finished brief, the holding page (held for review) or the portfolio (no details
+ * yet), so all three get a token. A Phone Card has its own screen cookie instead.
+ * `rep` is the signed-in identity, if any: the route never issues a token to one.
+ */
+export async function prospectVisitAccess(raw: string) {
+  const gate = await cardGate(raw, false);
+  if (gate instanceof Response) return gate;
+  const { code, rep, cookieStore, resolved, miss } = gate;
+  const target =
+    resolved.audience === 'prospect'
+      ? {
+          sessionId: resolved.session.id,
+          ownerId: resolved.session.user_id,
+          screenQr: Boolean(resolved.screenQr),
+        }
+      : resolved.audience === 'owner' && resolved.sessionId
+        ? {
+            sessionId: resolved.sessionId,
+            ownerId: resolved.ownerId,
+            screenQr: Boolean(resolved.screenQr),
+          }
+        : null;
+  if (!target) return miss();
+  if (cookieStore.get(REP_DEVICE_COOKIE)?.value === target.ownerId || (rep && (await getStaff())))
+    return fail('owner_preview', 403);
+  return {
+    code,
+    rep,
+    cookieStore,
+    db: serviceClient(),
+    sessionId: target.sessionId,
+    screenQr: target.screenQr,
+  };
 }
 
 export async function queueContactAlert(sessionId: string, userId: string) {

@@ -9,14 +9,17 @@ const state = vi.hoisted(() => ({
   card: {} as Record<string, unknown>,
   session: {} as Record<string, unknown>,
   rpc: vi.fn(),
-  requestRow: null as Record<string, unknown> | null,
+  deletedRequests: [] as { id: string }[],
   requestHashSeen: null as string | null,
+  deleteCookie: vi.fn(),
+  events: [] as unknown[],
 }));
 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers(),
   cookies: async () => ({
     get: (k: string) => (k in state.jar ? { value: state.jar[k] } : undefined),
+    delete: state.deleteCookie,
   }),
 }));
 vi.mock('@/lib/landing/contact', () => ({
@@ -32,7 +35,7 @@ vi.mock('@/lib/landing/contact', () => ({
   },
 }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
-vi.mock('@/lib/env', () => ({ env: {} }));
+vi.mock('@/lib/env', () => ({ env: { NEXT_PUBLIC_APP_URL: 'https://x' } }));
 vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
@@ -41,20 +44,19 @@ vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     rpc: async (...args: unknown[]) => (state.rpc(...args), { error: null }),
     from: (table: string) => {
+      let deleting = false;
       const query = {
-        select: () => query,
+        select: () =>
+          deleting ? Promise.resolve({ data: state.deletedRequests, error: null }) : query,
+        delete: () => ((deleting = true), query),
+        insert: async (row: unknown) => (state.events.push(row), { error: null }),
         eq: (col: string, value: string) => {
           if (col === 'requester_token_hash') state.requestHashSeen = value;
           return query;
         },
         limit: () => query,
         maybeSingle: async () => ({
-          data:
-            table === 'cards'
-              ? state.card
-              : table === 'prospect_requests'
-                ? state.requestRow
-                : state.session,
+          data: table === 'cards' ? state.card : state.session,
           error: null,
         }),
       };
@@ -63,17 +65,23 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
-const call = async () => {
-  const res = await POST(new Request('https://x/api/landing/ABCDEFGH/remove', { method: 'POST' }), {
-    params: Promise.resolve({ code: 'ABCDEFGH' }),
-  });
+const call = async (origin: string | null = 'https://x') => {
+  const res = await POST(
+    new Request('https://x/api/landing/ABCDEFGH/remove', {
+      method: 'POST',
+      headers: origin ? { origin } : {},
+    }),
+    { params: Promise.resolve({ code: 'ABCDEFGH' }) },
+  );
   return [res.status, await res.json()];
 };
 const hash = createHash('sha256').update(TOKEN).digest('hex');
 
 beforeEach(() => {
   state.jar = {};
-  state.requestRow = null;
+  state.deletedRequests = [];
+  state.events = [];
+  state.deleteCookie.mockReset();
   state.requestHashSeen = null;
   state.rpc.mockReset();
   state.card = {
@@ -102,8 +110,12 @@ it('does nothing for the wrong answers cookie, or when no answers were ever save
 
 it('deletes a physical card record for the browser that submitted details', async () => {
   state.jar.prospect_answers = TOKEN;
-  expect(await call()).toEqual([200, { ok: true, removed: true }]);
-  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
+    p_session_id: 's1',
+    p_user_id: 'u1',
+    p_proof: 'answers',
+  });
 });
 
 it('needs the screen cookie for a Phone Card, and the answers cookie is not enough', async () => {
@@ -121,20 +133,41 @@ it('needs the screen cookie for a Phone Card, and the answers cookie is not enou
   expect(state.rpc).toHaveBeenCalledTimes(1);
 });
 
-it('deletes a physical card record for a prospect who only asked for a call back', async () => {
+it("a request cookie removes only that browser's own request, never the session", async () => {
   // Never submitted details: no answers hash on the session, only a request cookie.
   state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
   state.jar.prospect_requests = TOKEN;
-  state.requestRow = { id: 'r1' };
-  expect(await call()).toEqual([200, { ok: true, removed: true }]);
+  state.deletedRequests = [{ id: 'r1' }];
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'request' }]);
   expect(state.requestHashSeen).toBe(hash);
-  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+  expect(state.rpc).not.toHaveBeenCalled();
+  expect(state.deleteCookie).toHaveBeenCalledWith({
+    name: 'prospect_requests',
+    path: '/api/landing/ABCDEFGH',
+  });
+  expect(state.events).toEqual([{ session_id: 's1', type: 'prospect_removed_request' }]);
+});
+
+it('full proof wins over a request cookie: the whole record goes', async () => {
+  state.jar.prospect_answers = TOKEN;
+  state.jar.prospect_requests = TOKEN;
+  state.deletedRequests = [{ id: 'r1' }];
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(state.rpc).toHaveBeenCalledTimes(1);
 });
 
 it('does nothing when the request cookie matches no request on this card', async () => {
   state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
   state.jar.prospect_requests = TOKEN;
   expect(await call()).toEqual([200, { ok: true, removed: false }]);
+  expect(state.rpc).not.toHaveBeenCalled();
+  expect(state.events).toEqual([]);
+});
+
+it('refuses another origin, or none, before reading anything', async () => {
+  state.jar.prospect_answers = TOKEN;
+  expect((await call('https://evil.example'))[0]).toBe(403);
+  expect((await call(null))[0]).toBe(403);
   expect(state.rpc).not.toHaveBeenCalled();
 });
 
@@ -146,8 +179,12 @@ it('deletes for the first-visit browser, even if it never submitted or asked any
     prospect_visit_token_hash: hash,
   };
   state.jar.prospect_visit = TOKEN;
-  expect(await call()).toEqual([200, { ok: true, removed: true }]);
-  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
+    p_session_id: 's1',
+    p_user_id: 'u1',
+    p_proof: 'first_visit',
+  });
 });
 
 it('does nothing for a different browser than the first visitor, or when none was recorded', async () => {

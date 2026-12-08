@@ -8,19 +8,19 @@ import { apiSend } from '@/lib/http/client';
  * emailing anyone. Two steps, because it cannot be undone.
  */
 export function RemoveDetails({ code }: { code: string }) {
-  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'unproven' | 'error'>(
-    'idle',
-  );
+  const [step, setStep] = useState<
+    'idle' | 'confirm' | 'busy' | 'done' | 'request_done' | 'unproven' | 'error'
+  >('idle');
 
   async function remove() {
     setStep('busy');
     try {
-      const result = await apiSend<{ removed?: boolean }>(
+      const result = await apiSend<{ removed?: boolean; scope?: 'session' | 'request' }>(
         `/api/landing/${code}/remove`,
         'POST',
         {},
       );
-      setStep(result?.removed ? 'done' : 'unproven');
+      setStep(!result?.removed ? 'unproven' : result.scope === 'request' ? 'request_done' : 'done');
     } catch {
       setStep('error');
     }
@@ -30,6 +30,14 @@ export function RemoveDetails({ code }: { code: string }) {
     return (
       <p role="status" className="text-ink mt-4 text-[13px]">
         Done. Your details have been removed and this page no longer shows them.
+      </p>
+    );
+  }
+
+  if (step === 'request_done') {
+    return (
+      <p role="status" className="text-ink mt-4 text-[13px]">
+        Done. Your call-back request and the contact details you gave with it have been removed.
       </p>
     );
   }

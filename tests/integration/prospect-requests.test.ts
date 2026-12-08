@@ -326,3 +326,46 @@ describe('the unalerted-request sweep', () => {
     expect(await jobs(sessionId)).toBe(0);
   });
 });
+
+describe('the removal notice', () => {
+  it('deletes the session and leaves the rep a notice with no personal data', async () => {
+    const { sessionId, userId, eventId } = await contact();
+    expect(
+      (
+        await db.query('select public.prospect_remove_session($1, $2, $3) as done', [
+          sessionId,
+          userId,
+          'first_visit',
+        ])
+      ).rows,
+    ).toEqual([{ done: true }]);
+    expect(
+      (await db.query('select 1 from public.sessions where id = $1', [sessionId])).rows,
+    ).toHaveLength(0);
+    const notices = (
+      await db.query<{ user_id: string; event_id: string; proof: string }>(
+        'select user_id, event_id, proof from public.prospect_removals where user_id = $1',
+        [userId],
+      )
+    ).rows;
+    expect(notices).toEqual([{ user_id: userId, event_id: eventId, proof: 'first_visit' }]);
+  });
+
+  it("writes no notice for a session that is not the caller's", async () => {
+    const { sessionId, eventId } = await contact();
+    const other = crypto.randomUUID();
+    expect(
+      (
+        await db.query('select public.prospect_remove_session($1, $2, $3) as done', [
+          sessionId,
+          other,
+          'answers',
+        ])
+      ).rows,
+    ).toEqual([{ done: false }]);
+    expect(
+      (await db.query('select 1 from public.prospect_removals where event_id = $1', [eventId]))
+        .rows,
+    ).toHaveLength(0);
+  });
+});

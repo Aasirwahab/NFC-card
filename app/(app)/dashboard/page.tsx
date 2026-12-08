@@ -5,6 +5,7 @@ import { listUpcomingBookings } from '@/lib/db/bookings';
 import { formatLondon } from '@/lib/booking/upcoming';
 import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
+import { listProspectRemovals } from '@/lib/db/removals';
 import { z } from 'zod';
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
@@ -48,7 +49,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings] =
+  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings, removals] =
     await Promise.all([
       listEvents(rep.userId),
       listSessions(rep.userId, { eventId }),
@@ -59,6 +60,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       getStaff()
         .then((staff) => listUpcomingBookings(rep.userId, Boolean(staff)))
         .catch(() => []),
+      listProspectRemovals(rep.userId).catch(() => []),
     ]);
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
@@ -98,6 +100,24 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
 
       <SharedDetailsList initial={sharedDetails} />
+
+      {removals.length > 0 ? (
+        <section className="mt-4" aria-label="Removed by the prospect">
+          <h2 className="text-ink text-base font-semibold">Removed by the prospect</h2>
+          <ul className="text-ink-2 mt-2 flex flex-col gap-1.5 text-sm">
+            {removals.map((removal) => (
+              <li key={removal.id}>
+                A prospect removed their details
+                {removal.eventName ? ` (${removal.eventName})` : ''} ·{' '}
+                {formatLondon(removal.removedAt)}
+                {removal.proof === 'first_visit'
+                  ? '. They had only opened the card, without sending anything.'
+                  : ''}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {bookings.length > 0 ? (
         <section className="mt-4">

@@ -137,6 +137,10 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
+      prospect_remove_session: {
+        Args: { p_session_id: string; p_user_id: string; p_proof: string };
+        Returns: boolean;
+      };
       purge_expired_sessions: {
         Args: { p_months: number; p_now?: string };
         Returns: number;
