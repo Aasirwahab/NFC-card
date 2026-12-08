@@ -130,7 +130,7 @@ export type BusinessProfile = {
 
 export type Resolved =
   /** `otherBrowser`: a live Phone Card session whose binding cookie this browser lacks. */
-  | { audience: 'missing'; otherBrowser?: true }
+  | { audience: 'missing'; otherBrowser?: true; expired?: { repFirstName: string } }
   /**
    * The database could not be reached. Distinct from 'missing' on purpose: a
    * genuine miss tells the visitor the card is not active, and saying that
@@ -298,8 +298,20 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
       .maybeSingle<ProspectSession>(),
   );
 
-  if (!(await mayOpenCard(card, code, session)))
-    return session ? { audience: 'missing', otherBrowser: true } : { audience: 'missing' };
+  if (!(await mayOpenCard(card, code, session))) {
+    if (session) return { audience: 'missing', otherBrowser: true };
+    // A Phone Card QR lasts five minutes and is then retired with no session. The
+    // code only ever lives on the rep's own screen, so saying it expired, and whose
+    // it was, costs nothing and spares the prospect a dead-looking page.
+    if (card.screen_issued_at && card.status !== 'voided') {
+      const face = await repFace(card.user_id);
+      if (face) {
+        const first = face.rep.fullName.trim().split(/\s+/)[0] || face.rep.fullName;
+        return { audience: 'missing', expired: { repFirstName: first } };
+      }
+    }
+    return { audience: 'missing' };
+  }
 
   // A known card with no live session is the rep's own business card (2026-09-25
   // review). This deliberately relaxes §22.2's "byte-identical to an unknown
