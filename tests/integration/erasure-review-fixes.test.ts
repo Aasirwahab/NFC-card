@@ -151,7 +151,7 @@ describe('purge backstop for racing Cal.com deliveries', () => {
     expect((await bookings(second))[0]!.session_id).toBeNull();
   });
 
-  it('scrubs a legacy replacement (no stored predecessor) after seven days, keeps newer ones', async () => {
+  it('scrubs legacy unlinked bookings once the meeting is a week past, and only then', async () => {
     // The shape before this migration: the old RPC, no rescheduled_from_uid.
     const old = await createTestDb('20261209097000');
     try {
@@ -164,38 +164,66 @@ describe('purge backstop for racing Cal.com deliveries', () => {
         userId,
         'Rep',
       ]);
-      const first = crypto.randomUUID();
-      const second = crypto.randomUUID();
-      const third = crypto.randomUUID();
-      const rec = (uid: string, session: string | null, from: string | null) =>
+      const uid = () => crypto.randomUUID();
+      const first = uid();
+      const past = uid(); // Codex's scenario: a metadata-free replacement of an erased booking
+      const upcoming = uid(); // a legitimate general-link booking, created long ago
+      const recent = uid();
+      const rec = (u: string, session: string | null, from: string | null) =>
         old.query(
           `select public.record_booking($1, 'confirmed', $2, now(), 'visitor@example.com', 'Visitor', $3)`,
-          [uid, session, from],
+          [u, session, from],
         );
       await rec(first, sessionId, null);
-      await rec(second, null, first); // metadata-free replacement: unlinked, with attendee data
-      await rec(third, null, first);
-      await old.query(
-        "update public.bookings set created_at = now() - interval '8 days' where provider_event_id = $1",
-        [second],
-      );
+      await rec(past, null, first);
+      await rec(upcoming, null, null);
+      await rec(recent, null, null);
+      const setTimes = (u: string, startsDays: number) =>
+        old.query(
+          `update public.bookings set starts_at = now() + make_interval(days => $2),
+                  created_at = now() - interval '20 days' where provider_event_id = $1`,
+          [u, startsDays],
+        );
+      await setTimes(past, -8);
+      await setTimes(upcoming, 3);
+      await setTimes(recent, -2);
       for (const f of [
         '20261209097000_erasure_review_fixes.sql',
         '20261209097500_bookings_rescheduled_index.sql',
       ]) {
         await old.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
       }
+      // Recorded after the migration: never a legacy row, however old it gets.
+      const fresh = uid();
+      const freshPast = uid();
+      for (const u of [fresh, freshPast]) {
+        await old.query(
+          `select public.record_booking($1, 'confirmed', null, now(), 'new@example.com', 'New', null)`,
+          [u],
+        );
+      }
+      await old.query(
+        `update public.bookings set starts_at = now() + interval '3 days', created_at = now() - interval '9 days' where provider_event_id = $1`,
+        [fresh],
+      );
+      await old.query(
+        `update public.bookings set starts_at = now() - interval '9 days', created_at = now() - interval '12 days' where provider_event_id = $1`,
+        [freshPast],
+      );
       await old.query('select public.delete_session($1, $2)', [sessionId, userId]);
       await old.query('select public.purge_expired_sessions(12)');
-      const pii = async (uid: string) =>
+      const pii = async (u: string) =>
         (
           await old.query<{ e: string | null }>(
             'select prospect_email as e from public.bookings where provider_event_id = $1',
-            [uid],
+            [u],
           )
         ).rows[0]!.e;
-      expect(await pii(second)).toBeNull();
-      expect(await pii(third)).toBe('visitor@example.com'); // under seven days: next runs
+      expect(await pii(past)).toBeNull(); // legacy, meeting over by 8 days
+      expect(await pii(upcoming)).toBe('visitor@example.com'); // legacy, upcoming
+      expect(await pii(recent)).toBe('visitor@example.com'); // legacy, meeting 2 days ago
+      expect(await pii(fresh)).toBe('new@example.com'); // new general-link booking, 9 days old
+      expect(await pii(freshPast)).toBe('new@example.com'); // new rows are not legacy
     } finally {
       await old.close();
     }

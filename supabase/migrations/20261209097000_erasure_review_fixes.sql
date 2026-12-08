@@ -30,6 +30,11 @@ set local lock_timeout = '5s';
 -- writer's definition (tests/integration/erasure-review-fixes.test.ts).
 
 alter table public.bookings add column rescheduled_from_uid text;
+-- Marks the unlinked bookings that already exist now. They predate rescheduled_from_uid, so no
+-- chain can be followed for them; purge scrubs them once their meeting is a week past.
+-- New rows default to false and are covered by the chain backstop instead.
+alter table public.bookings add column legacy_unlinked boolean not null default false;
+update public.bookings set legacy_unlinked = true where session_id is null;
 -- The index on it is built separately, concurrently: 20261209097500_bookings_rescheduled_index.sql.
 
 create function public.lock_card(p_card_id uuid) returns void
@@ -396,13 +401,18 @@ begin
     exit when v_n = 0;
   end loop;
 
-  -- Legacy rows: bookings recorded before rescheduled_from_uid existed carry no link to a
-  -- predecessor, and an unlinked booking belongs to no lead, so nothing needs its attendee.
-  -- Scrub those older than 7 days. This is the guarantee for pre-v0.3.0 rows: a replacement
-  -- of an erased booking loses its attendee data within seven days.
+  -- Legacy rows: unlinked bookings that existed when this migration ran carry no link to a
+  -- predecessor (the old RPC never stored one), so the chain backstop cannot reach them. Their
+  -- attendee data is scrubbed once the meeting itself is over by 7 days (the meeting's start,
+  -- or, with no start time, creation, and only for a cancelled or rescheduled one). An upcoming
+  -- or recent meeting always keeps its attendee; rows recorded after the migration are never
+  -- touched by this rule. Guarantee for legacy replacements: seven days after their meeting.
   update public.bookings set prospect_email = null, prospect_name = null
-   where session_id is null and (prospect_email is not null or prospect_name is not null)
-     and created_at < p_now - interval '7 days';
+   where legacy_unlinked and session_id is null
+     and (prospect_email is not null or prospect_name is not null)
+     and ((starts_at is not null and starts_at < p_now - interval '7 days')
+          or (starts_at is null and status in ('cancelled', 'rescheduled')
+              and created_at < p_now - interval '7 days'));
 
   -- Candidates are read without locks. Each is then locked in the rule's order by TRYING the
   -- card and session locks (a busy one is skipped, retried next run), then its row, and only
