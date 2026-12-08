@@ -20,10 +20,18 @@ alter table public.card_leads
   add constraint card_leads_visitor_token_hash_check
     check (visitor_token_hash is null or visitor_token_hash ~ '^[a-f0-9]{64}$') not valid;
 create index card_leads_session on public.card_leads(session_id);
+-- Same names the inline forms would get. The check and the foreign key are NOT VALID so
+-- this statement neither scans the table nor holds a lock on sessions while validating;
+-- 20261209095000 validates them. The unique index builds on a small table.
 alter table public.prospect_removals
-  add column status text not null default 'erased' check (status in ('pending', 'restored', 'erased')),
-  add column session_id uuid unique references public.sessions(id) on delete set null,
+  add column status text not null default 'erased',
+  add column session_id uuid,
   add column visitor_token_hash text,
+  add constraint prospect_removals_status_check
+    check (status in ('pending', 'restored', 'erased')) not valid,
+  add constraint prospect_removals_session_id_key unique (session_id),
+  add constraint prospect_removals_session_id_fkey
+    foreign key (session_id) references public.sessions(id) on delete set null not valid,
   add constraint prospect_removals_visitor_token_hash_check
     check (visitor_token_hash is null or visitor_token_hash ~ '^[a-f0-9]{64}$') not valid;
 

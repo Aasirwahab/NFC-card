@@ -13,9 +13,11 @@ set local lock_timeout = '5s';
 -- column after a successful send; queue_request_alerts (run by the minute cron)
 -- re-queues any session still holding an unalerted open request.
 
--- Old workers did not include consent_at in event metadata. Use occurrence time,
--- and for pre-cutover open requests also accept an event after creation. Drain old
--- workers first so every sent alert has an event before this snapshot.
+-- An event tagged with consent_at (newer workers) belongs only to the request with that
+-- consent_at: a late event for an older request must never stamp a newer one on the same
+-- session. Old workers did not tag events; for those, use occurrence time, and for
+-- pre-cutover open requests also accept an event after creation. Drain old workers first
+-- so every sent alert has an event before this snapshot.
 do $backfill$
 declare
   v_cutover constant timestamptz := statement_timestamp();
@@ -34,8 +36,12 @@ begin
         from batch b
         left join public.session_events e
           on e.session_id = b.session_id and e.type = 'request_alert_sent'
-         and (e.occurred_at >= coalesce(b.consent_at, b.created_at)
-           or (b.status = 'open' and b.created_at < v_cutover and e.occurred_at >= b.created_at))
+         and case
+               when e.meta->>'consent_at' is not null
+                 then (e.meta->>'consent_at')::timestamptz = b.consent_at
+               else e.occurred_at >= coalesce(b.consent_at, b.created_at)
+                 or (b.status = 'open' and b.created_at < v_cutover and e.occurred_at >= b.created_at)
+             end
        group by b.id, b.status
     ), stamped as (
       update public.prospect_requests r
