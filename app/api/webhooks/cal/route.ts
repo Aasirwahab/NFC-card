@@ -20,6 +20,9 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  */
 export const dynamic = 'force-dynamic';
 
+/** A booking payload is a few KB. Anything near this is not Cal.com. */
+const MAX_BODY_BYTES = 256 * 1024;
+
 export async function POST(request: Request) {
   if (!env.CAL_WEBHOOK_SECRET) return fail('webhook_not_configured', 503);
 
@@ -32,7 +35,13 @@ export async function POST(request: Request) {
     );
   }
 
+  // Refuse before buffering when the sender says it is big; check again after, because the
+  // header is only a claim.
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) {
+    return fail('payload_too_large', 413);
+  }
   const rawBody = await request.text();
+  if (rawBody.length > MAX_BODY_BYTES) return fail('payload_too_large', 413);
   if (
     !verifyCalSignature(rawBody, request.headers.get('x-cal-signature-256'), env.CAL_WEBHOOK_SECRET)
   ) {

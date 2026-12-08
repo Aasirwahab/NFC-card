@@ -64,8 +64,8 @@ const LIMITS = {
   landingRemove: { tokens: 5, window: '1 h' },
   /** The same route per card across all IPs: an outer cap, so one venue Wi-Fi is not one bucket. */
   landingRemoveCard: { tokens: 30, window: '1 h' },
-  /** POST /api/webhooks/cal, per IP, before the signature is checked. Cal.com retries are few. */
-  calWebhook: { tokens: 120, window: '1 m' },
+  /** POST /api/webhooks/cal, per IP, before the signature is checked. Generous: a burst of bookings from Cal.com's few IPs must not drop the retries. */
+  calWebhook: { tokens: 600, window: '1 m' },
   /** POST /api/cards/screen: a rep showing a QR on screen. Outer cap over the database's own. */
   screenIssue: { tokens: 30, window: '10 m' },
   /** The early access form on the home page. */
