@@ -422,9 +422,19 @@
   overflow-wrap: anywhere;
 }
 
-.hero .number {
-  font-size: clamp(4.5rem, 25vw, 6.5rem);
-  line-height: 0.84;
+.heroCount {
+  container-type: inline-size;
+}
+
+.heroCount .number,
+.filters .number {
+  /* Allow up to 0.65em per digit, including while the display font loads. */
+  --digit-width: calc(var(--count-digits) * 0.65);
+  white-space: nowrap;
+}
+
+.heroCount .number {
+  font-size: min(6.5rem, 25vw, calc(100cqi / var(--digit-width)));
 }
 
 .chart {
@@ -440,7 +450,7 @@
 }
 
 .chart [data-current='false'] .hourTick {
-  fill: var(--signal-hair);
+  fill: var(--signal-field);
 }
 
 .chart [data-current='true'] {
@@ -458,6 +468,7 @@
   min-height: 48px;
   border-color: var(--signal-field);
   padding-inline: 0.5rem;
+  container-type: inline-size;
 }
 
 .filters [aria-current] {
@@ -481,14 +492,12 @@
 
 .filters .number {
   margin-top: 0.25rem;
-  font-size: clamp(2.75rem, 12vw, 3rem);
+  font-size: min(3rem, 12vw, calc((100cqi - var(--check-space, 0px)) / var(--digit-width)));
 }
 
 .filters [aria-current] .number {
-  padding-inline-end: 1.125rem;
-}
-
-.filters [aria-current] .number {
+  --check-space: 1.125rem;
+  padding-inline-end: var(--check-space);
   color: var(--signal-accent);
 }
 

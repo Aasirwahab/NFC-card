@@ -13,27 +13,35 @@ export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const rep = await requireRep();
-  const physicalCards = () =>
-    serviceClient()
+  const db = serviceClient();
+  const [{ profile, business, sections }, stock, liveCards] = await Promise.all([
+    loadPortfolio(rep.userId),
+    db
       .from('cards')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', rep.userId)
       .not('verified_at', 'is', null)
-      .is('screen_issued_at', null);
-  const [{ profile, business, sections }, stock, liveCards] = await Promise.all([
-    loadPortfolio(rep.userId),
-    physicalCards().eq('status', 'available'),
-    physicalCards().neq('status', 'voided').eq('prospect_details_removed', false),
+      .is('screen_issued_at', null)
+      .eq('status', 'available'),
+    db
+      .from('cards')
+      .select('id')
+      .eq('user_id', rep.userId)
+      .not('verified_at', 'is', null)
+      .is('screen_issued_at', null)
+      .in('status', ['available', 'assigned'])
+      .eq('prospect_details_removed', false)
+      .limit(1),
   ]);
   readOne('rep card stock read', stock);
-  readOne('rep live card read', liveCards);
+  const hasLiveCard = Boolean(readOne('rep live card read', liveCards)?.length);
   const kept = sections.filter((section) => section.kept).length;
 
   return (
     <div className={styles.signalScreen}>
       <header className={`${styles.rowBetween} flex-wrap`}>
         <h1 className={styles.screenTitle}>Setup</h1>
-        {profile && liveCards.count ? (
+        {profile && hasLiveCard ? (
           <span className={styles.status} data-status="Live">
             Card live
           </span>

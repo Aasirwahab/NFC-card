@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { CSSProperties } from 'react';
 import { Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
 import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 import { LeadList } from './lead-list';
@@ -111,27 +112,40 @@ export function Board({
           01 Today · People met
         </h2>
         {eventLive ? <span className={styles.liveDot} role="img" aria-label="Event live" /> : null}
-        <p className={styles.number}>{metToday}</p>
+        <div className={styles.heroCount}>
+          <p
+            className={styles.number}
+            style={{ '--count-digits': String(metToday).length } as CSSProperties}
+          >
+            {metToday}
+          </p>
+        </div>
         <HourlyDots hourly={hourly} currentHour={currentHour} />
       </section>
 
       <nav className={styles.filters} aria-label="Lead filters">
-        {boardFilters.map(({ key, index, label }) => (
-          <Link
-            key={key}
-            href={boardHref(eventId, selected === key ? 'all' : key)}
-            aria-current={selected === key ? 'true' : undefined}
-            className={styles.tile}
-          >
-            <span className={styles.label}>
-              {index} {label}
-            </span>
-            <strong className={styles.number}>
-              {leads.filter(({ state }) => boardMatches(key, state)).length}
-            </strong>
-            {selected === key ? <Check size={14} aria-hidden="true" /> : null}
-          </Link>
-        ))}
+        {boardFilters.map(({ key, index, label }) => {
+          const count = leads.filter(({ state }) => boardMatches(key, state)).length;
+          return (
+            <Link
+              key={key}
+              href={boardHref(eventId, selected === key ? 'all' : key)}
+              aria-current={selected === key ? 'true' : undefined}
+              className={styles.tile}
+            >
+              <span className={styles.label}>
+                {index} {label}
+              </span>
+              <strong
+                className={styles.number}
+                style={{ '--count-digits': String(count).length } as CSSProperties}
+              >
+                {count}
+              </strong>
+              {selected === key ? <Check size={14} aria-hidden="true" /> : null}
+            </Link>
+          );
+        })}
       </nav>
 
       <LeadList

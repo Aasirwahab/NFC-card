@@ -193,7 +193,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   ) : null}
                 </div>
                 <div className={styles.cardRowActions}>
-                  {lost || assigned || card.verified ? (
+                  {!leadUnavailable && (lost || assigned || card.verified) ? (
                     <span
                       className={styles.status}
                       data-status={lost ? 'Lost' : assigned ? 'Live' : 'Free'}
