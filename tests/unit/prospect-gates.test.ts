@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   screenCookie: undefined as string | undefined,
   answersCookie: undefined as string | undefined,
   nullChecks: [] as string[],
+  queried: [] as string[],
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -69,6 +70,7 @@ vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     rpc: state.rpc,
     from: (table: string) => {
+      state.queried.push(table);
       const data =
         table === 'cards'
           ? state.card
@@ -111,7 +113,7 @@ vi.mock('@/lib/db/service', () => ({
 }));
 
 import { screenSessionId } from '@/lib/cards/screen-access';
-import { contactForCode, pageGate, repliesOpen, resolveCode } from '@/lib/db/landing';
+import { contactForCode, pageGate, repliesOpen, resolveCode, resolveGate } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
 import { GET as status } from '@/app/api/landing/[code]/status/route';
 import { POST as email } from '@/app/api/landing/[code]/email/route';
@@ -565,4 +567,95 @@ it('closes the landing and public routes as soon as the prospect details are hid
   expect(await pageGate(CODE)).toEqual({ kind: 'missing' });
   expect((await status(new Request('https://app.example'), params)).status).toBe(404);
   expect((await contact(new Request('https://app.example'), params)).status).toBe(404);
+});
+
+describe('resolveGate: the lightweight gate keeps every audience decision of resolveCode', () => {
+  const OTHER = '99999999-9999-4999-8999-999999999999';
+  const screen = { screen_issued_at: '2026-12-04T12:00:00Z' };
+  const cases: [string, () => void, string | null][] = [
+    ['ready', () => set('ready'), null],
+    ['held', () => set('held'), null],
+    ['no details', () => set('no details'), null],
+    ['unverified sticker', () => set('unverified'), null],
+    ['no session', () => Object.assign(state, { ...scenarios.ready, session: null }), null],
+    ['rep-owned card', () => set('ready'), baseCard.user_id],
+    [
+      'erasure requested',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          session: { ...baseSession, erasure_requested_at: '2026-12-08T10:00:00Z' },
+        }),
+      null,
+    ],
+    [
+      'details removed',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, prospect_details_removed: true },
+        }),
+      null,
+    ],
+    [
+      'details removed (owner)',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, prospect_details_removed: true },
+        }),
+      baseCard.user_id,
+    ],
+    ['no card', () => Object.assign(state, { ...scenarios.ready, card: null }), OTHER],
+    ['no profile', () => Object.assign(state, { ...scenarios.ready, profile: null }), null],
+    [
+      'phone card, no credential',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, ...screen },
+          session: { ...baseSession, id: screenSessionId(CODE, 'a'.repeat(64)) },
+        }),
+      null,
+    ],
+  ];
+  it.each(cases)('%s', async (_name, arrange, repId) => {
+    arrange();
+    state.screenCookie = undefined;
+    state.queried = [];
+    const full = await resolveCode(CODE, repId);
+    const fullQueries = state.queried.length;
+    state.queried = [];
+    const gate = await resolveGate(CODE, repId);
+    expect(gate.audience).toBe(full.audience);
+    expect(gate).toMatchObject(
+      Object.fromEntries(
+        [
+          'held',
+          'otherBrowser',
+          'expired',
+          'screenQr',
+          'ownerId',
+          'cardId',
+          'sessionId',
+          'unverified',
+        ]
+          .filter((k) => k in full)
+          .map((k) => [k, (full as Record<string, unknown>)[k]]),
+      ),
+    );
+    if (full.audience === 'prospect' && gate.audience === 'prospect')
+      expect(gate.session).toEqual(full.session);
+    expect(state.queried.length).toBeLessThanOrEqual(fullQueries);
+    expect(state.queried).not.toContain('business_profiles');
+    expect(state.queried).not.toContain('events');
+    expect(state.queried).not.toContain('bookings');
+  });
+
+  it('reads three tables for a ready prospect, not nine', async () => {
+    set('ready');
+    state.queried = [];
+    await resolveGate(CODE, null);
+    expect(state.queried).toEqual(['cards', 'sessions', 'profiles']);
+  });
 });

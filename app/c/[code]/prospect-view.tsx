@@ -301,6 +301,7 @@ export function ProspectView({
             first={first}
             canAsk={resolved.repliesOpen}
             booked={resolved.booked}
+            alwaysRead={Boolean(resolved.screenQr)}
           />
         ) : null}
 

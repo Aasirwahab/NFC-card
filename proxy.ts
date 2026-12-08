@@ -51,8 +51,8 @@ const isPublicPage = (pathname: string) =>
   pathname === '/' ||
   PUBLIC_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
 
-/** Routes that authenticate themselves (health, cron and worker secrets): no session lookup. */
-const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/'];
+/** Routes that authenticate themselves (health, cron and worker secrets, the Cal.com webhook signature): no session lookup. */
+const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/', '/api/webhooks/cal'];
 
 export async function proxy(request: NextRequest) {
   const { pathname: path } = request.nextUrl;

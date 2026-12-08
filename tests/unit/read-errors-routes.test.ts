@@ -305,16 +305,14 @@ describe('the email route', () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
-  it('503 when the profile read fails after the count passes', async () => {
+  it('503 when the one profile read fails', async () => {
     rep.current = null;
     tables = {
       ...ready,
       session_events: ok(null, { count: 0 }),
     };
-    // The gate, the page and then the reply-to read all use profiles: fail the third.
-    let n = 0;
-    const profiles = tables.profiles as Result;
-    tables.profiles = () => (++n === 3 ? failed : profiles);
+    // One profile read serves the page and the reply-to address: failing it is a 503.
+    tables.profiles = () => failed;
     const res = await post();
     expect(res.status).toBe(503);
     expect(sent).not.toHaveBeenCalled();

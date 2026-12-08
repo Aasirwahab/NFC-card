@@ -274,3 +274,39 @@ describe('cron request-alert sweep', () => {
     expect(m.rpc).not.toHaveBeenCalledWith('queue_request_alerts');
   });
 });
+
+describe('cron schedulers', () => {
+  const queued = () =>
+    m.rpc.mock.calls.map(([name]) => name).filter((n) => String(n).startsWith('queue_'));
+  const at = (iso: string) => vi.useFakeTimers({ toFake: ['Date'], now: new Date(iso) });
+
+  it('asks for digests and follow-ups only on the quarter hour', async () => {
+    m.lease.mockResolvedValue(null);
+    m.email = true;
+    at('2026-12-08T10:07:30Z');
+    await call();
+    expect(queued()).toEqual(['queue_request_alerts']);
+    m.rpc.mockClear();
+    at('2026-12-08T10:15:05Z');
+    await call();
+    expect(queued().sort()).toEqual([
+      'queue_event_digests',
+      'queue_no_tap_followups',
+      'queue_request_alerts',
+    ]);
+    vi.useRealTimers();
+  });
+
+  it('keeps going when one scheduler fails', async () => {
+    m.lease.mockResolvedValue(null);
+    m.rpc.mockImplementation(async (name: string) =>
+      name === 'queue_event_digests'
+        ? { data: null, error: { message: 'boom' } }
+        : { data: 2, error: null },
+    );
+    at('2026-12-08T10:30:00Z');
+    const body = await (await call()).json();
+    expect(body).toMatchObject({ digestsQueued: 0, followupsQueued: 2 });
+    vi.useRealTimers();
+  });
+});

@@ -64,8 +64,10 @@ export const LIMITS = {
   pilotMalformed: { tokens: 20, window: '1 h' },
   /** Photographing a business card: its own budget, so lookups as you type never block a scan. */
   cardScan: { tokens: 20, window: '10 m' },
-  /** GET /api/landing/[code]/status — polled every 3s by the crafting state. */
+  /** GET /api/landing/[code]/status — polled every 3-8s by the crafting state, per IP and card. */
   landingStatus: { tokens: 60, window: '1 m' },
+  /** The same route per IP across cards: an outer cap high enough for a room on one venue Wi-Fi. */
+  landingStatusIp: { tokens: 200, window: '1 m' },
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
   /** The same route per card across all IPs: an outer cap, so one venue Wi-Fi is not one bucket. */

@@ -222,8 +222,40 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
   }
 }
 
-async function lookupCode(code: string, repId: string | null): Promise<Resolved> {
+/**
+ * The gate for card-scoped API routes (answers, visit, share). It runs the same checks as
+ * `resolveCode` (one code path, so erasure, removal, held and audience rules cannot drift)
+ * but reads only the card, the session and the rep's profile. The page-only fields
+ * (business, showcase, event, playbook, bookings, `met`) come back empty: do not render from it.
+ */
+export type GateResolved =
+  | Exclude<Resolved, { audience: 'owner' | 'prospect' }>
+  | Omit<Extract<Resolved, { audience: 'owner' }>, 'met' | 'business' | 'showcase'>
+  | Omit<
+      Extract<Resolved, { audience: 'prospect' }>,
+      | 'view'
+      | 'business'
+      | 'showcase'
+      | 'eventName'
+      | 'eventDate'
+      | 'playbook'
+      | 'repliesOpen'
+      | 'booked'
+    >;
+
+export async function resolveGate(code: string, repId: string | null): Promise<GateResolved> {
+  try {
+    return await lookupCode(code, repId, true);
+  } catch (error) {
+    if (!(error instanceof DbReadError)) throw error;
+    console.error(JSON.stringify({ event: 'resolve_code_unavailable', error: error.message }));
+    return { audience: 'unavailable' };
+  }
+}
+
+async function lookupCode(code: string, repId: string | null, lite = false): Promise<Resolved> {
   const db = serviceClient();
+  const repFaceOf = (userId: string) => (lite ? repFaceLite(userId) : repFace(userId));
 
   const { data: card, error: cardError } = await db
     .from('cards')
@@ -258,7 +290,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
   // the neutral page, as before.
   if (card && !card.screen_issued_at && isUnverifiedSticker(card)) {
     if (decideAudience(card, repId) === 'rep') return { audience: 'unavailable' };
-    const face = await repFace(card.user_id);
+    const face = await repFaceOf(card.user_id);
     return face
       ? {
           audience: 'owner',
@@ -321,7 +353,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
     // code only ever lives on the rep's own screen, so saying it expired, and whose
     // it was, costs nothing and spares the prospect a dead-looking page.
     if (card.screen_issued_at && card.status !== 'voided') {
-      const face = await repFace(card.user_id);
+      const face = await repFaceOf(card.user_id);
       if (face) {
         const first = face.rep.fullName.trim().split(/\s+/)[0] || face.rep.fullName;
         return { audience: 'missing', expired: { repFirstName: first } };
@@ -340,7 +372,10 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
   // same page. There is no research to show, so the prospect gets the portfolio,
   // and the tap still counts (`sessionId`).
   if (!session || !session.details_completed_at) {
-    const face = await repFace(card.user_id);
+    const [face, met] = await Promise.all([
+      repFaceOf(card.user_id),
+      session && !lite ? metAt(session) : null,
+    ]);
     return face
       ? {
           audience: 'owner',
@@ -351,7 +386,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
           ...(card.screen_issued_at ? { screenQr: true as const } : {}),
           cardStatus: card.status,
           sessionId: session?.id ?? null,
-          met: session ? await metAt(session) : null,
+          met,
           ...face,
         }
       : // A real card whose owner has no profile yet. Not a miss: a prospect must not
@@ -359,7 +394,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
         { audience: 'unavailable' };
   }
 
-  const resolved = await prospectView(code, session);
+  const resolved = await prospectView(code, session, false, lite);
   if (card.screen_issued_at && resolved.audience === 'prospect') resolved.screenQr = true;
   return resolved;
 }
@@ -449,8 +484,28 @@ async function prospectView(
   session: ProspectSession,
   /** The rep's own preview always shows the pitch, so they can approve it. */
   forRep = false,
+  lite = false,
 ): Promise<ProspectResolved | { audience: 'unavailable' }> {
   const db = serviceClient();
+
+  if (lite) {
+    const face = await repFaceLite(session.user_id);
+    if (!face) return { audience: 'unavailable' };
+    const held = !forRep && isHeld(face.rep.reviewBeforeLive, session);
+    return {
+      audience: 'prospect',
+      code,
+      session,
+      held,
+      view: viewForSession(session, held),
+      ...face,
+      eventName: null,
+      eventDate: null,
+      playbook: null,
+      repliesOpen: false,
+      booked: false,
+    };
+  }
 
   const [face, eventRes, playbook, bookedRes] = await Promise.all([
     repFace(session.user_id),
@@ -543,6 +598,42 @@ async function playbookFor(userId: string, problems: string[]): Promise<Playbook
   return null;
 }
 
+/** The profile columns every rep-facing page and gate reads. */
+const REP_PROFILE_COLUMNS =
+  'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone';
+
+function toRepProfile(profile: Row<'profiles'>): RepProfile {
+  return {
+    fullName: profile.full_name,
+    title: profile.title,
+    photoUrl: profile.photo_url,
+    bookingUrl: profile.booking_url,
+    linkedinUrl: profile.linkedin_url,
+    phone: profile.phone ?? null,
+    contactEmail: profile.contact_email ?? null,
+    timezone: profile.timezone ?? 'UTC',
+    reviewBeforeLive: profile.review_before_live,
+    contactForm: parseContactForm(profile.contact_form),
+  };
+}
+
+/** The gate's view of a rep: the profile only (see resolveGate). Null when there is none. */
+async function repFaceLite(
+  userId: string,
+): Promise<{ rep: RepProfile; business: BusinessProfile | null; showcase: Showcase } | null> {
+  const profile = readOne(
+    'rep profile read',
+    await serviceClient()
+      .from('profiles')
+      .select(REP_PROFILE_COLUMNS)
+      .eq('id', userId)
+      .maybeSingle<Row<'profiles'>>(),
+  );
+  return profile ? { rep: toRepProfile(profile), business: null, showcase: EMPTY_SHOWCASE } : null;
+}
+
+const EMPTY_SHOWCASE: Showcase = { items: [], quote: null };
+
 /** The rep's public face: what any page on their card may show about them. */
 async function repFace(
   userId: string,
@@ -550,13 +641,7 @@ async function repFace(
   const db = serviceClient();
 
   const [profileRes, businessRes, showcase] = await Promise.all([
-    db
-      .from('profiles')
-      .select(
-        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone',
-      )
-      .eq('id', userId)
-      .maybeSingle(),
+    db.from('profiles').select(REP_PROFILE_COLUMNS).eq('id', userId).maybeSingle<Row<'profiles'>>(),
     db
       .from('business_profiles')
       .select('company_name, tagline, logo_url, services, website')
@@ -571,7 +656,7 @@ async function repFace(
           error: error instanceof Error ? error.message : String(error),
         }),
       );
-      return { items: [], quote: null };
+      return EMPTY_SHOWCASE;
     }),
   ]);
   const profile = readOne('rep profile read', profileRes);
@@ -580,18 +665,7 @@ async function repFace(
   if (!profile) return null;
 
   return {
-    rep: {
-      fullName: profile.full_name,
-      title: profile.title,
-      photoUrl: profile.photo_url,
-      bookingUrl: profile.booking_url,
-      linkedinUrl: profile.linkedin_url,
-      phone: profile.phone ?? null,
-      contactEmail: profile.contact_email ?? null,
-      timezone: profile.timezone ?? 'UTC',
-      reviewBeforeLive: profile.review_before_live,
-      contactForm: parseContactForm(profile.contact_form),
-    },
+    rep: toRepProfile(profile),
     business: business
       ? {
           companyName: business.company_name,
