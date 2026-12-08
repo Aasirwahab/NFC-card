@@ -11,7 +11,6 @@ import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
 import { EmailAlertsNotice } from '@/components/email-alerts-notice';
 import { FirstRunChecklist } from '@/components/first-run-checklist';
-import { TapGuide } from '@/components/tap-guide';
 import { FollowupCard } from '@/components/followup-card';
 import {
   getProfile,
@@ -21,6 +20,9 @@ import {
   listSessions,
 } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
+import { readOne } from '@/lib/db/read';
+import { serviceClient } from '@/lib/db/service';
+import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDate } from '@/lib/rep/board';
 import { Board } from './board';
@@ -67,6 +69,14 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const anyPanelFailed = [requestsRead, sharedRead, bookingsRead, removalsRead].some(
     (read) => !read.ok,
   );
+  const empty =
+    !sessions.length &&
+    !requests.length &&
+    !sharedDetails.length &&
+    !bookings.length &&
+    !removals.length &&
+    !anyPanelFailed;
+  const firstRun = empty && (!boardEventId || !(await hasLeadsInOtherEvents(rep.userId)));
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
@@ -84,12 +94,8 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
       />
-      {sessions.length === 0 &&
-      requests.length === 0 &&
-      sharedDetails.length === 0 &&
-      !anyPanelFailed ? (
-        <EmptyState />
-      ) : null}
+      {firstRun ? <FirstRunChecklist steps={firstLeadSteps(profile, progress)} /> : null}
+      {empty && !firstRun ? <p className="mt-3">No leads for this event yet.</p> : null}
 
       <EmailAlertsNotice />
 
@@ -171,15 +177,13 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </section>
       ) : null}
 
-      {!progress.booking ? (
+      {!firstRun && !progress.booking ? (
         <aside className={styles.bookingWarning}>
           <Link href="/settings/card#booking_url">
             Add a booking link before you hand out cards
           </Link>
         </aside>
       ) : null}
-
-      <FirstRunChecklist progress={progress} />
 
       {followups.length > 0 ? (
         <section className="mt-5">
@@ -225,14 +229,13 @@ function PanelError({ label }: { label: string }) {
   );
 }
 
-function EmptyState() {
-  return (
-    <div className="border-line bg-surface mt-6 rounded-xl border border-dashed p-6">
-      <p className="text-ink text-center font-medium">No contacts yet</p>
-      <p className="text-ink-2 mx-auto mt-1.5 max-w-sm text-center text-sm">
-        Hand a card over. Anyone who taps it, and any card you tap yourself, shows up here.
-      </p>
-      <TapGuide />
-    </div>
-  );
+async function hasLeadsInOtherEvents(userId: string): Promise<boolean> {
+  const result = await serviceClient()
+    .from('sessions')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .is('erasure_requested_at', null);
+  readOne('rep lead count', result);
+  return (result.count ?? 0) > 0;
 }

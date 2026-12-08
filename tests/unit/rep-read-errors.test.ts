@@ -36,6 +36,7 @@ function builder(result: { data: unknown; error: { message: string } | null }) {
     'neq',
     'is',
     'order',
+    'range',
     'limit',
     'returns',
   ]) {

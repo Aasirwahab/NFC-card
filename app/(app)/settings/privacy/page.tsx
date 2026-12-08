@@ -2,7 +2,7 @@ import { signOutAction } from '@/app/(auth)/actions';
 import { SignOutButton } from '@/components/sign-out-button';
 import { getProfile } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
-import { SetupHeading } from '../setup-elements';
+import { Appearance, SetupHeading } from '../setup-elements';
 import { PitchVoiceForm } from '../settings-forms';
 import styles from '../../signal.module.css';
 
@@ -17,6 +17,7 @@ export default async function PrivacyPage() {
     <div className={`${styles.signalScreen} ${styles.signalForms}`}>
       <SetupHeading>Privacy &amp; account</SetupHeading>
       <PitchVoiceForm profile={profile} />
+      <Appearance />
       <section className={styles.tile}>
         <h2 className={styles.label}>Account</h2>
         {profile?.full_name ? <p className="my-2">{profile.full_name}</p> : null}

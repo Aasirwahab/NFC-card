@@ -283,27 +283,27 @@ export type SetupProgress = {
   tapTested: boolean;
 };
 
-/** What the rep has done to get ready: drives the first-run checklist on Today. */
+/** What the rep has done to get ready: drives the first-run checklist. */
 export async function getSetupProgress(userId: string): Promise<SetupProgress> {
   const db = serviceClient();
   const [profileResult, businessResult, playbook, tapped] = await Promise.all([
-    db.from('profiles').select('photo_url, booking_url').eq('id', userId).maybeSingle(),
-    db.from('business_profiles').select('services').eq('user_id', userId).maybeSingle(),
+    db.from('profiles').select('photo_url, booking_url, pitch_hook').eq('id', userId).maybeSingle(),
+    db.from('business_profiles').select('tagline, services').eq('user_id', userId).maybeSingle(),
     db.from('playbook_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId),
-    // Their own tap on a card registers it under their name (a prospect's tap is 'prospect_tap').
-    db
-      .from('sessions')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .neq('registered_by', 'prospect_tap'),
+    // A registration can come from a physical card or a scanned Phone Card QR.
+    db.from('sessions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
   ]);
   const profile = readOne('rep setup profile read', profileResult);
   const business = readOne('rep setup business read', businessResult);
   readOne('rep setup playbook count', playbook);
   readOne('rep setup tap count', tapped);
   return {
-    photo: Boolean(profile?.photo_url),
-    business: Boolean(business && business.services.length > 0),
+    photo: Boolean(profile?.photo_url?.trim()),
+    business: Boolean(
+      business?.tagline?.trim() ||
+      business?.services.some((service) => service.trim()) ||
+      profile?.pitch_hook?.trim(),
+    ),
     booking: Boolean(parseBookingUrl(profile?.booking_url)),
     playbook: (playbook.count ?? 0) > 0,
     tapTested: (tapped.count ?? 0) > 0,

@@ -5,7 +5,7 @@ import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { CardPreview } from './card-preview';
 import { loadPortfolio } from './portfolio-data';
-import { PortfolioRing } from './setup-elements';
+import { Appearance, PortfolioRing } from './setup-elements';
 import styles from '../signal.module.css';
 
 export const metadata = { title: 'Setup' };
@@ -29,6 +29,7 @@ export default async function SettingsPage() {
   return (
     <div className={styles.signalScreen}>
       <h1 className={styles.screenTitle}>Setup</h1>
+      <Appearance />
       <div className={styles.setupTiles}>
         <SetupTile href="/settings/portfolio" title="01 Portfolio">
           <div className={styles.ringRow}>

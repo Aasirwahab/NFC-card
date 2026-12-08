@@ -259,7 +259,11 @@ export function PitchVoiceForm({
   return (
     <form action={action}>
       <Panel title="When a page goes live">
-        <label className="flex min-h-11 items-start gap-3">
+        <p>
+          Your AI note goes live automatically, but if the AI can’t verify a claim, your safe note
+          goes live and the lead shows as “To check” on the board.
+        </p>
+        <label className="flex min-h-12 items-start gap-3">
           <input
             type="checkbox"
             name="review_before_live"
@@ -271,11 +275,8 @@ export function PitchVoiceForm({
             className="accent-accent mt-1 h-5 w-5 shrink-0"
           />
           <span>
-            <span className="text-ink font-medium">Review each page before it goes live</span>
-            <span className="text-ink-3 block">
-              With auto-publish, pages go live as soon as they are written. Review holds each new
-              page until you approve it or write your own.
-            </span>
+            <span className="text-ink font-medium">Strict mode</span>
+            <span className="text-ink-3 block">Hold every new page for your review.</span>
           </span>
         </label>
 

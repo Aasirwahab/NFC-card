@@ -1073,3 +1073,53 @@ details[open] > .portfolioSummary svg {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.themeOptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.themeOptions button {
+  border: 1px solid var(--signal-field);
+  border-radius: var(--signal-control-radius);
+  text-transform: capitalize;
+}
+
+.themeOptions button[aria-pressed='true'] {
+  border-color: var(--signal-ink);
+  background: var(--signal-ink);
+  color: var(--signal-ground);
+  font-weight: 650;
+}
+
+.onboardingStep {
+  display: grid;
+  min-height: 48px;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  background: var(--signal-ground);
+  overflow-wrap: anywhere;
+}
+
+.onboardingStep:hover {
+  border-color: var(--signal-field);
+}
+
+.onboardingNumber {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 1px solid var(--signal-field);
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.onboardingNumber:has(svg) {
+  color: var(--signal-success);
+}

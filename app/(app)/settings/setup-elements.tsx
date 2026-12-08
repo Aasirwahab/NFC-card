@@ -1,3 +1,6 @@
+import { cookies } from 'next/headers';
+import { parseRepTheme, REP_THEME_COOKIE } from '@/lib/rep/theme';
+import { ThemePicker } from './theme-picker';
 import { BackLink } from '@/components/back-link';
 import styles from '../signal.module.css';
 
@@ -32,4 +35,13 @@ export function PortfolioRing({ kept, total }: { kept: number; total: number }) 
       </span>
     </span>
   );
+}
+
+export async function readRepTheme() {
+  return parseRepTheme((await cookies()).get(REP_THEME_COOKIE)?.value);
+}
+
+export async function Appearance() {
+  const theme = await readRepTheme();
+  return <ThemePicker initialTheme={theme} />;
 }
