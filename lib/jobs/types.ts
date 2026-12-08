@@ -24,7 +24,11 @@ export type QueueStats = {
   unhandled: number;
 };
 
-export type ReapedJob = { jobId: string; jobType: string; outcome: 'queued' | 'dead' };
+export type ReapedJob = {
+  jobId: string;
+  jobType: string;
+  outcome: 'queued' | 'dead' | 'cancelled';
+};
 
 export interface JobStore {
   /** Claims at most one due job of the given types. Null when there is none. */
@@ -49,7 +53,7 @@ export interface JobStore {
     worker: string,
     error: string,
     retryInSeconds: number | null,
-  ): Promise<'queued' | 'dead' | null>;
+  ): Promise<'queued' | 'dead' | 'cancelled' | null>;
   stats(types: string[]): Promise<QueueStats>;
   reap(staleAfterSeconds: number): Promise<ReapedJob[]>;
 }
@@ -115,5 +119,7 @@ export type RunOutcome =
   | { kind: 'restarted'; jobId: string; type: string; reason: string }
   | { kind: 'retrying'; jobId: string; type: string; error: string; retryInSeconds: number }
   | { kind: 'dead'; jobId: string; type: string; error: string; attempts: number }
+  /** The session is pending removal: the job was cancelled, not failed, and nothing alerts. */
+  | { kind: 'cancelled'; jobId: string; type: string }
   /** The reaper handed this job to someone else while we were working on it. */
   | { kind: 'lost_lock'; jobId: string; type: string };

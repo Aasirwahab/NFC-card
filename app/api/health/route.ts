@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { alert } from '@/lib/alert';
 import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
+import { NOT_CANCELLED_FILTER } from '@/lib/jobs/cancel-reasons';
 import { handlers } from '@/lib/jobs/handlers';
 import { claimOnce, pingRedis } from '@/lib/security/once';
 
@@ -59,6 +60,8 @@ export async function GET() {
         .from('jobs')
         .select('id', { count: 'exact' })
         .eq('status', 'dead')
+        // A job cancelled on purpose (a removal, a void, a release, the budget) is not a failure.
+        .or(NOT_CANCELLED_FILTER)
         .in('type', types)
         .gte('updated_at', new Date(Date.now() - DEAD_JOB_WINDOW_HOURS * 3_600_000).toISOString()),
     ]);

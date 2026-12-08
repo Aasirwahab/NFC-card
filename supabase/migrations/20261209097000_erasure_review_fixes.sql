@@ -1847,3 +1847,158 @@ begin
   update public.profiles set review_before_live = true where id = p_user_id;
   return v_count;
 end $fn$;
+
+-- 10. The job functions treat a session pending removal like the daily-budget case: the job goes
+-- 'dead' with last_error 'removal_requested' (an intentional cancel, see lib/jobs/cancel-reasons.ts),
+-- is never requeued, and raises no job_dead alert (fail_job and reap_jobs report 'cancelled').
+-- restore_prospect_removal queues enrichment again. restart/yield/fail take the session's locks
+-- first (the lock rule); reap_jobs only ever uses SKIP LOCKED row locks and never waits.
+create or replace function public.restart_job(p_job_id uuid, p_worker text)
+returns boolean
+language plpgsql
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_session public.sessions;
+  v_budget_denied boolean;
+  v_removed boolean;
+begin
+  perform public.lock_session_tree((select session_id from public.jobs where id = p_job_id));
+  select s.* into v_session
+    from public.sessions s join public.jobs j on j.session_id = s.id
+   where j.id = p_job_id and j.locked_by = p_worker and j.status = 'running' and j.type = 'enrich'
+   for no key update of s;
+
+  v_budget_denied := coalesce(v_session.enrichment_last_error = 'daily_budget', false);
+  v_removed := v_session.erasure_requested_at is not null;
+
+  update public.jobs j
+     set status    = case when v_budget_denied or v_removed then 'dead' else 'queued' end,
+         payload   = case when v_session.id is not null and not v_budget_denied and not v_removed
+                          then j.payload || jsonb_build_object('details_revision', v_session.details_revision)
+                          else j.payload end,
+         steps     = case when v_budget_denied or v_removed then j.steps else '{}'::jsonb end,
+         -- A same-revision release keeps the attempts already spent on it.
+         attempts  = case when j.type <> 'enrich' then greatest(j.attempts - 1, 0)
+                          when not v_budget_denied and not v_removed
+                           and coalesce((j.payload->>'details_revision')::int,
+                                        (j.steps #>> '{snapshot,session,details_revision}')::int)
+                               <> v_session.details_revision then 0
+                          else j.attempts end,
+         run_after = now(),
+         locked_at = null,
+         locked_by = null,
+         last_error = case when v_removed then 'removal_requested'
+                           when v_budget_denied then 'daily_budget'
+                           else j.last_error end
+   where id = p_job_id and locked_by = p_worker and status = 'running';
+
+  return found;
+end
+$fn$;
+
+create or replace function public.yield_job(p_job_id uuid, p_worker text, p_delay_seconds int default 0)
+returns boolean
+language plpgsql
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_budget_denied boolean;
+  v_removed boolean;
+begin
+  perform public.lock_session_tree((select session_id from public.jobs where id = p_job_id));
+  select s.enrichment_last_error = 'daily_budget', s.erasure_requested_at is not null
+    into v_budget_denied, v_removed
+    from public.sessions s join public.jobs j on j.session_id = s.id
+   where j.id = p_job_id and j.locked_by = p_worker and j.status = 'running' and j.type = 'enrich'
+   for no key update of s;
+
+  update public.jobs
+     set status    = case when v_budget_denied or v_removed then 'dead' else 'queued' end,
+         attempts  = case when v_budget_denied or v_removed then attempts else greatest(attempts - 1, 0) end,
+         run_after = now() + make_interval(secs => greatest(p_delay_seconds, 0)),
+         locked_at = null,
+         locked_by = null,
+         last_error = case when v_removed then 'removal_requested'
+                           when v_budget_denied then 'daily_budget'
+                           else last_error end
+   where id = p_job_id and locked_by = p_worker and status = 'running';
+
+  return found;
+end
+$fn$;
+
+create or replace function public.fail_job(
+  p_job_id uuid, p_worker text, p_error text, p_retry_in_seconds int
+) returns text
+language plpgsql
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_budget_denied boolean;
+  v_removed boolean;
+  v_status text;
+begin
+  perform public.lock_session_tree((select session_id from public.jobs where id = p_job_id));
+  select s.enrichment_last_error = 'daily_budget', s.erasure_requested_at is not null
+    into v_budget_denied, v_removed
+    from public.sessions s join public.jobs j on j.session_id = s.id
+   where j.id = p_job_id and j.locked_by = p_worker and j.status = 'running' and j.type = 'enrich'
+   for no key update of s;
+
+  update public.jobs
+     set status     = case
+                        when v_budget_denied or v_removed or p_retry_in_seconds is null
+                             or attempts >= max_attempts
+                          then 'dead'
+                        else 'queued'
+                      end,
+         run_after  = now() + make_interval(secs => coalesce(p_retry_in_seconds, 0)),
+         last_error = case when v_removed then 'removal_requested'
+                           when v_budget_denied then 'daily_budget'
+                           else left(p_error, 2000) end,
+         locked_at  = null,
+         locked_by  = null
+   where id = p_job_id and locked_by = p_worker and status = 'running'
+  returning case when v_removed then 'cancelled' else status end into v_status;
+
+  return v_status;
+end
+$fn$;
+
+create or replace function public.reap_jobs(p_stale_after_seconds int)
+returns table (job_id uuid, job_type text, outcome text)
+language sql
+set search_path = public, pg_temp
+as $fn$
+  with candidates as materialized (
+    select id, type, session_id from public.jobs
+     where status = 'running'
+       and locked_at < now() - make_interval(secs => p_stale_after_seconds)
+     for update skip locked
+  ), ready as materialized (
+    select c.id, s.enrichment_last_error = 'daily_budget' as budget_denied,
+           coalesce(s.erasure_requested_at is not null, false) as removed
+      from candidates c
+      left join lateral (
+        select id, enrichment_last_error, erasure_requested_at from public.sessions
+         where id = c.session_id and c.type = 'enrich'
+         for no key update skip locked
+      ) s on true
+     where c.type <> 'enrich' or c.session_id is null or s.id is not null
+  )
+  update public.jobs j
+     set status     = case when r.budget_denied or r.removed or j.attempts >= j.max_attempts
+                           then 'dead' else 'queued' end,
+         run_after  = now(),
+         last_error = case when r.removed then 'removal_requested'
+                           when r.budget_denied then 'daily_budget'
+                           else concat_ws(' | ', j.last_error,
+                               'reaped: worker lock expired after ' || p_stale_after_seconds || 's')
+                      end,
+         locked_at  = null,
+         locked_by  = null
+    from ready r
+   where j.id = r.id
+  returning j.id, j.type, case when r.removed then 'cancelled' else j.status end;
+$fn$;

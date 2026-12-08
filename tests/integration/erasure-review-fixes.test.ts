@@ -383,6 +383,47 @@ describe('late work for a session pending removal', () => {
     expect((await enrichJobs(fx.sessionId)).map((j) => j.status)).toEqual(['dead', 'queued']);
   });
 
+  it('yield, fail, restart and reap cancel a running job of a session pending removal', async () => {
+    for (const how of ['yield', 'fail', 'restart', 'reap']) {
+      const fx = await queued();
+      await db.query(`select id from public.claim_jobs('w', 5, array['enrich'])`);
+      await remove(fx);
+      const call = {
+        yield: `select public.yield_job(id, 'w', 0)::text as r from public.jobs where session_id = $1 and type = 'enrich'`,
+        fail: `select public.fail_job(id, 'w', 'boom', 30) as r from public.jobs where session_id = $1 and type = 'enrich'`,
+        restart: `select public.restart_job(id, 'w')::text as r from public.jobs where session_id = $1 and type = 'enrich'`,
+        reap: `update public.jobs set locked_at = now() - interval '1 hour' where session_id = $1 and type = 'enrich' returning 'x' as r`,
+      }[how]!;
+      await db.query(call, [fx.sessionId]);
+      if (how === 'reap') {
+        const { rows } = await db.query<{ outcome: string }>(
+          'select outcome from public.reap_jobs(600)',
+        );
+        expect(rows.map((r) => r.outcome)).toContain('cancelled');
+      }
+      expect(await enrichJobs(fx.sessionId), how).toEqual([
+        { status: 'dead', last_error: 'removal_requested' },
+      ]);
+      await restoreNotice(fx.userId);
+      expect(await sessionStatus(fx.sessionId), how).toBe('queued');
+      expect(
+        (await enrichJobs(fx.sessionId)).map((j) => j.status),
+        how,
+      ).toEqual(['dead', 'queued']);
+    }
+  });
+
+  it('fail_job reports cancelled, not dead, so no job_dead alert is raised', async () => {
+    const fx = await queued();
+    await db.query(`select id from public.claim_jobs('w', 5, array['enrich'])`);
+    await remove(fx);
+    const { rows } = await db.query<{ r: string }>(
+      `select public.fail_job(id, 'w', 'boom', null) as r from public.jobs where session_id = $1 and type = 'enrich'`,
+      [fx.sessionId],
+    );
+    expect(rows[0]!.r).toBe('cancelled');
+  });
+
   it('chat turns and drafts write nothing for a voided or deleted session, without an error', async () => {
     const voided = await register();
     await db.query("update public.sessions set status = 'voided' where id = $1", [
