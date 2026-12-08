@@ -169,8 +169,9 @@ async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site>
     }
   };
 
-  const home = await read('/');
-  const about = (await read('/about')) ?? (await read('/about-us'));
+  // The two pages are independent: read them together; /about-us only if /about is missing.
+  const [home, aboutFirst] = await Promise.all([read('/'), read('/about')]);
+  const about = aboutFirst ?? (await read('/about-us'));
 
   const parts = [
     home?.page.title,

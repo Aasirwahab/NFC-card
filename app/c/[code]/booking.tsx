@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import styles from '@/app/ui-slice.module.css';
-import Cal, { getCalApi } from '@calcom/embed-react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { CalendarDays } from 'lucide-react';
 import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
@@ -10,6 +10,10 @@ import { apiSend } from '@/lib/http/client';
 import { scheduleBookingRefresh } from '@/lib/booking/refresh';
 import { useCtaChain } from './cta-chain';
 import { StickyAction } from './sticky-action';
+
+// Only mounted once Book is pressed, so its code is fetched then, not with the page.
+const Cal = dynamic(() => import('@calcom/embed-react'), { ssr: false });
+const loadCalApi = () => import('@calcom/embed-react').then((m) => m.getCalApi());
 
 /**
  * The booking calendar on the prospect page (spec §19.1).
@@ -63,7 +67,7 @@ export function Booking({
     if (!open || preview || booked) return;
     let live = true;
     let cancel: (() => void) | undefined;
-    void getCalApi()
+    void loadCalApi()
       .then((cal) =>
         (cal as unknown as (...args: unknown[]) => void)('on', {
           action: 'bookingSuccessful',
