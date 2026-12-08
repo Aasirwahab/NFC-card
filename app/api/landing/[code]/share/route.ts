@@ -47,6 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   } else {
     saved = await saveCardLead(resolved, lead);
   }
+  if (saved === 'removed') return fail('not_found', 404);
   if (saved === 'changed') return fail('details_changed', 409);
   if (saved !== 'saved') return fail('unavailable', 503);
   return json({ saved: true }, noStore);

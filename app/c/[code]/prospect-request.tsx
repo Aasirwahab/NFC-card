@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
+import { hasProspectProof } from '@/lib/browser/prospect-seen';
 import { pollRequests } from '@/lib/browser/request-poll';
 import {
   bestTimeLabels,
@@ -30,11 +31,17 @@ export function ProspectRequest({
   code,
   first,
   canAsk = true,
+  booked = false,
+  alwaysRead = false,
 }: {
   code: string;
   first: string;
   /** False once the conversation is closed (e.g. a booking): new requests would be refused. */
   canAsk?: boolean;
+  /** A meeting is booked: no new or edited requests, just the confirmation. */
+  booked?: boolean;
+  /** A Phone Card proves itself with its screen cookie, which has no flag: always read. */
+  alwaysRead?: boolean;
 }) {
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const [open, setOpen] = useState(false);
@@ -54,6 +61,8 @@ export function ProspectRequest({
 
   // The first read runs once and is not cancelled by opening the sheet.
   useEffect(() => {
+    // No proof cookie in this browser: the answer can only be "no request", so don't ask.
+    if (!alwaysRead && !hasProspectProof('prospect_requests', 'prospect_answers')) return;
     let active = true;
     void apiGet<RequestStatus>(path)
       .then((state) => {
@@ -63,7 +72,7 @@ export function ProspectRequest({
     return () => {
       active = false;
     };
-  }, [path]);
+  }, [path, alwaysRead]);
 
   useEffect(() => {
     if (open) return;
@@ -99,6 +108,13 @@ export function ProspectRequest({
     else dialog.current?.close();
   }, [open]);
 
+  function choose(next: RequestKind) {
+    setKind(next);
+    setChannel(next === 'call' ? 'call' : 'email');
+    setContact('');
+    setChecked(false);
+    setError('');
+  }
   function show(next: RequestKind) {
     setKind(next);
     setChannel(
@@ -115,9 +131,7 @@ export function ProspectRequest({
       setError(
         channel === 'email'
           ? 'Please enter your email address and confirm below.'
-          : channel === 'call'
-            ? 'Please enter your phone number with country code and confirm below.'
-            : 'Please enter a UK mobile number and confirm below.',
+          : 'Please enter your phone number, including the country code, and confirm below.',
       );
       return;
     }
@@ -142,7 +156,9 @@ export function ProspectRequest({
           : caught instanceof ApiError && caught.status === 429
             ? 'Too many attempts. Please try again later.'
             : caught instanceof ApiError && caught.status === 400
-              ? 'Please check your contact details and try again.'
+              ? channel === 'email'
+                ? 'Please check your email address and try again.'
+                : 'Please check your phone number and include + and the country code.'
               : 'Could not save just now. Please try again in a moment.',
       );
     } finally {
@@ -163,11 +179,24 @@ export function ProspectRequest({
       setBusy(false);
     }
   }
+  // Booked: the request form (and any open request) gives way to a plain confirmation.
+  if (booked) {
+    return (
+      <section className={styles.section} aria-label="Your booking">
+        <p className={styles.rqLabel} role="status">
+          You&rsquo;re booked in with {first}.
+        </p>
+      </section>
+    );
+  }
   // Closed and nothing to report: no empty section or divider.
   if (!canAsk && !request) return null;
 
+  // The entry point is the page's one "Ask {first} to get in touch" action (ReplyAction);
+  // this section only reports what has happened to a request, and holds the sheet.
+  const hasStatus = Boolean(pending) || Boolean(request);
   return (
-    <section className={styles.section} aria-label="What would help next?">
+    <section className={hasStatus ? styles.section : undefined} aria-label="Your request">
       {pending ? (
         <>
           <p className={styles.rqLabel} role="status">
@@ -177,23 +206,7 @@ export function ProspectRequest({
             Update or cancel my request
           </button>
         </>
-      ) : !canAsk ? null : (
-        <>
-          <h2 className={styles.rqLabel}>What would help next?</h2>
-          <div className={styles.rqEntries}>
-            <button
-              type="button"
-              className={`${styles.rqPill} max-w-full wrap-anywhere whitespace-normal`}
-              onClick={() => show('call')}
-            >
-              Ask {first} to call me
-            </button>
-            <button type="button" className={styles.rqPill} onClick={() => show('details')}>
-              Send me the details
-            </button>
-          </div>
-        </>
-      )}
+      ) : null}
       {request?.status === 'withdrawn' ? <p role="status">Your request was cancelled.</p> : null}
       {request?.status === 'done' ? (
         <p role="status">{first} marked your request complete.</p>
@@ -216,7 +229,7 @@ export function ProspectRequest({
               Follow-up
             </p>
             <h2 id="request-title" className={styles.rqTitle}>
-              {kind === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+              Ask {first} to get in touch
             </h2>
           </div>
           <button
@@ -234,6 +247,22 @@ export function ProspectRequest({
             void submit();
           }}
         >
+          <fieldset disabled={busy || Boolean(pending)} className="mt-4">
+            <legend className={styles.rqLabel}>What would you like?</legend>
+            <div className={styles.rqChoices}>
+              {(['call', 'details'] as const).map((option) => (
+                <button
+                  type="button"
+                  key={option}
+                  aria-pressed={kind === option}
+                  className={styles.rqChoice}
+                  onClick={() => choose(option)}
+                >
+                  {option === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <fieldset disabled={busy} className="mt-4">
             <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
             <div className={styles.rqChoices}>
@@ -260,17 +289,14 @@ export function ProspectRequest({
                 ))}
             </div>
             <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
-              {channel === 'email'
-                ? 'Email address'
-                : channel === 'call'
-                  ? 'Phone number, with country code'
-                  : 'UK mobile number'}
+              {channel === 'email' ? 'Email address' : 'Phone number'}
             </label>
             <input
               id="request-contact"
               className={styles.rqInput}
               type={channel === 'email' ? 'email' : 'tel'}
               autoComplete={channel === 'email' ? 'email' : 'tel'}
+              placeholder={channel === 'email' ? undefined : '+ Country code and number'}
               autoCapitalize="none"
               spellCheck={false}
               required

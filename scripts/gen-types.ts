@@ -68,7 +68,15 @@ const FUNCTIONS = `    {
       };
       ops_card_stock: {
         Args: Record<string, never>;
-        Returns: { user_id: string; in_stock: number; handed_out: number; lost: number; needs_writing: number; needs_verifying: number; screen_issued: number }[];
+        Returns: {
+          user_id: string;
+          in_stock: number;
+          handed_out: number;
+          lost: number;
+          needs_writing: number;
+          needs_verifying: number;
+          screen_issued: number;
+        }[];
       };
       register_card: {
         Args: {
@@ -93,6 +101,7 @@ const FUNCTIONS = `    {
           p_card_unverified: boolean;
           p_consent_version: string;
           p_notify: boolean;
+          p_visitor_token_hash?: string | null;
         };
         Returns: boolean;
       };
@@ -101,6 +110,10 @@ const FUNCTIONS = `    {
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
       queue_no_tap_followups: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
+      queue_request_alerts: {
         Args: { p_now?: string };
         Returns: number;
       };
@@ -133,9 +146,26 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
-      purge_expired_sessions: {
+      prospect_remove_session: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_proof: string;
+          p_visitor_token_hash?: string;
+        };
+        Returns: boolean;
+      };
+      restore_prospect_removal: {
+        Args: { p_removal_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      purge_backlog_exists: {
         Args: { p_months: number; p_now?: string };
-        Returns: number;
+        Returns: boolean;
+      };
+      purge_expired_sessions: {
+        Args: { p_months: number; p_now?: string; p_limit?: number };
+        Returns: number | null;
       };
       pick_event: {
         Args: { p_user_id: string };
@@ -239,12 +269,21 @@ const FUNCTIONS = `    {
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
+      enable_review_before_live: {
+        Args: { p_user_id: string };
+        Returns: number;
+      };
       set_rep_pitch: {
         Args: { p_session_id: string; p_user_id: string; p_text: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
       rate_pitch: {
-        Args: { p_session_id: string; p_user_id: string; p_rating: number; p_reason: string | null };
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_rating: number;
+          p_reason: string | null;
+        };
         Returns: Database['public']['Tables']['pitch_ratings']['Row'];
       };
       claim_chat_response: {
@@ -277,6 +316,14 @@ const FUNCTIONS = `    {
           p_source_topics?: string[];
         };
         Returns: undefined;
+      };
+      record_chat_unanswered: {
+        Args: { p_session_id: string; p_question: string };
+        Returns: boolean;
+      };
+      dismiss_chat_question: {
+        Args: { p_id: number; p_user_id: string };
+        Returns: boolean;
       };
       answer_chat_question: {
         Args: {

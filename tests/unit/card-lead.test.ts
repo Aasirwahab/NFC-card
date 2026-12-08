@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, JobContext } from '@/lib/jobs/types';
 
@@ -21,6 +22,7 @@ const state = vi.hoisted(() => ({
   rep: null as { userId: string } | null,
   staff: null as object | null,
   screenCookie: undefined as string | undefined,
+  jar: {} as Record<string, string>,
   filters: [] as [string, unknown][],
 }));
 
@@ -28,7 +30,12 @@ vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'user-agent': 'Mozilla/5.0 iPhone' }),
   cookies: async () => ({
     get: (name: string) =>
-      name.startsWith('phone_card_ABCDEFGH_') ? { value: state.screenCookie } : undefined,
+      name.startsWith('phone_card_ABCDEFGH_')
+        ? { value: state.screenCookie }
+        : name in state.jar
+          ? { value: state.jar[name] }
+          : undefined,
+    set: () => undefined,
   }),
 }));
 vi.mock('next/server', async (importOriginal) => ({
@@ -85,6 +92,7 @@ vi.mock('@/lib/db/service', () => ({
         state.filters.push([key, value]);
         return q;
       };
+      q.is = () => q;
       q.maybeSingle = async () => ({ data, error: null });
       q.insert = async (row: Row) => {
         state.writes.push({ table, op: 'insert', row });
@@ -168,6 +176,7 @@ beforeEach(() => {
   state.rep = null;
   state.staff = null;
   state.screenCookie = undefined;
+  state.jar = {};
   state.filters = [];
   state.kick.mockResolvedValue({});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -189,6 +198,7 @@ describe('POST /api/landing/[code]/share on a written-but-unverified card', () =
       p_note: null,
       p_consent_version: expect.any(String),
       p_notify: true,
+      p_visitor_token_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     await Promise.all(state.afters.map((fn) => fn()));
     expect(state.kick).toHaveBeenCalledOnce();
@@ -224,6 +234,24 @@ describe('POST /api/landing/[code]/share on a written-but-unverified card', () =
     );
     expect(plain.status).toBe(400);
     expect(state.writes).toEqual([]);
+  });
+});
+
+describe('POST /api/landing/[code]/share and removal', () => {
+  it('answers 404 once the prospect has removed their details from the card', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { code: 'P0002', message: 'card_removed' } });
+    expect((await post()).status).toBe(404);
+  });
+
+  it('reuses the first-visit token instead of minting a second proof for the same visitor', async () => {
+    const visit = 'b'.repeat(64);
+    state.jar.prospect_visit = visit;
+    expect((await post()).status).toBe(200);
+    const expected = createHash('sha256').update(visit).digest('hex');
+    expect(state.rpc).toHaveBeenCalledWith(
+      'save_card_lead',
+      expect.objectContaining({ p_visitor_token_hash: expected }),
+    );
   });
 });
 

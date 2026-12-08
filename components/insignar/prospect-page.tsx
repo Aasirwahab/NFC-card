@@ -2,9 +2,10 @@
 
 import { useEffect, useRef } from 'react';
 import { page } from '@/app/(landing)/insignar/copy';
+import { replyLabel } from '@/lib/landing/cta';
 
 /**
- * The prospect's page, shown on a phone: five parts, in order, always with a way out.
+ * A sample prospect page shown inside a phone.
  * The screen scrolls like a real phone (wheel, trackpad, touch or keyboard); when it reaches
  * the end, scrolling carries on down the landing. The buttons are drawn, not live: it is an example.
  */
@@ -80,52 +81,32 @@ export function ProspectPage() {
             <article className="pg">
               <header>
                 <span className="who" aria-hidden="true">
-                  {page.initial}
+                  {page.rep.initials}
                 </span>
-                <p>{page.header}</p>
+                <div className="rep">
+                  <p>{page.rep.name}</p>
+                  <p>{page.rep.company}</p>
+                </div>
                 <span className="tag ex">{page.example}</span>
               </header>
-              <section>
-                <p className="tag">{page.one.h}</p>
-                <q>{page.one.q}</q>
-                <p className="srcs">{page.one.by}</p>
-              </section>
-              <section>
-                <p className="tag">{page.two.h}</p>
-                <p className="rng">{page.two.range}</p>
-                <div className="rbar" aria-hidden="true">
-                  <i />
-                </div>
-                <p className="srcs">{page.two.sources.join(' ')}</p>
-                <p className="srcs ok">{page.two.confirmed}</p>
-              </section>
-              <section>
-                <p className="tag">{page.three.h}</p>
-                <p className="quote">{page.three.q}</p>
-              </section>
-              <section>
-                <p className="tag">{page.four.h}</p>
-                <p>{page.four.p}</p>
-              </section>
-              <section>
-                <p className="tag">{page.five.h}</p>
-                <ol>
-                  {page.five.steps.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ol>
-                <div className="actions">
-                  <span className="btn">{page.five.book}</span>
-                  <span className="srcs">{page.five.forward}</span>
-                </div>
-                <span className="linkish">{page.five.remove}</span>
-                {page.five.ai && <p className="ai">{page.five.ai}</p>}
-              </section>
+              <p className="context">{page.event}</p>
+              <h3>{page.greeting}</h3>
+              <p className="topic">{page.topic}</p>
+              <p className="company">{page.company}</p>
+              <div className="note">
+                {page.note.map((paragraph) => (
+                  <p key={paragraph}>{paragraph}</p>
+                ))}
+                <p className="signature">{page.rep.first}</p>
+              </div>
+              <div className="actions">
+                <span className="book">{page.book}</span>
+                <span className="reply">{replyLabel(page.rep.first)}</span>
+              </div>
             </article>
           </div>
         </div>
       </div>
-      <p className="phone-hint">{page.hint}</p>
     </div>
   );
 }

@@ -69,7 +69,7 @@ export const supabaseJobStore: JobStore = {
       p_retry_in_seconds: retryInSeconds,
     });
     if (error) throw new Error(`fail_job failed: ${error.message}`);
-    return data === 'queued' || data === 'dead' ? data : null;
+    return data === 'queued' || data === 'dead' || data === 'cancelled' ? data : null;
   },
 
   async stats(types): Promise<QueueStats> {
@@ -92,7 +92,8 @@ export const supabaseJobStore: JobStore = {
     return (data ?? []).map((row) => ({
       jobId: row.job_id,
       jobType: row.job_type,
-      outcome: row.outcome === 'dead' ? 'dead' : 'queued',
+      outcome:
+        row.outcome === 'dead' ? 'dead' : row.outcome === 'cancelled' ? 'cancelled' : 'queued',
     }));
   },
 };

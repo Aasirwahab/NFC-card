@@ -1,14 +1,15 @@
-import { fail, json, readJson, withRep } from '@/lib/api';
+import { fail, json, readJson } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
 import { MAX_ITEMS, parseShowcaseUrl } from '@/lib/profile/showcase';
 import { linkBodySchema } from '@/lib/profile/showcase-schemas';
+import { withProfileWrite } from '@/lib/profile/write';
 
 /**
  * POST /api/profile/showcase/link: a video link (any https URL: YouTube, Vimeo, Loom,
  * an mp4) or a link (http or https). Nothing is fetched; the prospect's own browser
  * opens it in a new tab.
  */
-export const POST = withRep(async (rep, request) => {
+export const POST = withProfileWrite(async (rep, request) => {
   const parsed = linkBodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
   const { kind, title, takeaway } = parsed.data;

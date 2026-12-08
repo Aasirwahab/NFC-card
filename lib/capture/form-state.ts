@@ -67,3 +67,29 @@ export function mergeNoteProblems(
   );
   return { problems, added: problems.filter((p) => !current.includes(p)).length };
 }
+
+export type SaveStatus = {
+  /** What the rep reads beside the Save button; null when there is nothing to say. */
+  label: string | null;
+  /** "Next card" is offered only once the server has confirmed the save. */
+  canMoveOn: boolean;
+};
+
+/**
+ * The state of a save, in words. A lost connection (`offline`) keeps the rep on this screen:
+ * the automatic retry lives here, so moving on would strand the lead. PURE.
+ */
+export function saveStatus(input: {
+  saving: boolean;
+  saved: boolean;
+  offline: boolean;
+}): SaveStatus {
+  if (input.saving) return { label: 'Saving…', canMoveOn: false };
+  if (input.saved) return { label: 'Saved', canMoveOn: true };
+  if (input.offline)
+    return {
+      label: 'Not saved yet. Stay on this screen: we will retry when you are back online.',
+      canMoveOn: false,
+    };
+  return { label: null, canMoveOn: false };
+}

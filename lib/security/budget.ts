@@ -43,6 +43,36 @@ export function limitMessage(name: BudgetName): string {
   return `Daily limit reached for ${DAILY_BUDGETS[name].label}. It resets at midnight UTC.`;
 }
 
+/**
+ * Budgets an authenticated rep spends on their own capture work. When the shared store
+ * is down these fall back to a conservative per-instance daily cap instead of a 503, so a
+ * Redis outage does not stop a rep mid-event. Prospect-triggered spend (`chatAnswers`) and
+ * enrichment stay fail-closed: nobody accountable is on the other end of those.
+ */
+const REP_FALLBACK: ReadonlySet<BudgetName> = new Set<BudgetName>([
+  'cardScan',
+  'noteReading',
+  'lookups',
+  'playbookDraft',
+]);
+
+/** Share of the normal daily limit a rep gets, per instance, while the store is down. */
+export const OUTAGE_FALLBACK_SHARE = 0.25;
+
+const fallbackUse = new Map<string, number>();
+const FALLBACK_MAX_KEYS = 5_000;
+
+/** True while this instance's outage allowance for the rep has room; spends one unit. */
+function spendOutageFallback(userId: string, name: BudgetName): boolean {
+  const cap = Math.max(1, Math.floor(DAILY_BUDGETS[name].limit * OUTAGE_FALLBACK_SHARE));
+  const id = `${new Date().toISOString().slice(0, 10)}:${name}:${userId}`;
+  const used = fallbackUse.get(id) ?? 0;
+  if (used >= cap) return false;
+  if (fallbackUse.size >= FALLBACK_MAX_KEYS && !fallbackUse.has(id)) fallbackUse.clear();
+  fallbackUse.set(id, used + 1);
+  return true;
+}
+
 const OUTAGE_ALERT_EVERY_MS = 60_000;
 const lastOutageAlert = new Map<BudgetName, number>();
 
@@ -50,14 +80,18 @@ const lastOutageAlert = new Map<BudgetName, number>();
  * Spends one unit of `name` for this user. Returns null when the work may go
  * ahead, or the 429 response to send back when the day's budget is used up.
  *
- * Fails open when Redis is unavailable (a real rep must not be locked out by an
- * outage) but raises an alert, at most once a minute per budget per instance.
- * `exempt` is for staff.
+ * Fails CLOSED when Redis is unavailable (503), except the rep capture budgets in
+ * REP_FALLBACK, which use a per-instance cap (25% of the limit): these budgets are the only thing between
+ * a script account and an unbounded model or search bill. Alerts, at most once a minute
+ * per budget per instance. With no Redis configured at all (local, CI) the limiter
+ * reports degraded-but-allowed and the work goes ahead. `exempt` is for staff;
+ * `failOpen` is for budgets that guard no spend (events, card batches): the store being down
+ * then lets the work through, with the alert above as the log.
  */
 export async function spendDailyBudget(
   userId: string,
   name: BudgetName,
-  options: { exempt?: boolean } = {},
+  options: { exempt?: boolean; failOpen?: boolean } = {},
 ): Promise<Response | null> {
   if (options.exempt) return null;
 
@@ -68,9 +102,26 @@ export async function spendDailyBudget(
     const now = Date.now();
     if (now - (lastOutageAlert.get(name) ?? 0) >= OUTAGE_ALERT_EVERY_MS) {
       lastOutageAlert.set(name, now);
-      alert('budget_limiter_unavailable', { budget: name, failedOpen: true });
+      alert('budget_limiter_unavailable', { budget: name, failedOpen: result.allowed });
     }
-    return null;
+    if (result.allowed) return null;
+    // Not spend (an event, a batch of codes): a store outage must not block the rep's work.
+    if (options.failOpen) return null;
+    if (REP_FALLBACK.has(name)) {
+      if (spendOutageFallback(userId, name)) return null;
+      return NextResponse.json(
+        { error: 'daily_limit', budget: name, message: limitMessage(name) },
+        { status: 429, headers: { 'Retry-After': '3600' } },
+      );
+    }
+    return NextResponse.json(
+      {
+        error: 'budget_unavailable',
+        budget: name,
+        message: 'This is temporarily unavailable. Please try again in a few minutes.',
+      },
+      { status: 503, headers: { 'Retry-After': '60' } },
+    );
   }
 
   if (result.allowed) return null;

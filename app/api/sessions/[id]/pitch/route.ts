@@ -5,6 +5,7 @@ import { EMPTY_RESEARCH, type Research } from '@/lib/enrich/research';
 import { reviewRepPitch } from '@/lib/enrich/review';
 import { snapshotSchema } from '@/lib/enrich/snapshot';
 import { repPitchSchema } from '@/lib/schemas/sessions';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * The rep's own edit of the prospect's pitch (spec §14.5).
@@ -25,6 +26,7 @@ function notFound(message: string | undefined) {
 
 export const PUT = withRep(async (rep, request, context: Context) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
 
   const parsed = repPitchSchema.safeParse(await readJson(request));
   if (!parsed.success) {
@@ -42,6 +44,7 @@ export const PUT = withRep(async (rep, request, context: Context) => {
     .eq('id', id)
     .eq('user_id', rep.userId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .maybeSingle();
   if (!session) return fail('session_not_found', 404);
 
@@ -80,6 +83,7 @@ export const PUT = withRep(async (rep, request, context: Context) => {
 
 export const DELETE = withRep(async (rep, _request, context: Context) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
 
   const { error } = await serviceClient().rpc('set_rep_pitch', {
     p_session_id: id,

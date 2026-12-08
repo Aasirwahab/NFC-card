@@ -16,7 +16,7 @@ describe('contact links', () => {
     expect(phoneHref('call me')).toBeNull();
   });
   it('rejects calendar dates that do not exist', () => {
-    expect(formatEventDate('2026-12-08')).toBe('08.12');
+    expect(formatEventDate('2026-12-08')).toBe('8 Dec');
     expect(formatEventDate('2026-02-31')).toBeNull();
   });
 });

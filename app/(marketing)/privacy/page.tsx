@@ -1,3 +1,5 @@
+import { env } from '@/lib/env';
+
 export const metadata = {
   title: 'Privacy notice',
   description: 'What INSIGNAR collects, why, and how to have it deleted.',
@@ -17,11 +19,28 @@ export const metadata = {
  *      Phase 7's purge duration must match the final approved number.
  */
 
+/**
+ * PLACEHOLDERS: only Zaid can supply these. Set CONTROLLER_CONFIRMED to true once
+ * CONTROLLER is the registered company name and CONTACT_EMAIL is a monitored mailbox.
+ * Until then the page says, in plain words, that the company name is still to be
+ * confirmed rather than presenting the brand name as the legal controller.
+ */
 const CONTROLLER = 'INSIGNAR'; // TODO(zaid): registered company name
+const CONTROLLER_CONFIRMED = false; // TODO(zaid): flip once CONTROLLER is the registered name
 const CONTACT_EMAIL = 'hello@insignar.com'; // TODO(zaid): confirm this mailbox exists and is monitored
-const RETENTION = '12 months from the last activity on your record';
+
+/** Pilot requests are purged on a fixed 12 months (purge_expired_sessions), not RETENTION_MONTHS. */
+const PILOT_RETENTION = 'after 12 months with no activity on it';
+
+function months(n: number): string {
+  return n === 1 ? '1 month' : `${n} months`;
+}
 
 export default function PrivacyPage() {
+  const retention = `${months(env.RETENTION_MONTHS)} from the last activity on your record`;
+  const controller = CONTROLLER_CONFIRMED
+    ? CONTROLLER
+    : `${CONTROLLER} (registered company name to be confirmed)`;
   return (
     <article className="max-w-xl">
       <h1 className="font-display text-ink text-3xl font-bold tracking-tight">Privacy notice</h1>
@@ -34,7 +53,7 @@ export default function PrivacyPage() {
 
       <Section title="Who is responsible">
         <p>
-          {CONTROLLER} is the data controller for the information described here. You can reach us
+          {controller} is the data controller for the information described here. You can reach us
           at{' '}
           <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent underline underline-offset-2">
             {CONTACT_EMAIL}
@@ -46,8 +65,10 @@ export default function PrivacyPage() {
       <Section title="If you request a pilot">
         <p>
           The form on our website collects your name, work email, company and, optionally, team
-          size. We use it only to reply to your request. We keep it for {RETENTION}, and you can ask
-          us to delete it at any time using the address above.
+          size. We use it only to reply to your request. If it is not approved, we delete it{' '}
+          {PILOT_RETENTION}. Once a request is approved and you have an account, we keep the record
+          for as long as that access is active, then delete it when the access ends. You can ask us
+          to delete it at any time using the address above.
         </p>
       </Section>
 
@@ -119,7 +140,7 @@ export default function PrivacyPage() {
 
       <Section title="How long we keep it">
         <p>
-          {RETENTION}, after which it is deleted automatically. Records connected to a booked
+          {retention}, after which it is deleted automatically. Records connected to a booked
           meeting or an ongoing commercial relationship are kept for as long as that relationship
           lasts.
         </p>
@@ -128,7 +149,10 @@ export default function PrivacyPage() {
       <Section title="Your rights">
         <p>
           The quickest way to delete it: open your card page and press{' '}
-          <strong>Remove my details</strong> at the bottom. It deletes the record straight away.
+          <strong>Remove my details</strong> at the bottom. It hides your page at once and
+          permanently deletes the record after seven days (we tell the person who gave you the card,
+          who can restore it within that time if you asked by mistake). If you have already sent us
+          details from that page in the same browser, it deletes them straight away.
         </p>
         <p>
           You can also ask us to give you a copy of everything we hold about you, correct it, delete
@@ -154,11 +178,9 @@ export default function PrivacyPage() {
 
       <Section title="If you request early access">
         <p>
-          The form on our home page collects your name, work email, role and company, and the next
-          event you are attending, if you give one. We also note whether you arrived from one of our
-          cards. We use these details only to contact you about early access and to choose the
-          founding group. Our lawful basis is your consent, which you give by ticking the box on the
-          form and can withdraw at any time.
+          Early access is requested through the same form, so the details above apply: your name,
+          work email and company, and team size if you give it. We use them only to contact you
+          about early access and to choose the founding group.
         </p>
         <p>
           To have your request deleted, email{' '}

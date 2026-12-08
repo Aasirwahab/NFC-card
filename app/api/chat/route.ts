@@ -46,6 +46,7 @@ import { addStrike, checkRateLimit, clientIp, readStrikes } from '@/lib/security
  *   409 not_ready                       the page is held for the rep's review (no model call, no claim)
  *   403 owner_preview                   the rep's own preview never spends a question
  *   429 rate_limited                    502 chat_unavailable (the claim is handed back)
+ *   503 chat_unavailable                the rate limiter is down: no model call at all
  *   503 chat_disabled                   the kill switch (§18.2)
  *
  * The model key never reaches the browser. The browser sends only the new
@@ -89,6 +90,10 @@ export async function POST(request: Request) {
   if (!isValidCode(code)) return miss();
 
   const limit = await checkRateLimit('chat', ip);
+  // The limiter itself is down: refuse rather than make unmetered model calls (it alerts).
+  if (limit.degraded && !limit.allowed) {
+    return fail('chat_unavailable', 503, { retryAfter: limit.retryAfter });
+  }
   if (!limit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
@@ -155,6 +160,10 @@ export async function POST(request: Request) {
     readStrikes(strikeKeys.session),
     strikeKeys.ip ? readStrikes(strikeKeys.ip) : Promise.resolve(0),
   ]);
+  // A strike store that cannot be read reads as Infinity: that is an outage, not a lockout.
+  if (!Number.isFinite(sessionStrikes) || !Number.isFinite(ipStrikes)) {
+    return fail('chat_unavailable', 503, { retryAfter: 30 });
+  }
   if (sessionStrikes >= SESSION_STRIKE_LIMIT || ipStrikes >= IP_STRIKE_LIMIT) {
     return json({
       reply: lockedReply(context.repFirstName),
@@ -298,11 +307,14 @@ export async function POST(request: Request) {
     const output = Output.object({ schema: modelReplySchema });
 
     // Debit the rep's daily model budget only after screening and claiming a page slot.
-    if (await spendDailyBudget(session.user_id, 'chatAnswers')) {
+    const over = await spendDailyBudget(session.user_id, 'chatAnswers');
+    if (over) {
       const { error } = await db.rpc('release_chat_response', { p_session_id: session.id });
       if (error) {
         console.error(JSON.stringify({ event: 'chat_release_failed', sessionId: session.id }));
       }
+      // 503: the budget store is down. Retryable, and not the prospect's cap being spent.
+      if (over.status === 503) return fail('chat_unavailable', 503, { retryAfter: 60 });
       return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
     }
 
@@ -358,10 +370,10 @@ export async function POST(request: Request) {
   }
 
   if (!modelFailed && (checked.outcome === 'unknown' || checked.outcome === 'partial')) {
-    const { error } = await db.from('chat_unanswered').insert({
-      session_id: session.id,
-      user_id: session.user_id,
-      question: storedQuestion.trim().slice(0, MAX_QUESTION_CHARS),
+    // Through the RPC: it takes the session's locks and refuses one pending removal.
+    const { error } = await db.rpc('record_chat_unanswered', {
+      p_session_id: session.id,
+      p_question: storedQuestion.trim().slice(0, MAX_QUESTION_CHARS),
     });
     if (error) {
       console.error(JSON.stringify({ event: 'chat_unanswered_failed', sessionId: session.id }));

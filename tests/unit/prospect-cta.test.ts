@@ -19,8 +19,8 @@ describe('the one dominant action', () => {
     expect(choosePrimaryCta({ hasBooking: false, canReply: true })).toBe('reply');
     expect(choosePrimaryCta({ hasBooking: false, canReply: false })).toBe('save');
     expect(choosePrimaryCta({ hasBooking: true, canReply: true })).toBe('book');
-    expect(replyLabel('Sam')).toBe('Reply to Sam');
-    expect(replyInsteadLabel('Sam')).toBe('Or just reply to Sam');
+    expect(replyLabel('Sam')).toBe('Ask Sam to get in touch');
+    expect(replyInsteadLabel('Sam')).toBe('Ask Sam to get in touch');
   });
   it('offers the calendar after a save only when there is one', () => {
     expect(offerBookAfterSave({ hasBooking: true })).toBe(true);
@@ -52,7 +52,7 @@ describe('the trust strip', () => {
       text: 'buildrite.co.uk',
       href: 'https://www.buildrite.co.uk/',
     });
-    expect(items[0]).toEqual({ kind: 'private', text: 'Your details stay private to Sam' });
+    expect(items[0]).toEqual({ kind: 'private', text: 'Shared with Sam only. Stored securely.' });
   });
 });
 

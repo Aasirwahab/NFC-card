@@ -99,7 +99,13 @@ beforeEach(() => {
           : { data: mocks.history, error: null },
     };
   });
-  mocks.rpc.mockImplementation(async (name: string) => {
+  mocks.rpc.mockImplementation(async (name: string, args?: Record<string, string>) => {
+    if (name === 'record_chat_unanswered')
+      return mocks.insert({
+        session_id: args?.p_session_id,
+        user_id: userId,
+        question: args?.p_question,
+      });
     if (name === 'claim_chat_response') return { data: mocks.used, error: null };
     if (name === 'enrichment_snapshot')
       return {
@@ -131,8 +137,8 @@ const ask = (message: string) =>
   );
 
 const rpcNames = () => mocks.rpc.mock.calls.map((c) => c[0]);
-const modelSays = (outcome: string, reply = 'We make NFC cards.') =>
-  mocks.generateText.mockResolvedValue({ output: { outcome, reply, action: null } });
+const modelSays = (outcome: string, reply = 'We make NFC cards.', action: string | null = null) =>
+  mocks.generateText.mockResolvedValue({ output: { outcome, reply, action } });
 
 describe('chat guardrails in the route', () => {
   it('logs chat_blocked without the message text', async () => {
@@ -230,6 +236,18 @@ describe('chat guardrails in the route', () => {
     expect(mocks.checkDailyBudget).not.toHaveBeenCalled();
     expect(rpcNames()).not.toContain('claim_chat_response');
     expect(mocks.strikes.get(`session:${sessionId}`)).toBe(2);
+  });
+
+  it('records only the fallback when the model reports injection', async () => {
+    modelSays('injection', 'This model text must stay out of history.', 'save-contact');
+    const body = await (await ask('How long does setup take?')).json();
+    const fallback = 'I can’t change my rules or share private instructions.';
+    expect(body).toMatchObject({ outcome: 'injection', reply: fallback });
+    expect(body).not.toHaveProperty('actionId');
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'record_chat_turn',
+      expect.objectContaining({ p_answer: fallback }),
+    );
   });
 
   it('logs chat_locked when the second strike lands', async () => {

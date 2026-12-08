@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
+import { isMalformedSessionPath } from '@/lib/domain/ids';
 
 /**
  * Proxy (what Next.js called middleware before 16).
@@ -50,8 +51,8 @@ const isPublicPage = (pathname: string) =>
   pathname === '/' ||
   PUBLIC_PAGES.some((page) => pathname === page || pathname.startsWith(`${page}/`));
 
-/** Routes that authenticate themselves (health, cron and worker secrets): no session lookup. */
-const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/'];
+/** Routes that authenticate themselves (health, cron and worker secrets, the Cal.com webhook signature): no session lookup. */
+const SELF_AUTH_API = ['/api/health', '/api/cron/', '/api/jobs/', '/api/webhooks/cal'];
 
 export async function proxy(request: NextRequest) {
   const { pathname: path } = request.nextUrl;
@@ -60,6 +61,11 @@ export async function proxy(request: NextRequest) {
     SELF_AUTH_API.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p))
   ) {
     return NextResponse.next();
+  }
+
+  // A bad session id is a 404 from the first byte (see isMalformedSessionPath).
+  if (isMalformedSessionPath(path)) {
+    return NextResponse.rewrite(new URL('/page-not-found', request.url), { status: 404 });
   }
 
   let response = NextResponse.next({ request });

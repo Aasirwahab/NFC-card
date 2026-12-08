@@ -64,6 +64,15 @@ export function pitchUsesMock(): boolean {
   return idFor('pitch') === 'mock';
 }
 
+/**
+ * True when no pitch will ever be written: production with the offline mock. The enrich
+ * handler is not registered then (lib/jobs/handlers.ts), so nothing may queue an enrich
+ * job: it would never be claimed and the prospect's page would wait on it for good.
+ */
+export function enrichmentDisabled(): boolean {
+  return env.VERCEL_ENV === 'production' && pitchUsesMock();
+}
+
 /** True when the chat model (note reading, playbook drafting) is the offline mock. */
 export function chatUsesMock(): boolean {
   return idFor('chat') === 'mock';

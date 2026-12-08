@@ -1,4 +1,5 @@
-import { json, withRep } from '@/lib/api';
+import { fail, json, withRep } from '@/lib/api';
+import { isUuid } from '@/lib/domain/ids';
 import { listSessions } from '@/lib/db/rep';
 
 /**
@@ -10,10 +11,12 @@ import { listSessions } from '@/lib/db/rep';
  */
 export const GET = withRep(async (rep, request) => {
   const params = new URL(request.url).searchParams;
+  const event = params.get('event');
+  if (event !== null && !isUuid(event)) return fail('invalid_request', 400);
   const tapped = params.get('tapped');
 
   const sessions = await listSessions(rep.userId, {
-    eventId: params.get('event') ?? undefined,
+    eventId: event ?? undefined,
     tapped: tapped === 'true' ? true : tapped === 'false' ? false : undefined,
   });
 

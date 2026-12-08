@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/field';
-import { apiSend, dailyLimitMessage } from '@/lib/http/client';
+import { ApiError, apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { cn } from '@/lib/cn';
+import signal from '../../../signal.module.css';
 
 /**
  * The rep's tools above the preview (spec §14.5): edit the pitch, go back to the
@@ -30,12 +31,16 @@ export function PitchTools({
   sessionId,
   shownPitch,
   edited,
+  safeNoteLive,
+  unapprovedSafeNoteRevision,
   canRate,
   rating: initialRating,
 }: {
   sessionId: string;
   shownPitch: string;
   edited: boolean;
+  safeNoteLive: boolean;
+  unapprovedSafeNoteRevision: number | null;
   canRate: boolean;
   rating: Rating | null;
 }) {
@@ -61,6 +66,33 @@ export function PitchTools({
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : '';
       setError(BLOCKED_MESSAGES[code] ?? 'Could not save the pitch. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function keepSafeNote() {
+    if (unapprovedSafeNoteRevision === null) {
+      router.push('/dashboard');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await apiSend(`/api/sessions/${sessionId}/pitch/approve`, 'POST', {
+        approved: true,
+        seenRevision: unapprovedSafeNoteRevision,
+        seenStatus: 'failed',
+      });
+      router.push('/dashboard');
+      router.refresh();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.message === 'pitch_changed') {
+        setError('A newer version has been written. Read it before deciding.');
+        router.refresh();
+      } else {
+        setError('Could not keep the safe note. Try again.');
+      }
     } finally {
       setBusy(false);
     }
@@ -115,7 +147,7 @@ export function PitchTools({
           />
           <div className="flex gap-2">
             <Button onClick={save} disabled={busy || !text.trim()}>
-              {busy ? 'Saving…' : 'Save pitch'}
+              {busy ? 'Saving…' : safeNoteLive ? 'Send edited note' : 'Save pitch'}
             </Button>
             <Button
               variant="secondary"
@@ -131,7 +163,12 @@ export function PitchTools({
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={safeNoteLive ? signal.reviewActions : 'flex flex-wrap gap-2'}>
+          {safeNoteLive ? (
+            <Button disabled={busy} onClick={keepSafeNote}>
+              {busy ? 'Saving…' : 'Keep safe note'}
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             onClick={() => {
@@ -140,7 +177,7 @@ export function PitchTools({
               setEditing(true);
             }}
           >
-            Edit the pitch
+            {safeNoteLive ? 'Edit and send' : 'Edit the pitch'}
           </Button>
           <Button
             variant="secondary"

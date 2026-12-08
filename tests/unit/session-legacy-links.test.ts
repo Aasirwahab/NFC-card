@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   owner: [] as unknown[],
 }));
+vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => false }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({
@@ -15,6 +16,7 @@ vi.mock('@/lib/db/service', () => ({
         select: () => q,
         eq: (column: string, value: unknown) => (mocks.owner.push([table, column, value]), q),
         in: () => q,
+        is: () => q,
         limit: async () => ({ data: [], error: null }),
         maybeSingle: async () => ({ data: mocks.row, error: null }),
       };

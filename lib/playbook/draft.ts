@@ -31,6 +31,11 @@ const INSTRUCTIONS = [
   'Write plainly, in the salesperson\'s voice, no hype. "why" is one sentence. Each check is a short imperative, for example "Ask your lender when the valuation was ordered".',
 ].join('\n');
 
+/** Removes only tag-shaped text that could close our own tags; "<10 mins" is left alone. */
+function fence(text: string): string {
+  return text.replace(/<\/?\s*(?:notes|problem)\b[^>]*(?:>|$)/gi, ' ');
+}
+
 export function cleanDraft(raw: z.infer<typeof outputSchema>): PlaybookDraft {
   const why = raw.why?.replace(/\s+/g, ' ').trim() || null;
   const checks = raw.checks
@@ -50,7 +55,7 @@ export async function draftPlaybook(input: {
     const { output } = await generateText({
       model: input.model,
       instructions: INSTRUCTIONS,
-      prompt: `<problem>${input.problem.replace(/[<>]/g, ' ')}</problem>\n<notes>\n${input.notes.replace(/<\/?notes>/gi, ' ')}\n</notes>`,
+      prompt: `<problem>${fence(input.problem)}</problem>\n<notes>\n${fence(input.notes)}\n</notes>`,
       output: Output.object({ schema: outputSchema }),
       abortSignal: AbortSignal.timeout(25_000),
     });

@@ -1,9 +1,8 @@
 import 'server-only';
-import { pitchUsesMock } from '@/lib/ai/models';
+import { enrichmentDisabled } from '@/lib/ai/models';
 import { productionEnrichDeps } from '@/lib/enrich/deps';
 import { createEnrichHandler } from '@/lib/enrich/pipeline';
 import { emailConfigured } from '@/lib/email/mailer';
-import { env } from '@/lib/env';
 import { productionFollowupDeps } from '@/lib/followup/deps';
 import { createFollowupHandler } from '@/lib/followup/handler';
 import { createNotifyCardLeadHandler } from '@/lib/notify/card-lead';
@@ -28,7 +27,7 @@ import type { Handlers } from './types';
  * a production deploy with no provider configured, enrich jobs wait and the
  * landing page falls back to the template exactly as it did before Phase 4.
  */
-const enrichEnabled = !(env.VERCEL_ENV === 'production' && pitchUsesMock());
+const enrichEnabled = !enrichmentDisabled();
 
 if (!enrichEnabled) {
   console.warn(
@@ -60,13 +59,36 @@ const eventDigest: Handlers[string] = (context) =>
 const followup: Handlers[string] = (context) =>
   createFollowupHandler(productionFollowupDeps())(context);
 
-const notifyContact: Handlers[string] = async (context) => {
-  if (emailConfigured()) await createNotifyContactHandler(productionNotifyContactDeps())(context);
-};
+/**
+ * The two alert emails need a mail provider. With none configured the job still
+ * succeeds (there is nothing to retry), but it says so in the log, like the mailer
+ * does for tap alerts and digests, so a missing key never drops alerts silently.
+ */
+const needsEmail =
+  (type: string, run: Handlers[string]): Handlers[string] =>
+  async (context) => {
+    if (!emailConfigured()) {
+      console.warn(
+        JSON.stringify({
+          event: 'email_skipped',
+          reason: 'RESEND_API_KEY or EMAIL_FROM not set',
+          job: type,
+          jobId: context.job.id,
+          sessionId: context.job.session_id,
+        }),
+      );
+      return;
+    }
+    await run(context);
+  };
 
-const notifyCardLead: Handlers[string] = async (context) => {
-  if (emailConfigured()) await createNotifyCardLeadHandler(productionNotifyCardLeadDeps())(context);
-};
+const notifyContact: Handlers[string] = needsEmail('notify_contact', (context) =>
+  createNotifyContactHandler(productionNotifyContactDeps())(context),
+);
+
+const notifyCardLead: Handlers[string] = needsEmail('notify_card_lead', (context) =>
+  createNotifyCardLeadHandler(productionNotifyCardLeadDeps())(context),
+);
 
 export const handlers: Handlers = enrichEnabled
   ? {

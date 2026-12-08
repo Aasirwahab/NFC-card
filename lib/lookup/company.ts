@@ -1,5 +1,6 @@
 import type { JevClient } from '@/lib/jev/client';
 import type { SearchFn, SearchResult } from '@/lib/search/types';
+import { decisionText, RESULT_RULE } from './decision';
 
 /**
  * "Which website is theirs?" The rep types the company, we search, Jev judges which
@@ -74,12 +75,19 @@ export async function findCompanySite(input: {
     string
   >;
   const state =
-    `Business named: ${name}${place ? ` (${place})` : ''}. Candidate search results:\n` +
-    candidates.map((c, i) => `${i + 1}. ${c.domain}: ${c.title}. ${c.snippet}`).join('\n');
+    `Business named: ${decisionText(name)}${place ? ` (${decisionText(place)})` : ''}. Candidate search results:\n` +
+    candidates
+      .map(
+        (c, i) =>
+          `<result>${i + 1}. ${c.domain}: ${decisionText(`${c.title}. ${c.snippet}`)}</result>`,
+      )
+      .join('\n');
 
   const pick = await input.jev.pick({
     state,
     question:
+      RESULT_RULE +
+      ' ' +
       'Which candidate is the official primary website of the business named above? Answer with its number label. Directory listings, review sites and similarly named businesses are not the official site.',
     options,
   });

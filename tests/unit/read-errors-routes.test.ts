@@ -158,7 +158,7 @@ describe('jobs: a failed read means no email and a scheduled retry', () => {
 describe('the batch export fails loudly', () => {
   const call = () =>
     batchExport(new Request('https://x.test/api/cards/batch/b1/export'), {
-      params: Promise.resolve({ id: 'b1' }),
+      params: Promise.resolve({ id: '33333333-3333-4333-8333-333333333333' }),
     });
 
   it('500 when the batch read fails; 404 when there is no batch', async () => {
@@ -248,7 +248,11 @@ describe('the status route', () => {
 });
 
 describe('the remove route', () => {
-  const post = () => remove(new Request('https://x.test', { method: 'POST' }), ctx);
+  const post = () =>
+    remove(
+      new Request('https://x.test', { method: 'POST', headers: { origin: 'https://x.test' } }),
+      ctx,
+    );
 
   it('500 and no delete when a read fails', async () => {
     tables = { cards: failed };
@@ -257,7 +261,7 @@ describe('the remove route', () => {
     const res = await post();
     expect(res.status).toBe(500);
     expect((await res.json()).error).toBe('internal_error');
-    expect(rpcCalls).not.toContain('delete_session');
+    expect(rpcCalls).not.toContain('prospect_remove_session');
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).toContain('prospect_remove_failed');
   });
 
@@ -265,13 +269,13 @@ describe('the remove route', () => {
     tables = { cards: ok(null) };
     const res = await post();
     expect(await res.json()).toEqual({ ok: true, removed: false });
-    expect(rpcCalls).not.toContain('delete_session');
+    expect(rpcCalls).not.toContain('prospect_remove_session');
   });
 
   it('deletes when the record exists', async () => {
     tables = { cards: ok(CARD), sessions: ok(SESSION) };
     await post();
-    expect(rpcCalls).toContain('delete_session');
+    expect(rpcCalls).toContain('prospect_remove_session');
   });
 });
 
@@ -301,16 +305,14 @@ describe('the email route', () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
-  it('503 when the profile read fails after the count passes', async () => {
+  it('503 when the one profile read fails', async () => {
     rep.current = null;
     tables = {
       ...ready,
       session_events: ok(null, { count: 0 }),
     };
-    // The gate, the page and then the reply-to read all use profiles: fail the third.
-    let n = 0;
-    const profiles = tables.profiles as Result;
-    tables.profiles = () => (++n === 3 ? failed : profiles);
+    // One profile read serves the page and the reply-to address: failing it is a 503.
+    tables.profiles = () => failed;
     const res = await post();
     expect(res.status).toBe(503);
     expect(sent).not.toHaveBeenCalled();

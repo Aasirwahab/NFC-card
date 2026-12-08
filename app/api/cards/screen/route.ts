@@ -6,11 +6,19 @@ import { generateCode } from '@/lib/domain/codes';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
 import { tagUrl } from '@/lib/cards/urls';
+import { checkRateLimit } from '@/lib/security/rate-limit';
 import { screenQrExpiresAt, type ScreenQr } from '@/lib/cards/screen';
 
 const requestSchema = z.strictObject({});
 
 export const POST = withRep(async (rep, request) => {
+  const limit = await checkRateLimit('screenIssue', rep.userId);
+  if (!limit.allowed) {
+    return json(
+      { error: 'rate_limited' },
+      { status: 429, headers: { 'retry-after': String(Math.max(1, limit.retryAfter)) } },
+    );
+  }
   if (!requestSchema.safeParse(await readJson(request)).success)
     return fail('invalid_request', 400);
   const db = serviceClient();

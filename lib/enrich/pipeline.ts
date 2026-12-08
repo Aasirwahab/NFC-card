@@ -169,8 +169,9 @@ async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site>
     }
   };
 
-  const home = await read('/');
-  const about = (await read('/about')) ?? (await read('/about-us'));
+  // The two pages are independent: read them together; /about-us only if /about is missing.
+  const [home, aboutFirst] = await Promise.all([read('/'), read('/about')]);
+  const about = aboutFirst ?? (await read('/about-us'));
 
   const parts = [
     home?.page.title,
@@ -306,6 +307,19 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     const snapshot = parsed.data;
     if (snapshot.session.status !== 'active') throw new PermanentJobError('session was voided');
 
+    // A save can land between the claim and the first snapshot. Release the
+    // old claim before starting paid work with inputs from a different revision.
+    const payload = job.payload;
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      typeof payload.details_revision === 'number' &&
+      payload.details_revision !== snapshot.session.details_revision
+    ) {
+      throw new RestartJobError('the session was edited before its snapshot was read');
+    }
+
     const resolved = await step('resolve', STEP_MS.resolve, () => resolveDomain(snapshot, deps));
     const site = await step('site', STEP_MS.site, () => fetchSite(resolved.domain, deps));
     const found = (await step(
@@ -316,7 +330,10 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
 
     const brief = composeBrief(snapshot, found);
 
-    let pitch = await step('pitch', STEP_MS.pitch, () => writePitch(brief, [], deps, ctx));
+    // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
+    // never reused (and so never committed) as this version's output.
+    const pitchKey = `pitch@${PITCH_PROMPT_VERSION}`;
+    let pitch = await step(pitchKey, STEP_MS.pitch, () => writePitch(brief, [], deps, ctx));
     let verdict = qualityGate(pitch, brief);
     const firstFailures = verdict.failures;
 
@@ -326,7 +343,7 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
         sessionId,
         failures: verdict.failures.map((f) => f.check),
       });
-      pitch = await step('pitch_strict', STEP_MS.pitch, () =>
+      pitch = await step(`pitch_strict@${PITCH_PROMPT_VERSION}`, STEP_MS.pitch, () =>
         writePitch(brief, verdict.failures, deps, ctx),
       );
       verdict = qualityGate(pitch, brief);

@@ -81,13 +81,13 @@ alter default privileges in schema public grant all on sequences to anon, authen
 
 export type TestDb = PGlite;
 
-/** Boots a fresh database and applies every migration in the repo, in order. */
-export async function createTestDb(): Promise<TestDb> {
+/** Boots a fresh database and applies migrations in order, optionally stopping before a version. */
+export async function createTestDb(beforeVersion?: string): Promise<TestDb> {
   const db = new PGlite();
   await db.exec(SUPABASE_SHIM);
 
   const files = readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith('.sql'))
+    .filter((f) => f.endsWith('.sql') && (!beforeVersion || f < beforeVersion))
     .sort();
 
   if (files.length === 0) {

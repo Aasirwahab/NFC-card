@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 25 tables by scripts/gen-types.ts.
+ * Generated from 27 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -23,6 +23,8 @@ export type Database = {
           starts_at: string | null;
           status: string;
           created_at: string;
+          rescheduled_from_uid: string | null;
+          legacy_unlinked: boolean;
         };
         Insert: {
           id?: string;
@@ -34,6 +36,8 @@ export type Database = {
           starts_at?: string | null;
           status?: string;
           created_at?: string;
+          rescheduled_from_uid?: string | null;
+          legacy_unlinked?: boolean;
         };
         Update: {
           id?: string;
@@ -45,6 +49,8 @@ export type Database = {
           starts_at?: string | null;
           status?: string;
           created_at?: string;
+          rescheduled_from_uid?: string | null;
+          legacy_unlinked?: boolean;
         };
         Relationships: [
           {
@@ -150,6 +156,8 @@ export type Database = {
           consent_at: string;
           notified_at: string | null;
           created_at: string;
+          visitor_token_hash: string | null;
+          session_id: string | null;
         };
         Insert: {
           id?: string;
@@ -165,6 +173,8 @@ export type Database = {
           consent_at?: string;
           notified_at?: string | null;
           created_at?: string;
+          visitor_token_hash?: string | null;
+          session_id?: string | null;
         };
         Update: {
           id?: string;
@@ -180,6 +190,8 @@ export type Database = {
           consent_at?: string;
           notified_at?: string | null;
           created_at?: string;
+          visitor_token_hash?: string | null;
+          session_id?: string | null;
         };
         Relationships: [
           {
@@ -187,6 +199,13 @@ export type Database = {
             columns: ['card_id'];
             isOneToOne: false;
             referencedRelation: 'cards';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'card_leads_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: false;
+            referencedRelation: 'sessions';
             referencedColumns: ['id'];
           },
           {
@@ -248,6 +267,7 @@ export type Database = {
           verified_at: string | null;
           tag_uid: string | null;
           screen_issued_at: string | null;
+          prospect_details_removed: boolean;
         };
         Insert: {
           id?: string;
@@ -260,6 +280,7 @@ export type Database = {
           verified_at?: string | null;
           tag_uid?: string | null;
           screen_issued_at?: string | null;
+          prospect_details_removed?: boolean;
         };
         Update: {
           id?: string;
@@ -272,6 +293,7 @@ export type Database = {
           verified_at?: string | null;
           tag_uid?: string | null;
           screen_issued_at?: string | null;
+          prospect_details_removed?: boolean;
         };
         Relationships: [
           {
@@ -409,6 +431,18 @@ export type Database = {
           updated_at?: string;
           approved_at?: string | null;
           approved_by?: string | null;
+        };
+        Relationships: [];
+      };
+      erased_booking_uids: {
+        Row: {
+          uid_hash: string;
+        };
+        Insert: {
+          uid_hash: string;
+        };
+        Update: {
+          uid_hash?: string;
         };
         Relationships: [];
       };
@@ -806,6 +840,61 @@ export type Database = {
           },
         ];
       };
+      prospect_removals: {
+        Row: {
+          id: string;
+          user_id: string;
+          event_id: string | null;
+          removed_at: string;
+          proof: string;
+          status: string;
+          session_id: string | null;
+          visitor_token_hash: string | null;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          event_id?: string | null;
+          removed_at?: string;
+          proof: string;
+          status?: string;
+          session_id?: string | null;
+          visitor_token_hash?: string | null;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          event_id?: string | null;
+          removed_at?: string;
+          proof?: string;
+          status?: string;
+          session_id?: string | null;
+          visitor_token_hash?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'prospect_removals_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'prospect_removals_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: true;
+            referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'prospect_removals_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       prospect_requests: {
         Row: {
           id: string;
@@ -820,6 +909,7 @@ export type Database = {
           status: string;
           done_at: string | null;
           created_at: string;
+          alert_sent_at: string | null;
         };
         Insert: {
           id?: string;
@@ -834,6 +924,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Update: {
           id?: string;
@@ -848,6 +939,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Relationships: [
           {
@@ -969,6 +1061,8 @@ export type Database = {
           prospect_consent_at: string | null;
           prospect_answer_token_hash: string | null;
           prospect_form_answers: Json | null;
+          prospect_visit_token_hash: string | null;
+          erasure_requested_at: string | null;
         };
         Insert: {
           id: string;
@@ -1021,6 +1115,8 @@ export type Database = {
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
+          erasure_requested_at?: string | null;
         };
         Update: {
           id?: string;
@@ -1073,6 +1169,8 @@ export type Database = {
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
+          erasure_requested_at?: string | null;
         };
         Relationships: [
           {
@@ -1275,6 +1373,7 @@ export type Database = {
           p_card_unverified: boolean;
           p_consent_version: string;
           p_notify: boolean;
+          p_visitor_token_hash?: string | null;
         };
         Returns: boolean;
       };
@@ -1283,6 +1382,10 @@ export type Database = {
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
       queue_no_tap_followups: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
+      queue_request_alerts: {
         Args: { p_now?: string };
         Returns: number;
       };
@@ -1315,9 +1418,26 @@ export type Database = {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
-      purge_expired_sessions: {
+      prospect_remove_session: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_proof: string;
+          p_visitor_token_hash?: string;
+        };
+        Returns: boolean;
+      };
+      restore_prospect_removal: {
+        Args: { p_removal_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      purge_backlog_exists: {
         Args: { p_months: number; p_now?: string };
-        Returns: number;
+        Returns: boolean;
+      };
+      purge_expired_sessions: {
+        Args: { p_months: number; p_now?: string; p_limit?: number };
+        Returns: number | null;
       };
       pick_event: {
         Args: { p_user_id: string };
@@ -1421,6 +1541,10 @@ export type Database = {
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
+      enable_review_before_live: {
+        Args: { p_user_id: string };
+        Returns: number;
+      };
       set_rep_pitch: {
         Args: { p_session_id: string; p_user_id: string; p_text: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
@@ -1464,6 +1588,14 @@ export type Database = {
           p_source_topics?: string[];
         };
         Returns: undefined;
+      };
+      record_chat_unanswered: {
+        Args: { p_session_id: string; p_question: string };
+        Returns: boolean;
+      };
+      dismiss_chat_question: {
+        Args: { p_id: number; p_user_id: string };
+        Returns: boolean;
       };
       answer_chat_question: {
         Args: {

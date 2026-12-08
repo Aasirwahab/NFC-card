@@ -9,7 +9,7 @@ let userResult: { data: { user: { email: string } | null }; error: { message: st
 function builder(table: string) {
   const result = tables[table] ?? { data: null, error: null };
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'order']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'in', 'order', 'is']) b[m] = () => b;
   b.maybeSingle = () => Promise.resolve(result);
   b.then = (resolve: (r: Result) => unknown) => Promise.resolve(result).then(resolve);
   return b;
@@ -138,7 +138,7 @@ describe('the prospect page: a failed read is temporary, not "not found"', () =>
 describe('the event leads CSV export fails loudly', () => {
   const call = () =>
     exportLeads(new Request('https://x.test/api/events/e1/export'), {
-      params: Promise.resolve({ id: 'e1' }),
+      params: Promise.resolve({ id: '44444444-4444-4444-8444-444444444444' }),
     });
 
   it('answers 500, not a partial file, when the sessions read fails', async () => {

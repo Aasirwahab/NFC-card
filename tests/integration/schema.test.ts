@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, seedFixture, type TestDb } from './harness';
 import { COLOUR_PALETTE, colourForSequence } from '@/lib/domain/colours';
@@ -38,6 +40,7 @@ describe('migrations', () => {
       'chat_messages',
       'chat_unanswered',
       'early_access_requests',
+      'erased_booking_uids',
       'event_digests',
       'events',
       'followup_drafts',
@@ -46,6 +49,7 @@ describe('migrations', () => {
       'pitch_ratings',
       'playbook_entries',
       'profiles',
+      'prospect_removals',
       'prospect_requests',
       'screen_card_codes',
       'session_events',
@@ -113,6 +117,34 @@ describe('migrations', () => {
             or has_sequence_privilege('anon', c.oid, priv))`,
     );
     expect(sequences.rows).toEqual([]);
+  });
+
+  it('revokes showcase table privileges explicitly, even if a creator granted them (T-017)', async () => {
+    // A table made by supabase_admin gets Supabase's stock grants. The migration must
+    // take them away by name rather than rely on default privileges.
+    const tables = ['showcase_items', 'showcase_quote'];
+    for (const t of tables) {
+      await db.exec(`grant all on public.${t} to anon, authenticated`);
+    }
+    const sql = readFileSync(
+      join(process.cwd(), 'supabase/migrations/20261208090000_showcase_revoke_grants.sql'),
+      'utf8',
+    );
+    await db.exec(sql);
+    const { rows } = await db.query<{ t: string; p: string }>(
+      `select c.relname as t, priv as p
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) priv
+        where n.nspname = 'public' and c.relname = any($1)
+          and (has_table_privilege('authenticated', c.oid, priv)
+            or has_table_privilege('anon', c.oid, priv))`,
+      [tables],
+    );
+    expect(rows).toEqual([]);
+    const svc = await db.query<{ ok: boolean }>(
+      `select has_table_privilege('service_role', 'public.showcase_items', 'INSERT') as ok`,
+    );
+    expect(svc.rows[0]!.ok).toBe(true);
   });
 
   it('refuses direct writes from a signed-in rep on the key tables (T-017)', async () => {
@@ -249,6 +281,11 @@ describe('migrations', () => {
       'void_session',
       'record_prospect_view',
       'claim_jobs',
+      'complete_job',
+      'fail_job',
+      'reap_jobs',
+      'restart_job',
+      'yield_job',
       'complete_enrichment',
       'set_rep_pitch',
       'approve_pitch',
@@ -259,6 +296,7 @@ describe('migrations', () => {
       'answer_chat_question',
       'record_booking',
       'confirm_prospect_website',
+      'requeue_enrichment',
       'queue_event_digests',
       'release_card',
       'queue_no_tap_followups',
@@ -266,6 +304,7 @@ describe('migrations', () => {
       'mark_followup_sent',
       'delete_session',
       'purge_expired_sessions',
+      'enable_review_before_live',
     ];
     const { rows } = await db.query<{ fn: string; ok: boolean }>(
       `select p.proname as fn, has_function_privilege('service_role', p.oid, 'execute') as ok
@@ -902,6 +941,23 @@ describe('record_booking (§19.1)', () => {
     expect(await events(sessionId)).toEqual(['booking_created']);
   });
 
+  it('holds the transaction-scoped bookings lock', async () => {
+    const sessionId = await session();
+    const uid = `bk_${crypto.randomUUID()}`;
+    await db.transaction(async (tx) => {
+      await tx.query(`select public.record_booking($1, 'confirmed', $2, null, null, null, null)`, [
+        uid,
+        sessionId,
+      ]);
+      const { rows } = await tx.query(
+        `select granted from pg_locks
+          where locktype = 'advisory' and pid = pg_backend_pid() and objsubid = 1
+            and (classid::bigint << 32 | objid::bigint) = hashtextextended('bookings', 0)`,
+      );
+      expect(rows).toEqual([{ granted: true }]);
+    });
+  });
+
   it('updates status on a cancellation rather than deleting', async () => {
     const sessionId = await session();
     const uid = `bk_${crypto.randomUUID()}`;
@@ -935,14 +991,34 @@ describe('record_booking (§19.1)', () => {
     });
   });
 
-  it('keeps a booking whose session id names no real session, unlinked', async () => {
+  it('keeps a booking for a deleted session without its attendee details', async () => {
+    const sessionId = await session();
     const uid = `bk_${crypto.randomUUID()}`;
-    expect(await book(uid, 'confirmed', crypto.randomUUID())).toBe('created');
-    const { rows } = await db.query<{ session_id: string | null }>(
-      `select session_id from public.bookings where provider_event_id = $1`,
-      [uid],
-    );
-    expect(rows[0]!.session_id).toBeNull();
+    expect(await book(uid, 'confirmed', sessionId)).toBe('created');
+    await db.query(`select public.delete_session(id, user_id) from public.sessions where id = $1`, [
+      sessionId,
+    ]);
+
+    const booking = async () =>
+      (
+        await db.query(
+          `select session_id, prospect_email, prospect_name, status
+             from public.bookings where provider_event_id = $1`,
+          [uid],
+        )
+      ).rows;
+
+    expect(await book(uid, 'confirmed', sessionId)).toBe('created');
+    expect(await booking()).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null, status: 'confirmed' },
+    ]);
+
+    // An earlier delivery without session metadata may have added attendee details.
+    expect(await book(uid, 'confirmed', null)).toBe('unchanged');
+    expect(await book(uid, 'cancelled', sessionId)).toBe('updated');
+    expect(await booking()).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null, status: 'cancelled' },
+    ]);
   });
 });
 
@@ -1105,6 +1181,66 @@ describe('approve_pitch (review before it goes live)', () => {
       [sessionId],
     );
     expect(events.rows.map((r) => r.type)).toEqual(['pitch_approved', 'pitch_unapproved']);
+  });
+});
+
+describe('enable_review_before_live', () => {
+  it('keeps a live pitch live: review off, rev 2 published, review on', async () => {
+    const fx = await seedFixture(db);
+    const sessionId = crypto.randomUUID();
+    await db.query(`select * from public.register_card($1, $2, $3, $4, $5, $6)`, [
+      sessionId,
+      fx.codes[0]!,
+      fx.eventId,
+      fx.userId,
+      'Zaid',
+      null,
+    ]);
+    await db.query(`select public.complete_enrichment($1, $2::jsonb, $3, $4, null, $5)`, [
+      sessionId,
+      JSON.stringify({ facts: [] }),
+      'A pitch.',
+      'model-a',
+      'pitch-v1',
+    ]);
+    const rev1 = (
+      await db.query<{ details_revision: number }>(
+        `select details_revision from public.sessions where id = $1`,
+        [sessionId],
+      )
+    ).rows[0]!.details_revision;
+    await db.query(`select * from public.approve_pitch($1, $2, true, $3, 'completed')`, [
+      sessionId,
+      fx.userId,
+      rev1,
+    ]);
+    // Review is off: revision 2 goes live without anyone approving it.
+    await db.query(`update public.profiles set review_before_live = false where id = $1`, [
+      fx.userId,
+    ]);
+    await db.query(
+      `update public.sessions set details_revision = details_revision + 1 where id = $1`,
+      [sessionId],
+    );
+
+    const { rows: count } = await db.query<{ n: number }>(
+      `select public.enable_review_before_live($1) as n`,
+      [fx.userId],
+    );
+    expect(count[0]!.n).toBe(1);
+
+    const { rows } = await db.query<{
+      details_revision: number;
+      pitch_approved_revision: number | null;
+      on: boolean;
+    }>(
+      `select s.details_revision, s.pitch_approved_revision, p.review_before_live as on
+         from public.sessions s join public.profiles p on p.id = s.user_id where s.id = $1`,
+      [sessionId],
+    );
+    expect(rows[0]!.pitch_approved_revision).toBe(rows[0]!.details_revision);
+    expect(rows[0]!.details_revision).toBe(rev1 + 1);
+    expect(rows[0]!.on).toBe(true);
   });
 });
 
@@ -1315,6 +1451,28 @@ describe('queue_event_digests (morning-after email)', () => {
 
     await db.query(`select public.queue_event_digests($1)`, ['2026-10-07T07:00:00Z']);
     expect(await digestJobs(fx.eventId)).toEqual([1, 2]);
+  });
+
+  it('uses the first registration as the day for an event with no date', async () => {
+    const fx = await eventWithCard('2026-10-05');
+    await db.query(`update public.events set event_date = null where id = $1`, [fx.eventId]);
+    const { rows } = await db.query<{ due: string }>(
+      `select (((now() at time zone 'Europe/London')::date + 1 + time '08:00')
+                at time zone 'Europe/London') as due`,
+    );
+    await db.query(`select public.queue_event_digests($1)`, [rows[0]!.due]);
+    expect(await digestJobs(fx.eventId)).toEqual([1]);
+  });
+
+  it('skips an undated event whose first registration is long past', async () => {
+    const fx = await eventWithCard('2026-10-05');
+    await db.query(`update public.events set event_date = null where id = $1`, [fx.eventId]);
+    await db.query(
+      `update public.sessions set registered_at = now() - interval '30 days' where event_id = $1`,
+      [fx.eventId],
+    );
+    await db.query(`select public.queue_event_digests(now())`);
+    expect(await digestJobs(fx.eventId)).toEqual([]);
   });
 
   it('never mails about an event that is long past', async () => {

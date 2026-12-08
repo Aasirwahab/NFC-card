@@ -43,14 +43,23 @@ export function upcomingBookings(
     }));
 }
 
-/** e.g. "Tue 8 Dec, 14:30" in UK time, whatever the server's own zone. */
-export function formatLondon(iso: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/London',
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(iso));
+/** e.g. "Tue 8 Dec, 14:30 GMT" in the rep's own zone (UTC if it is missing or unknown). */
+export function formatInZone(iso: string, timeZone: string | null | undefined): string {
+  const make = (zone: string) =>
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    });
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = make(timeZone || 'UTC');
+  } catch {
+    formatter = make('UTC');
+  }
+  return formatter.format(new Date(iso));
 }

@@ -1,156 +1,104 @@
 import Link from 'next/link';
-import { Check } from 'lucide-react';
-import styles from '@/app/ui-slice.module.css';
-import { parseContactForm } from '@/lib/domain/contact-form';
-import { publicProfileCheck } from '@/lib/domain/public-profile';
-import { BackLink } from '@/components/back-link';
-import { getBusinessProfile, getProfile } from '@/lib/db/rep';
+import { ChevronRight } from 'lucide-react';
 import { requireRep } from '@/lib/db/server';
+import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
-import { loadShowcase } from '@/lib/db/showcase';
-import { parseNiches } from '@/lib/db/rep';
-import { chatUsesMock } from '@/lib/ai/models';
-import { commonQuestions } from '@/lib/chat/knowledge';
-import {
-  BusinessForm,
-  ContactFormEditor,
-  KnowledgeForm,
-  PitchVoiceForm,
-  PlaybookForm,
-  ProfileForm,
-  UnansweredQuestions,
-} from './settings-forms';
-import { ShowcaseForm } from './showcase-form';
+import { CardPreview } from './card-preview';
+import { loadPortfolio } from './portfolio-data';
+import { Appearance, PortfolioRing } from './setup-elements';
+import styles from '../signal.module.css';
 
 export const metadata = { title: 'Setup' };
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const rep = await requireRep();
-
-  const [profile, business, knowledge, playbook, events, unanswered, showcase] = await Promise.all([
-    getProfile(rep.userId),
-    getBusinessProfile(rep.userId),
-    serviceClient()
-      .from('knowledge_base')
-      .select('topic, content, source')
-      .eq('user_id', rep.userId),
-    serviceClient()
-      .from('playbook_entries')
-      .select('id, problem, why, checks, resource_url')
+  const db = serviceClient();
+  const [{ profile, business, sections }, stock, liveCards] = await Promise.all([
+    loadPortfolio(rep.userId),
+    db
+      .from('cards')
+      .select('id', { count: 'exact', head: true })
       .eq('user_id', rep.userId)
-      .order('created_at'),
-    serviceClient().from('events').select('niches').eq('user_id', rep.userId),
-    serviceClient()
-      .from('chat_unanswered')
-      .select('id, question')
+      .not('verified_at', 'is', null)
+      .is('screen_issued_at', null)
+      .eq('status', 'available'),
+    db
+      .from('cards')
+      .select('id')
       .eq('user_id', rep.userId)
-      .is('resolved_at', null)
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(20),
-    loadShowcase(rep.userId),
+      .not('verified_at', 'is', null)
+      .is('screen_issued_at', null)
+      .in('status', ['available', 'assigned'])
+      .eq('prospect_details_removed', false)
+      .limit(1),
   ]);
-
-  const publicFields = publicProfileCheck(profile, business);
-  const presentFields = publicFields.filter((field) => field.present).length;
-
-  const have = new Set((playbook.data ?? []).map((e) => e.problem.trim().toLowerCase()));
-  const suggestions = [
-    ...new Set(
-      (events.data ?? []).flatMap((e) => parseNiches(e.niches).flatMap((n) => n.problems)),
-    ),
-  ].filter((p) => !have.has(p.trim().toLowerCase()));
-
-  const entries = Object.fromEntries(
-    (knowledge.data ?? [])
-      .filter((row) => row.source === 'manual')
-      .map((row) => [row.topic, row.content]),
-  );
+  readOne('rep card stock read', stock);
+  const hasLiveCard = Boolean(readOne('rep live card read', liveCards)?.length);
+  const kept = sections.filter((section) => section.kept).length;
 
   return (
-    <div className={`${styles.surface} ${styles.repSurface} flex flex-col gap-5`}>
-      <div>
-        <BackLink href="/dashboard">Today</BackLink>
-        <h1 className="font-display text-ink mt-3 text-2xl font-bold tracking-tight">Setup</h1>
+    <div className={styles.signalScreen}>
+      <header className={`${styles.rowBetween} flex-wrap`}>
+        <h1 className={styles.screenTitle}>Setup</h1>
+        {profile && hasLiveCard ? (
+          <span className={styles.status} data-status="Live">
+            Card live
+          </span>
+        ) : null}
+      </header>
+      <Appearance />
+      <div className={styles.setupTiles}>
+        <SetupTile href="/settings/portfolio" title="01 Portfolio">
+          <div className={styles.ringRow}>
+            <PortfolioRing kept={kept} total={sections.length} />
+            <div>
+              <p>What the AI may say about you</p>
+              <p className="text-ink-3">
+                {kept} of {sections.length} sections kept
+              </p>
+            </div>
+          </div>
+        </SetupTile>
+        <SetupTile href="/settings/card" title="02 My profile">
+          <CardPreview
+            name={profile?.full_name ?? ''}
+            title={profile?.title}
+            company={business?.company_name}
+            photoUrl={profile?.photo_url}
+            logoUrl={business?.logo_url}
+          />
+        </SetupTile>
+        <SetupTile href="/cards" title="03 NFC cards">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className={`${styles.number} text-4xl`}>{stock.count ?? 0}</span>
+            <span>in stock</span>
+          </div>
+        </SetupTile>
+        <SetupTile href="/settings/privacy" title="04 Privacy & account">
+          <p>{profile?.review_before_live ? 'Review before live' : 'Auto-publish'}</p>
+        </SetupTile>
       </div>
-      <section className={styles.profileCheck} aria-labelledby="public-profile-heading">
-        <h2 id="public-profile-heading" className={styles.sectionLabel}>
-          Public profile check
-        </h2>
-        <p className="mt-2 text-xl font-semibold">
-          {presentFields} of {publicFields.length} details added
-        </p>
-        <p className="text-ink-3 mt-2 text-sm">Missing details are left out of your public page.</p>
-        <ul className="mt-4">
-          {publicFields.map((field) => (
-            <li key={field.label} className={styles.profileCheckRow}>
-              <span
-                className={field.present ? styles.profilePresent : styles.profileMissing}
-                aria-hidden="true"
-              >
-                {field.present ? <Check className="h-4 w-4" /> : null}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{field.label}</p>
-                <p className="text-ink-3 text-sm">{field.present ? 'Added' : 'Missing'}</p>
-              </div>
-              <Link
-                href={field.href}
-                aria-label={`${field.present ? 'Edit' : 'Add'} ${field.label}`}
-              >
-                {field.present ? 'Edit' : 'Add'}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <ProfileForm profile={profile} />
-      <ContactFormEditor
-        config={parseContactForm(profile?.contact_form)}
-        first={profile?.full_name.trim().split(/\s+/)[0] || 'you'}
-      />
-      <PitchVoiceForm profile={profile} />
-      <BusinessForm business={business} />
-      <ShowcaseForm items={showcase.items} quote={showcase.quote} />
-      <PlaybookForm
-        entries={playbook.data ?? []}
-        suggestions={suggestions}
-        draftEnabled={!chatUsesMock()}
-      />
-      <section className={styles.profileCheck} aria-labelledby="common-questions-heading">
-        <h2 id="common-questions-heading" className={styles.sectionLabel}>
-          Common questions
-        </h2>
-        <p className="text-ink-3 mt-2 text-sm">Add the basics your prospects need before a call.</p>
-        <ul className="mt-4">
-          {commonQuestions(knowledge.data ?? []).map((question) => (
-            <li key={question.topic} className={styles.profileCheckRow}>
-              <span
-                className={question.covered ? styles.profilePresent : styles.profileMissing}
-                aria-hidden="true"
-              >
-                {question.covered ? <Check className="h-4 w-4" /> : null}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{question.label}</p>
-                <p className="text-ink-3 text-sm">{question.covered ? 'Added' : 'Missing'}</p>
-              </div>
-              <Link
-                href={`#kb-${question.topic}`}
-                aria-label={`${question.covered ? 'Edit' : 'Add'} ${question.label}`}
-              >
-                {question.covered ? 'Edit' : 'Add'}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <UnansweredQuestions
-        questions={unanswered.data ?? []}
-        loadError={Boolean(unanswered.error)}
-      />
-      <KnowledgeForm entries={entries} />
     </div>
+  );
+}
+
+function SetupTile({
+  href,
+  title,
+  children,
+}: {
+  href: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link href={href} className={`${styles.tile} ${styles.setupTile}`}>
+      <span className={`${styles.label} ${styles.rowBetween}`}>
+        {title}
+        <ChevronRight size={18} aria-hidden="true" />
+      </span>
+      {children}
+    </Link>
   );
 }

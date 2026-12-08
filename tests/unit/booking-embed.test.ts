@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 const calProps: Record<string, unknown>[] = [];
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 vi.mock('@calcom/embed-react', () => ({
+  getCalApi: async () => () => undefined,
   default: (props: Record<string, unknown>) => {
     calProps.push(props);
     return null;
@@ -24,6 +26,8 @@ const props = {
   link,
   label: bookLabel(link.calLink, 'Sam'),
   preview: false,
+  first: 'Sam',
+  booked: false,
 };
 
 describe('booking with a valid Cal.com link', () => {

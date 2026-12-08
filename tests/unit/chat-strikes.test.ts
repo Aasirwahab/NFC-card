@@ -45,10 +45,10 @@ describe('chat strike counters', () => {
     expect(await readStrikes('session:a')).toBe(2);
   });
 
-  it('fails open when Redis is down: reads 0, adds 0', async () => {
+  it('reads as locked when Redis is configured but down; adds 0', async () => {
     redis.get.mockRejectedValue(new Error('down'));
     redis.chain.exec.mockRejectedValue(new Error('down'));
-    expect(await readStrikes('session:a')).toBe(0);
+    expect(await readStrikes('session:a')).toBe(Number.POSITIVE_INFINITY);
     expect(await addStrike('session:a', 60)).toBe(0);
   });
 });
