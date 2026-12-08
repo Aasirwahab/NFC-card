@@ -94,6 +94,11 @@ begin
    where approved_at is null
      and greatest(created_at, updated_at) < p_now - make_interval(months => 12);
 
+  -- Bookings with no session: nothing else will ever remove them (20261208160000).
+  delete from public.bookings
+   where session_id is null
+     and coalesce(starts_at, created_at) < p_now - make_interval(months => 12);
+
   -- The lead foreign key also removes queued and completed notification jobs.
   delete from public.card_leads
    where greatest(created_at, consent_at) < p_now - make_interval(months => p_months);
