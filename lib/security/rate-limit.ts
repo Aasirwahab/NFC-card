@@ -70,6 +70,12 @@ const LIMITS = {
   screenIssue: { tokens: 30, window: '10 m' },
   /** The early access form on the home page. */
   earlyAccess: { tokens: 60, window: '1 h' },
+  /** Sign-in and sign-up server actions, per IP. */
+  authSignIn: { tokens: 10, window: '1 m' },
+  authSignUp: { tokens: 10, window: '1 m' },
+  /** The same actions per IP + email: slows guessing one account's password. */
+  authSignInEmail: { tokens: 5, window: '15 m' },
+  authSignUpEmail: { tokens: 5, window: '15 m' },
 } as const satisfies Record<string, { tokens: number; window: `${number} ${'m' | 'h' | 's'}` }>;
 
 export type LimitName = keyof typeof LIMITS;
