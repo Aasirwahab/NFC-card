@@ -61,6 +61,12 @@ export function checkShowcaseFile(bytes: Uint8Array): FileCheck {
   if (!file) return { ok: false, error: 'unsupported_file' };
   const max = file.kind === 'photo' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   if (bytes.length > max) return { ok: false, error: 'too_large' };
+  if (
+    file.kind === 'document' &&
+    /\/(?:JavaScript|JS|OpenAction|Launch)\b/.test(new TextDecoder('latin1').decode(bytes))
+  ) {
+    return { ok: false, error: 'unsupported_file' };
+  }
   return { ok: true, file };
 }
 

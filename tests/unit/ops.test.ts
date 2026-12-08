@@ -99,6 +99,18 @@ describe('stock', () => {
 });
 
 describe('shared profile schema (rep settings and ops edit)', () => {
+  it('rejects control characters in single-line profile fields before trimming', async () => {
+    const { profileSchema } = await import('@/lib/schemas/profile');
+    expect(profileSchema.safeParse({ full_name: 'Zaid\nHameer' }).success).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Zaid', linkedin_url: 'https://linkedin.com/in/zaid\t' })
+        .success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Zaid', bio: 'First line\nSecond line' }).success,
+    ).toBe(true);
+  });
+
   it('accepts a complete profile and turns blanks into null', async () => {
     const { profileSchema } = await import('@/lib/schemas/profile');
     const p = profileSchema.parse({

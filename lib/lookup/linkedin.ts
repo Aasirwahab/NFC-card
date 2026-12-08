@@ -1,5 +1,6 @@
 import type { JevClient } from '@/lib/jev/client';
 import { SearchUnavailableError, type SearchFn } from '@/lib/search/types';
+import { decisionText, RESULT_RULE } from './decision';
 
 /**
  * "Which LinkedIn profile is theirs?" Search-result text only: we NEVER load
@@ -473,8 +474,10 @@ async function companyRelation(
 
   const pick = await jev.pick({
     // The person's name is blanked out here on purpose: Jev judges the employer text only.
-    state: `Target company: ${company}. Text from a search result about a person (name removed): ${text || '(nothing)'}`,
+    state: `Target company: ${decisionText(company)}. Text from a search result about a person (name removed): <result>${decisionText(text || '(nothing)')}</result>`,
     question:
+      RESULT_RULE +
+      ' ' +
       'Does the text say the person CURRENTLY works for the target company? Choose same_company only if the current employer named is that company (a past employer does not count); similar_name_different_company if a differently named but similar company is named; different_company if another company is the current employer; not_stated if no current employer is named.',
     options: {
       same_company: 'The current employer named is the target company',
@@ -503,8 +506,10 @@ export async function industryFit(
   const problems = (context?.problems ?? []).filter(Boolean).slice(0, 5);
   if (!jev || (!niche && problems.length === 0) || !text.trim()) return null;
   return jev.yes({
-    state: `Industry: ${niche || 'not stated'}. Problems raised: ${problems.join('; ') || 'none'}. Text from a search result about a person (name removed): ${text}`,
+    state: `Industry: ${decisionText(niche || 'not stated')}. Problems raised: ${decisionText(problems.join('; ') || 'none')}. Text from a search result about a person (name removed): <result>${decisionText(text)}</result>`,
     question:
+      RESULT_RULE +
+      ' ' +
       'Does the text suggest this person works in that industry or in a role that deals with those problems?',
   });
 }

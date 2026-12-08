@@ -50,7 +50,7 @@ export async function draftPlaybook(input: {
     const { output } = await generateText({
       model: input.model,
       instructions: INSTRUCTIONS,
-      prompt: `<problem>${input.problem.replace(/[<>]/g, ' ')}</problem>\n<notes>\n${input.notes.replace(/<\/?notes>/gi, ' ')}\n</notes>`,
+      prompt: `<problem>${input.problem.replace(/[<>]/g, ' ')}</problem>\n<notes>\n${input.notes.replace(/[<>]/g, ' ')}\n</notes>`,
       output: Output.object({ schema: outputSchema }),
       abortSignal: AbortSignal.timeout(25_000),
     });

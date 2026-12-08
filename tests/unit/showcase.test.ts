@@ -20,6 +20,11 @@ const WEBP = [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50];
 const PDF = [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37];
 
 describe('checkShowcaseFile', () => {
+  it.each(['JavaScript', 'JS', 'OpenAction', 'Launch'])('rejects PDFs with /%s names', (name) => {
+    const bytes = new TextEncoder().encode(`%PDF-1.7\n<< /${name} null >>\n%%EOF`);
+    expect(checkShowcaseFile(bytes)).toEqual({ ok: false, error: 'unsupported_file' });
+  });
+
   it('accepts JPEG, PNG, WebP and PDF by their first bytes', () => {
     expect(checkShowcaseFile(bytes(JPEG))).toMatchObject({ ok: true, file: { ext: 'jpg' } });
     expect(checkShowcaseFile(bytes(PNG))).toMatchObject({ ok: true, file: { ext: 'png' } });

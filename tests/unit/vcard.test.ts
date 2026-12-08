@@ -6,6 +6,7 @@ import {
   vCardFilename,
   type ContactCard,
 } from '@/lib/domain/vcard';
+import { publicWebsiteHref } from '@/lib/domain/public-profile';
 
 const zaid: ContactCard = {
   fullName: 'Zaid Hameer',
@@ -28,7 +29,7 @@ describe('buildVCard', () => {
     expect(card).toContain('ORG:TMA\r\n');
     expect(card).toContain('TEL;TYPE=CELL:07700 900112\r\n');
     expect(card).toContain('EMAIL;TYPE=INTERNET:zaid@tma.example\r\n');
-    expect(card).toContain('URL:https://tma.example\r\n');
+    expect(card).toContain('URL:https://tma.example/\r\n');
     expect(card).toContain('NOTE:Met at Plant Hire Expo\r\n');
   });
 
@@ -62,6 +63,30 @@ describe('buildVCard', () => {
     expect(card).toContain('TITLE:Founder\\nEMAIL:attacker@example.com\r\n');
     expect(card.match(/^EMAIL/gm)).toHaveLength(1);
   });
+
+  it.each(['\r', '\n', '\x00', '\t', '\x1f', '\x7f'])('drops URLs containing %j', (control) => {
+    const card = buildVCard({
+      ...zaid,
+      website: `https://tma.example/${control}extra`,
+      linkedinUrl: `https://linkedin.com/in/zaid${control}`,
+    });
+    expect(card).not.toContain('URL:');
+    expect(card).not.toContain('X-SOCIALPROFILE');
+  });
+
+  it('serialises valid URLs and drops an invalid host', () => {
+    const card = buildVCard({
+      ...zaid,
+      website: ' HTTPS://TMA.example/a b ',
+      linkedinUrl: 'https://',
+    });
+    expect(card).toContain('URL:https://tma.example/a%20b\r\n');
+    expect(card).not.toContain('X-SOCIALPROFILE');
+  });
+
+  it('rejects controls before normalising the stored public website', () => {
+    expect(publicWebsiteHref('https://tma.example/a\nb')).toBeNull();
+  });
 });
 
 describe('escapeText', () => {
@@ -86,6 +111,10 @@ describe('foldLine', () => {
 });
 
 describe('vCardFilename', () => {
+  it('collapses whitespace into a single space safe for a download header', () => {
+    expect(vCardFilename('  Zaid\r\n\t Hameer  ')).toBe('Zaid Hameer.vcf');
+  });
+
   it('keeps a name a phone can show, and never an empty one', () => {
     expect(vCardFilename('Zaid Hameer')).toBe('Zaid Hameer.vcf');
     expect(vCardFilename('José "Pepe" O\'Neil')).toBe('Jose Pepe ONeil.vcf');

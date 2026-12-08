@@ -1,6 +1,7 @@
 import { BackLink } from '@/components/back-link';
-import { serviceClient } from '@/lib/db/service';
+import { readMany } from '@/lib/db/read';
 import { requireRep } from '@/lib/db/server';
+import { serviceClient } from '@/lib/db/service';
 import { CardsOverview } from './cards-overview';
 
 export const metadata = { title: 'Cards' };
@@ -14,27 +15,29 @@ export default async function CardsPage() {
   const rep = await requireRep();
   const db = serviceClient();
 
-  const { data: batches } = await db
-    .from('card_batches')
-    .select('id, label, size, created_at')
-    .eq('user_id', rep.userId)
-    .order('created_at', { ascending: false });
-
-  const { data: counts } = await db
-    .from('cards')
-    .select('status, verified_at')
-    .eq('user_id', rep.userId)
-    .is('screen_issued_at', null);
-
-  const count = (status: string) => (counts ?? []).filter((c) => c.status === status).length;
+  const [batchResult, cardResult] = await Promise.all([
+    db
+      .from('card_batches')
+      .select('id, label, size, created_at')
+      .eq('user_id', rep.userId)
+      .order('created_at', { ascending: false }),
+    db
+      .from('cards')
+      .select('status, verified_at')
+      .eq('user_id', rep.userId)
+      .is('screen_issued_at', null),
+  ]);
+  const batches = readMany('rep card batches read', batchResult);
+  const cards = readMany('rep cards read', cardResult);
+  const count = (status: string) => cards.filter((c) => c.status === status).length;
 
   return (
     <div>
       <BackLink href="/dashboard">Today</BackLink>
       <div className="mt-3">
         <CardsOverview
-          batches={batches ?? []}
-          inStock={(counts ?? []).filter((c) => c.status === 'available' && c.verified_at).length}
+          batches={batches}
+          inStock={cards.filter((c) => c.status === 'available' && c.verified_at).length}
           handedOut={count('assigned')}
           lost={count('voided')}
         />

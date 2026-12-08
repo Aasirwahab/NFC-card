@@ -12,6 +12,7 @@ const sendEmail = vi.hoisted(() => vi.fn(async () => undefined));
 const isNull = vi.hoisted(() => vi.fn(async () => ({ error: null })));
 const eq = vi.hoisted(() => vi.fn(() => ({ is: isNull })));
 const update = vi.hoisted(() => vi.fn(() => ({ eq })));
+const checkRateLimit = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({ from: () => ({ upsert, update }) }),
@@ -20,23 +21,38 @@ vi.mock('@/lib/env', () => ({ env: { STAFF_EMAILS: ['staff@insignar.test'] } }))
 vi.mock('@/lib/email/mailer', () => ({ sendEmail, emailConfigured: () => true }));
 vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
-  checkRateLimit: async () => ({ allowed: true }),
+  checkRateLimit,
 }));
 
-const submit = () =>
+const submit = (body: unknown = { name: 'Maya', email: 'maya@calder.co', company: 'Calder' }) =>
   POST(
     new Request('https://x.test/api/insignar/pilot', {
       method: 'POST',
-      body: JSON.stringify({ name: 'Maya', email: 'maya@calder.co', company: 'Calder' }),
+      body: JSON.stringify(body),
     }),
   );
 
 beforeEach(() => {
+  checkRateLimit.mockReset().mockResolvedValue({ allowed: true });
   upsert.mockClear();
   sendEmail.mockClear();
   update.mockClear();
   eq.mockClear();
   isNull.mockClear();
+});
+
+it.each([null, [], 42, 'text'])('rejects a non-object request body %j', async (body) => {
+  const res = await submit(body);
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ ok: false, error: 'invalid_input' });
+  expect(upsert).not.toHaveBeenCalled();
+});
+
+it('applies the rate limit before input validation', async () => {
+  checkRateLimit.mockResolvedValue({ allowed: false });
+  expect((await submit({})).status).toBe(429);
+  expect((await submit({ website: 'filled' })).status).toBe(429);
+  expect(upsert).not.toHaveBeenCalled();
 });
 
 it('ignores a repeat email instead of overwriting the earlier request, and sends no alert', async () => {
