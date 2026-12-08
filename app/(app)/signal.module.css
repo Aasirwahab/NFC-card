@@ -6,8 +6,8 @@
   --signal-field: light-dark(#767874, #73737c);
   --signal-ink: light-dark(#0b0b0c, #f2f2ee);
   --signal-muted: light-dark(#55565a, #bfbfc4);
-  --signal-orange: light-dark(#e2470f, #ff5a1f);
-  --signal-accent: light-dark(#a9320c, #ff794b);
+  --signal-orange: light-dark(#cf5808, #e5620a);
+  --signal-accent: light-dark(#a4470a, #f58a3d);
   --signal-calm: light-dark(#c9d9cc, #b9cdbf);
   --signal-live: light-dark(#138a4b, #3ddc84);
   --signal-success: light-dark(#176d3f, #3ddc84);
@@ -60,11 +60,11 @@
 @supports (color: color(display-p3 1 0 0)) {
   @media (color-gamut: p3) {
     .shell {
-      --signal-orange: light-dark(
-        color(display-p3 0.91 0.255 0.065),
-        color(display-p3 1 0.33 0.08)
+      --signal-orange: light-dark(color(display-p3 0.8 0.35 0.03), color(display-p3 0.89 0.4 0.04));
+      --signal-accent: light-dark(
+        color(display-p3 0.64 0.28 0.02),
+        color(display-p3 0.96 0.55 0.25)
       );
-      --signal-accent: light-dark(color(display-p3 0.65 0.15 0.01), color(display-p3 1 0.46 0.25));
       --signal-live: light-dark(
         color(display-p3 0.015 0.48 0.23),
         color(display-p3 0.16 0.88 0.47)
