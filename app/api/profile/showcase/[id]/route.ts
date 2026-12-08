@@ -57,7 +57,7 @@ export const PATCH = withProfileWrite(async (rep, request, context: Context) => 
   }
 
   return json({ ok: true });
-});
+}, 'profileMinor');
 
 /** DELETE /api/profile/showcase/[id]: the item, and its stored file if it has one. */
 export const DELETE = withProfileWrite(async (rep, _request, context: Context) => {
@@ -78,8 +78,20 @@ export const DELETE = withProfileWrite(async (rep, _request, context: Context) =
   // Only ever a file under the rep's own folder, whatever the row says.
   const path = item.storage_path;
   if (path && path.startsWith(`${rep.userId}/`) && !path.includes('..')) {
-    const { error: removeError } = await db.storage.from(BUCKET).remove([path]);
-    if (removeError) throw new Error(`showcase file delete failed: ${removeError.message}`);
+    // The row is already gone, so a failed file delete is not the rep's problem: log the
+    // orphan for cleanup and report success.
+    try {
+      const { error: removeError } = await db.storage.from(BUCKET).remove([path]);
+      if (removeError) throw new Error(removeError.message);
+    } catch (storageError) {
+      console.error(
+        JSON.stringify({
+          event: 'showcase_orphan',
+          path,
+          error: storageError instanceof Error ? storageError.message : String(storageError),
+        }),
+      );
+    }
   }
 
   return json({ ok: true });

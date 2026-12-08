@@ -55,16 +55,48 @@ export type FileCheck =
   | { ok: true; file: DetectedFile }
   | { ok: false; error: 'empty' | 'too_large' | 'unsupported_file' };
 
+const PDF_DELIMS = '\\s()<>\\[\\]{}/%';
+const PDF_NAME = new RegExp(`/[^${PDF_DELIMS}]*`, 'g');
+const PDF_ACTIVE = new RegExp(
+  `^/(?:JavaScript|JS|OpenAction|AA|Launch|EmbeddedFile|SubmitForm|GoToR|Encrypt)$`,
+);
+
+/**
+ * True when the PDF's own dictionaries name something active. Only the text OUTSIDE
+ * `stream ... endstream` is read (binary stream data can contain "/JS" by chance), and
+ * `#xx` escapes inside names are decoded first (`/#4Aava#53cript` is `/JavaScript`).
+ * /Encrypt is refused because it hides everything else from this scan. /ObjStm is NOT
+ * refused: most PDFs from modern tools pack ordinary objects there. Actions packed
+ * inside a compressed object stream are therefore not seen; that is why stored PDFs
+ * are served as downloads (see `pdfDownloadUrl`) rather than rendered in the browser.
+ */
+export function pdfHasActiveContent(bytes: Uint8Array): boolean {
+  const text = new TextDecoder('latin1')
+    .decode(bytes)
+    .replace(/(?:^|[\r\n\s>])stream\r?\n[\s\S]*?endstream/g, ' ');
+  for (const name of text.match(PDF_NAME) ?? []) {
+    const decoded = name.replace(/#([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+    if (PDF_ACTIVE.test(decoded)) return true;
+  }
+  return false;
+}
+
+/** The stored file's URL with Supabase's `?download=` so a browser saves it, never renders it. */
+export function pdfDownloadUrl(publicUrl: string, filename = 'document.pdf'): string {
+  const url = new URL(publicUrl);
+  url.searchParams.set('download', filename);
+  return url.toString();
+}
+
 export function checkShowcaseFile(bytes: Uint8Array): FileCheck {
   if (bytes.length === 0) return { ok: false, error: 'empty' };
   const file = detectFile(bytes);
   if (!file) return { ok: false, error: 'unsupported_file' };
   const max = file.kind === 'photo' ? MAX_IMAGE_BYTES : MAX_PDF_BYTES;
   if (bytes.length > max) return { ok: false, error: 'too_large' };
-  if (
-    file.kind === 'document' &&
-    /\/(?:JavaScript|JS|OpenAction|Launch)\b/.test(new TextDecoder('latin1').decode(bytes))
-  ) {
+  if (file.kind === 'document' && pdfHasActiveContent(bytes)) {
     return { ok: false, error: 'unsupported_file' };
   }
   return { ok: true, file };

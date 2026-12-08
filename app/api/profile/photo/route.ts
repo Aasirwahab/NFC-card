@@ -6,6 +6,22 @@ import { withProfileWrite } from '@/lib/profile/write';
 
 const BUCKET = 'avatars';
 
+/** The profile row is already updated, so a failed file delete is logged, never thrown. */
+async function removeQuietly(db: ReturnType<typeof serviceClient>, path: string) {
+  try {
+    const { error } = await db.storage.from(BUCKET).remove([path]);
+    if (error) throw new Error(error.message);
+  } catch (storageError) {
+    console.error(
+      JSON.stringify({
+        event: 'photo_orphan',
+        path,
+        error: storageError instanceof Error ? storageError.message : String(storageError),
+      }),
+    );
+  }
+}
+
 /**
  * POST /api/profile/photo: the rep's own photo, a square JPEG the browser has
  * already cropped and shrunk. Stored in the public `avatars` bucket (the photo is
@@ -50,7 +66,7 @@ export const POST = withProfileWrite(async (rep, request) => {
 
   const old = ownPhotoPath(before.photo_url, prefix);
   if (old && old !== path && old.startsWith(`${rep.userId}/`)) {
-    await db.storage.from(BUCKET).remove([old]);
+    await removeQuietly(db, old);
   }
 
   return json({ photo_url: publicUrl });
@@ -71,7 +87,7 @@ export const DELETE = withProfileWrite(async (rep) => {
   if (error) throw new Error(`profile photo update failed: ${error.message}`);
 
   const old = ownPhotoPath(before?.photo_url ?? null, prefix);
-  if (old && old.startsWith(`${rep.userId}/`)) await db.storage.from(BUCKET).remove([old]);
+  if (old && old.startsWith(`${rep.userId}/`)) await removeQuietly(db, old);
 
   return json({ ok: true });
 });

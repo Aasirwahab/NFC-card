@@ -15,7 +15,8 @@ export type Prompt = { instructions: string; prompt: string };
 
 /** Strips anything that could close our own delimiter from inside hostile text. */
 function fence(text: string): string {
-  return text.replace(/<\/?(website|brief|company)[^>]*>/gi, ' ');
+  // The second form catches an unterminated fragment at the very end ("</brief").
+  return text.replace(/<\/?\s*(?:website|brief|company)\b[^>]*(?:>|$)/gi, ' ');
 }
 
 // ------------------------------------------------------------ research (3)

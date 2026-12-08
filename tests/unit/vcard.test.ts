@@ -68,10 +68,20 @@ describe('buildVCard', () => {
     const card = buildVCard({
       ...zaid,
       website: `https://tma.example/${control}extra`,
-      linkedinUrl: `https://linkedin.com/in/zaid${control}`,
+      linkedinUrl: `https://linkedin.com/in/${control}zaid`,
     });
     expect(card).not.toContain('URL:');
     expect(card).not.toContain('X-SOCIALPROFILE');
+  });
+
+  it('still shows a URL stored with a trailing newline or tab', () => {
+    const card = buildVCard({
+      ...zaid,
+      website: 'https://tma.example/a\n',
+      linkedinUrl: 'https://linkedin.com/in/zaid\t',
+    });
+    expect(card).toContain('URL:https://tma.example/a\r\n');
+    expect(card).toContain('X-SOCIALPROFILE;TYPE=linkedin:https://linkedin.com/in/zaid\r\n');
   });
 
   it('serialises valid URLs and drops an invalid host', () => {

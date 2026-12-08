@@ -48,11 +48,30 @@ it.each([null, [], 42, 'text'])('rejects a non-object request body %j', async (b
   expect(upsert).not.toHaveBeenCalled();
 });
 
-it('applies the rate limit before input validation', async () => {
+it('applies the main rate limit to a parsed request before it is validated', async () => {
   checkRateLimit.mockResolvedValue({ allowed: false });
   expect((await submit({})).status).toBe(429);
-  expect((await submit({ website: 'filled' })).status).toBe(429);
+  expect(checkRateLimit).toHaveBeenCalledWith('earlyAccess', '127.0.0.1');
   expect(upsert).not.toHaveBeenCalled();
+});
+
+it('does not spend the main limit on malformed or honeypot requests', async () => {
+  const bad = new Request('https://x.test/api/insignar/pilot', { method: 'POST', body: '{nope' });
+  expect((await POST(bad)).status).toBe(400);
+  expect((await submit([])).status).toBe(400);
+  expect((await submit({ website: 'filled' })).status).toBe(200);
+  expect(checkRateLimit).not.toHaveBeenCalledWith('earlyAccess', expect.anything());
+  expect(checkRateLimit).toHaveBeenCalledWith('pilotMalformed', '127.0.0.1');
+  expect(upsert).not.toHaveBeenCalled();
+});
+
+it('rate-limits a flood of malformed bodies on their own budget', async () => {
+  checkRateLimit.mockImplementation(async (name: string) => ({
+    allowed: name !== 'pilotMalformed',
+  }));
+  const bad = new Request('https://x.test/api/insignar/pilot', { method: 'POST', body: '{nope' });
+  expect((await POST(bad)).status).toBe(429);
+  expect((await submit()).status).toBe(200);
 });
 
 it('ignores a repeat email instead of overwriting the earlier request, and sends no alert', async () => {

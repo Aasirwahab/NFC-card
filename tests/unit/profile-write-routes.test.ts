@@ -55,7 +55,9 @@ it.each(routes)('rate-limits %s /api/profile/%s before writing', async (method, 
   expect(response.status).toBe(429);
   expect(response.headers.get('retry-after')).toBe('12');
   expect(await response.json()).toMatchObject({ error: 'rate_limited' });
-  expect(checkRateLimit).toHaveBeenCalledWith('profile', 'rep');
+  // Counted per rep (never per IP); time zone and showcase edits use the looser bucket.
+  const minor = path === 'timezone' || (method === 'PATCH' && path.startsWith('showcase/'));
+  expect(checkRateLimit).toHaveBeenCalledWith(minor ? 'profileMinor' : 'profile', 'rep');
   expect(db.from).not.toHaveBeenCalled();
   expect(db.storage.from).not.toHaveBeenCalled();
 });
@@ -140,4 +142,33 @@ it('rejects an active PDF before a showcase row or file can be created', async (
   expect(await response.json()).toEqual({ error: 'unsupported_file' });
   expect(db.from).not.toHaveBeenCalled();
   expect(upload).not.toHaveBeenCalled();
+});
+
+it('logs an orphaned showcase file and still succeeds when storage removal fails', async () => {
+  const row = { storage_path: 'rep/document.pdf' };
+  const query = {
+    delete: () => query,
+    select: () => query,
+    eq: () => query,
+    maybeSingle: async () => ({ data: row, error: null }),
+  };
+  db.from.mockReturnValue(query);
+  remove.mockResolvedValue({ error: { message: 'storage down' } });
+  const response = await deleteItem(
+    new Request(`https://app.example/api/profile/showcase/${id}`, { method: 'DELETE' }),
+    context,
+  );
+  expect(response.status).toBe(200);
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining('showcase_orphan'));
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining('rep/document.pdf'));
+});
+
+it('logs a failed old-photo removal and still succeeds on photo delete', async () => {
+  photoDb({ data: [{ id: 'rep' }], error: null });
+  remove.mockResolvedValue({ error: { message: 'storage down' } });
+  const response = await deletePhoto(
+    new Request('https://app.example/api/profile/photo', { method: 'DELETE' }),
+  );
+  expect(response.status).toBe(200);
+  expect(console.error).toHaveBeenCalledWith(expect.stringContaining('photo_orphan'));
 });

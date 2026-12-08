@@ -30,4 +30,4 @@ export const POST = withProfileWrite(async (rep, request) => {
   if (error) throw new Error(`timezone update failed: ${error.message}`);
 
   return json({ ok: true });
-});
+}, 'profileMinor');

@@ -15,23 +15,39 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
-  const limit = await checkRateLimit('earlyAccess', clientIp(req.headers));
-  if (!limit.allowed) return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
+  const ip = clientIp(req.headers);
+
+  // Malformed bodies and honeypot hits spend a small separate budget, so they can
+  // never use up the real request limit for a visitor on the same network.
+  const malformed = async () => {
+    const limit = await checkRateLimit('pilotMalformed', ip);
+    return limit.allowed
+      ? null
+      : Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
+  };
 
   let body: unknown;
   try {
     body = await req.json();
   } catch {
-    return Response.json({ ok: false, error: 'invalid_json' }, { status: 400 });
+    return (
+      (await malformed()) ?? Response.json({ ok: false, error: 'invalid_json' }, { status: 400 })
+    );
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return Response.json({ ok: false, error: 'invalid_input' }, { status: 400 });
+    return (
+      (await malformed()) ?? Response.json({ ok: false, error: 'invalid_input' }, { status: 400 })
+    );
   }
 
   // A bot that fills the invisible field is told thanks and nothing is saved.
   if ('website' in body && typeof body.website === 'string' && body.website.trim()) {
+    await malformed();
     return Response.json({ ok: true });
   }
+
+  const limit = await checkRateLimit('earlyAccess', ip);
+  if (!limit.allowed) return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
 
   const row = pilotRow(body as Record<string, unknown>);
   if (!row) return Response.json({ ok: false, error: 'invalid_input' }, { status: 400 });

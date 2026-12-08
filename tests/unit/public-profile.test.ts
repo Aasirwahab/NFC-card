@@ -5,6 +5,8 @@ test('public profile checks match visible fields and allow only safe website lin
   expect(publicWebsiteHref(' example.com/about?ref=card ')).toBe(
     'https://example.com/about?ref=card',
   );
+  expect(publicWebsiteHref('example.com\n')).toBe('https://example.com/');
+  expect(publicWebsiteHref('example.com\tx')).toBeNull();
   expect(publicWebsiteHref('http://example.com/about')).toBe('http://example.com/about');
   for (const value of [
     null,

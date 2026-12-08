@@ -34,9 +34,8 @@ export function publicProfileCheck(
 
 /** Public business links accept web URLs only, never credentials or script schemes. */
 export function publicWebsiteHref(value: string | null | undefined): string | null {
-  if (!value || ASCII_CONTROL.test(value)) return null;
-  const raw = value.trim();
-  if (!raw) return null;
+  const raw = value?.trim();
+  if (!raw || ASCII_CONTROL.test(raw)) return null;
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
     return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
