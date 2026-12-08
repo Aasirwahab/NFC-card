@@ -52,7 +52,7 @@ export function LeaveDetails({
         reason === 'answers_given'
           ? 'Details have already been shared from another browser.'
           : status === 400
-            ? 'Check your answers and enter an email address or UK mobile number.'
+            ? 'Check your answers and enter an email address or mobile number.'
             : status === 409
               ? 'This page has changed. Reload it and try again.'
               : status === 429

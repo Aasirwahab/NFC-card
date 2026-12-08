@@ -366,7 +366,7 @@ export function ContactFormEditor({ config, first }: { config: ContactForm; firs
   return (
     <Panel
       title="Your contact form"
-      hint="Choose what prospects can share on your prospect note page. Filling in the form is optional. Their email or UK mobile is required if they submit it."
+      hint="Choose what prospects can share on your prospect note page. Filling in the form is optional. Their email or mobile number is required if they submit it."
     >
       <form action={action} className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Contact form presets">
