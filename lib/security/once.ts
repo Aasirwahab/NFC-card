@@ -23,9 +23,17 @@ const redis =
  * a slightly inflated number — strictly better than a page that fails to render
  * or a first view that goes unrecorded, since an unrecorded first view silently
  * suppresses the no-tap follow-up (§19.3).
+ *
+ * `failClosed: true` is for work that must not repeat (the daily retention purge, which
+ * would otherwise run every minute through a Redis outage): an unreachable Redis, or a
+ * production deploy with none, means "someone else has it" and the caller skips.
  */
-export async function claimOnce(key: string, seconds: number): Promise<boolean> {
-  if (!redis) return true;
+export async function claimOnce(
+  key: string,
+  seconds: number,
+  options: { failClosed?: boolean } = {},
+): Promise<boolean> {
+  if (!redis) return !(options.failClosed && env.VERCEL_ENV === 'production');
 
   try {
     const result = await redis.set(`taplead:once:${key}`, '1', { nx: true, ex: seconds });
@@ -38,6 +46,6 @@ export async function claimOnce(key: string, seconds: number): Promise<boolean> 
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return true;
+    return !options.failClosed;
   }
 }

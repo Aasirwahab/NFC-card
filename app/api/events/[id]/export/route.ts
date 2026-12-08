@@ -2,6 +2,7 @@ import { fail, withRep } from '@/lib/api';
 import { readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { leadsCsv, type LeadRow } from '@/lib/domain/leads-csv';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * GET /api/events/[id]/export — the event's leads as CSV (spec §26 Phase 7).
@@ -9,6 +10,7 @@ import { leadsCsv, type LeadRow } from '@/lib/domain/leads-csv';
  */
 export const GET = withRep(async (rep, _request, context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
   const db = serviceClient();
 
   // A failed read throws, so withRep answers 500 rather than a partial file or a 404.

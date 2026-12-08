@@ -5,6 +5,7 @@ import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { serviceClient } from '@/lib/db/service';
 import { failedOnlyOnLinks, grandfatherLinks, sessionDetailsSchema } from '@/lib/schemas/sessions';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * PATCH /api/sessions/[id] — add or edit details (spec §15.2).
@@ -109,6 +110,7 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
 export const DELETE = withRep(
   async (rep, _request, context: { params: Promise<{ id: string }> }) => {
     const { id } = await context.params;
+    if (!isUuid(id)) return fail('not_found', 404);
     const { data, error } = await serviceClient().rpc('delete_session', {
       p_session_id: id,
       p_user_id: rep.userId,

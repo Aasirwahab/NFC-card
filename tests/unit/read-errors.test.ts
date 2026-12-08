@@ -138,7 +138,7 @@ describe('the prospect page: a failed read is temporary, not "not found"', () =>
 describe('the event leads CSV export fails loudly', () => {
   const call = () =>
     exportLeads(new Request('https://x.test/api/events/e1/export'), {
-      params: Promise.resolve({ id: 'e1' }),
+      params: Promise.resolve({ id: '44444444-4444-4444-8444-444444444444' }),
     });
 
   it('answers 500, not a partial file, when the sessions read fails', async () => {

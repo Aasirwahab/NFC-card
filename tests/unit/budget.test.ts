@@ -77,3 +77,20 @@ describe('spendDailyBudget', () => {
     }
   });
 });
+
+describe('spendDailyBudget when the limiter is down and denies', () => {
+  it('answers 503 instead of letting paid work through, and alerts', async () => {
+    mocks.check.mockResolvedValue({ allowed: false, degraded: true, remaining: 0, retryAfter: 30 });
+    const response = await spendDailyBudget('u9', 'lookups');
+    expect(response?.status).toBe(503);
+    expect(response?.headers.get('Retry-After')).toBe('60');
+    expect(await response?.json()).toMatchObject({
+      error: 'budget_unavailable',
+      budget: 'lookups',
+    });
+    expect(mocks.alert).toHaveBeenCalledWith('budget_limiter_unavailable', {
+      budget: 'lookups',
+      failedOpen: false,
+    });
+  });
+});

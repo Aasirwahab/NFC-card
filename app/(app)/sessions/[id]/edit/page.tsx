@@ -9,6 +9,7 @@ import { env } from '@/lib/env';
 import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
+import { isUuid } from '@/lib/domain/ids';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export default async function EditSessionPage({
 }: PageProps<'/sessions/[id]/edit'>) {
   const rep = await requireRep();
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const { registered } = await searchParams;
 
   const session = await getSessionForRep(rep.userId, id);

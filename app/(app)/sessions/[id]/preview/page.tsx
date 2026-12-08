@@ -10,6 +10,7 @@ import { ApprovePitch } from './approve-pitch';
 import { PitchTools } from './pitch-tools';
 import { WebsiteCheck } from './website-check';
 import { prospectFonts } from '@/app/c/[code]/fonts';
+import { isUuid } from '@/lib/domain/ids';
 
 export const metadata = { title: 'Preview', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export const dynamic = 'force-dynamic';
 export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/preview'>) {
   const rep = await requireRep();
   const { id } = await params;
+  if (!isUuid(id)) notFound();
 
   // Read separately from the prospect loader: research never goes near the
   // prospect's page, only the rep's question about a guessed site does. Scoped by

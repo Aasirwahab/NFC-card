@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { requireRep } from '@/lib/db/server';
 import { resultsForEvent } from '@/lib/db/results';
 import { percent, type EventResults } from '@/lib/domain/event-results';
+import { isUuid } from '@/lib/domain/ids';
 
 export const metadata = { title: 'Event results' };
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,7 @@ export const dynamic = 'force-dynamic';
 export default async function EventResultsPage({ params }: PageProps<'/events/[id]/results'>) {
   const rep = await requireRep();
   const { id } = await params;
+  if (!isUuid(id)) notFound();
 
   const loaded = await resultsForEvent(rep.userId, id);
   if (!loaded) notFound();

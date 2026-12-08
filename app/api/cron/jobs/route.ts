@@ -56,10 +56,14 @@ export async function GET(request: Request) {
     );
   }
 
-  // Once a day. claimOnce fails open, so a Redis outage means the purge runs on
-  // every sweep that day: harmless, it only deletes what is past retention.
+  // Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
+  // back, rather than running a database delete on every minute's sweep.
   let purged: number | null = null;
-  if (await claimOnce(`retention-purge:${new Date().toISOString().slice(0, 10)}`, 26 * 3600)) {
+  if (
+    await claimOnce(`retention-purge:${new Date().toISOString().slice(0, 10)}`, 26 * 3600, {
+      failClosed: true,
+    })
+  ) {
     const { data, error } = await serviceClient().rpc('purge_expired_sessions', {
       p_months: env.RETENTION_MONTHS,
     });

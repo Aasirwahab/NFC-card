@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiSend, apiUpload, NetworkError } from '@/lib/http/client';
+import { ApiError, apiGet, apiSend, apiUpload, NetworkError } from '@/lib/http/client';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -88,5 +88,45 @@ describe('apiSend and apiUpload deadlines', () => {
     await apiSend('/api/x', 'POST', {});
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.signal).toBeUndefined();
+  });
+});
+
+describe('apiGet deadline', () => {
+  it('gives up on a read that never answers, 20s by default', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+    const result = apiGet('/api/x').catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2);
+    const error = await result;
+    expect(error).toBeInstanceOf(NetworkError);
+    expect((error as NetworkError).timedOut).toBe(true);
+  });
+
+  it('takes a caller deadline, and lets a cancel stay an AbortError', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+    const quick = apiGet('/api/x', { timeoutMs: 3_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(await quick).toBeInstanceOf(NetworkError);
+
+    const controller = new AbortController();
+    const cancelled = apiGet('/api/x', { signal: controller.signal }).catch((e: unknown) => e);
+    controller.abort();
+    expect(await cancelled).toMatchObject({ name: 'AbortError' });
+  });
+
+  it('still returns the body, and throws ApiError on a non-2xx', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{"ok":true}', { status: 200 })),
+    );
+    expect(await apiGet('/api/x')).toEqual({ ok: true });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 404 })),
+    );
+    expect(await apiGet('/api/x').catch((e: unknown) => e)).toBeInstanceOf(ApiError);
   });
 });
