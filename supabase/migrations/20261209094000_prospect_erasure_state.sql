@@ -8,9 +8,8 @@ set local lock_timeout = '5s';
 -- alter table public.sessions drop column erasure_requested_at;
 
 -- Nullable columns and constant defaults are metadata-only on the supported Postgres.
--- Cards first, then sessions: card registration and lead saving take their locks in that
--- order, so this file never waits on a lock in the opposite direction. Card registration
--- should still be quiet while it runs (RELEASE-v0.3.0, section 1).
+-- Cards first, then sessions. That order is not what makes this safe: other paths lock
+-- sessions first. Apply it with all writes stopped (RELEASE-v0.3.0, section 1).
 alter table public.cards add column prospect_details_removed boolean not null default false;
 alter table public.sessions add column erasure_requested_at timestamptz;
 -- session_id ties the prospect's own lead to their session, so every erasure path

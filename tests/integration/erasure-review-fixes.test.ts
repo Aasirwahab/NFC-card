@@ -66,6 +66,57 @@ describe('a reschedule with a new UID and no session metadata', () => {
   });
 });
 
+describe('a reschedule that arrives before the booking it replaces', () => {
+  it('is linked when the original is recorded, and erased with the session', async () => {
+    const { sessionId, userId } = await register();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const third = crypto.randomUUID();
+    await book(third, null, second);
+    await book(second, null, first);
+    expect(await bookings(second)).toEqual([
+      { session_id: null, prospect_email: 'visitor@example.com' },
+    ]);
+    await book(first, sessionId, null);
+    for (const uid of [second, third]) {
+      expect(await bookings(uid)).toEqual([
+        { session_id: sessionId, prospect_email: 'visitor@example.com' },
+      ]);
+    }
+    await erase(sessionId, userId);
+    for (const uid of [first, second, third]) expect(await bookings(uid)).toEqual([]);
+  });
+
+  it('is scrubbed with its tombstone when the session is erased while it is still unlinked', async () => {
+    const { sessionId, userId } = await register();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    await book(first, sessionId, null);
+    // A row the link missed: unlinked, pointing at the original.
+    await db.query(
+      `insert into public.bookings(provider_event_id, prospect_email, prospect_name, status, rescheduled_from_uid)
+       values ($1, 'visitor@example.com', 'Visitor', 'confirmed', $2)`,
+      [second, first],
+    );
+    await erase(sessionId, userId);
+    expect(await bookings(second)).toEqual([{ session_id: null, prospect_email: null }]);
+    await book(second, null, null, 'cancelled');
+    expect(await bookings(second)).toEqual([{ session_id: null, prospect_email: null }]);
+  });
+
+  it('is scrubbed when the original it points at was already erased', async () => {
+    const { sessionId, userId } = await register();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    await book(second, null, first);
+    await book(first, sessionId, null);
+    await erase(sessionId, userId);
+    await book(first, null, null, 'cancelled');
+    expect(await bookings(first)).toEqual([{ session_id: null, prospect_email: null }]);
+    expect(await bookings(second)).toEqual([]);
+  });
+});
+
 describe('questions from a session pending removal', () => {
   async function question() {
     const fx = await register();
@@ -175,13 +226,60 @@ describe('write guards', () => {
     ).rejects.toThrow('session_not_found');
   });
 
-  it('lead saving and the writes above lock the session before the card or its rows', async () => {
-    const { rows } = await db.query<{ def: string }>(
-      `select pg_get_functiondef('public.save_card_lead(uuid,uuid,text,text,text,text,text,boolean,text,boolean,text)'::regprocedure) as def`,
+  it('every path that touches a card takes its advisory lock before any row lock', async () => {
+    const sigs = [
+      'save_card_lead(uuid,uuid,text,text,text,text,text,boolean,text,boolean,text)',
+      'delete_session(uuid,uuid)',
+      'prospect_remove_session(uuid,uuid,text,text)',
+      'restore_prospect_removal(uuid,uuid)',
+      'release_card(uuid,uuid)',
+      'void_session(uuid,uuid)',
+      'register_card(uuid,text,uuid,uuid,text,text)',
+      'purge_expired_sessions(int,timestamptz,int)',
+    ];
+    for (const sig of sigs) {
+      const { rows } = await db.query<{ def: string }>(
+        `select pg_get_functiondef('public.${sig}'::regprocedure) as def`,
+      );
+      const def = rows[0]!.def;
+      const lock = def.indexOf('lock_card');
+      expect(lock, sig).toBeGreaterThan(-1);
+      const rowLock = def.search(/for (update|share)/);
+      expect(lock < rowLock || rowLock === -1, sig).toBe(true);
+    }
+  });
+
+  it('enrichment, chat turns and follow-up drafts are dropped for a session pending removal', async () => {
+    const { sessionId } = await register();
+    await db.query('update public.sessions set erasure_requested_at = now() where id = $1', [
+      sessionId,
+    ]);
+    const { rows } = await db.query<{ r: string }>(
+      `select public.complete_enrichment($1, '{}'::jsonb, 'pitch', 'm', null, null) as r`,
+      [sessionId],
     );
-    const def = rows[0]!.def;
-    expect(def.indexOf('from public.sessions')).toBeGreaterThan(-1);
-    expect(def.indexOf('from public.sessions')).toBeLessThan(def.indexOf('from public.cards'));
-    expect(def).toContain('for share');
+    expect(rows[0]!.r).toBe('inactive');
+    await db.query(`select public.record_chat_turn($1, 'q', 'a')`, [sessionId]);
+    await db.query(`select public.record_assistant_turn($1, 'q', 'a')`, [sessionId]);
+    expect(
+      (
+        await db.query<{ r: boolean }>(`select public.save_followup_draft($1, 'email', 'x') as r`, [
+          sessionId,
+        ])
+      ).rows[0]!.r,
+    ).toBe(false);
+    for (const table of ['chat_messages', 'followup_drafts']) {
+      expect(
+        (await db.query(`select 1 from public.${table} where session_id = $1`, [sessionId])).rows,
+      ).toEqual([]);
+    }
+    await db.query('update public.sessions set erasure_requested_at = null where id = $1', [
+      sessionId,
+    ]);
+    await db.query(`select public.record_chat_turn($1, 'q', 'a')`, [sessionId]);
+    expect(
+      (await db.query('select 1 from public.chat_messages where session_id = $1', [sessionId]))
+        .rows,
+    ).toHaveLength(2);
   });
 });

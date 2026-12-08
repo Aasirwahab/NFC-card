@@ -91,7 +91,7 @@ describe('cron retention purge lease', () => {
   it('purges when it wins the lease', async () => {
     m.lease.mockResolvedValue('tok');
     expect((await (await call()).json()).purged).toBe(0);
-    expect(m.rpc).toHaveBeenCalledWith('purge_expired_sessions', { p_months: 12 });
+    expect(m.rpc).toHaveBeenCalledWith('purge_expired_sessions', { p_months: 12, p_limit: 100 });
   });
 
   it('kicks the workers before the purge, so a hanging Redis cannot delay the queue', async () => {
@@ -130,19 +130,19 @@ describe('cron retention purge lease', () => {
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
   });
 
-  it('keeps purging past a full batch of 500, and stops at the first short one', async () => {
+  it('keeps purging past a full batch of 100, and stops at the first short one', async () => {
     m.lease.mockResolvedValue('tok');
-    batches([500, 500, 37]);
-    expect((await (await call()).json()).purged).toBe(1037);
+    batches([100, 100, 37]);
+    expect((await (await call()).json()).purged).toBe(237);
     expect(purges()).toHaveLength(3);
     expect(m.hold).toHaveBeenCalledWith(expect.stringMatching(doneKey), 93600);
   });
 
   it('gives the lease back after the call cap, so the next minute carries on', async () => {
     m.lease.mockResolvedValue('tok');
-    batches(Array(20).fill(500));
+    batches(Array(80).fill(100));
     expect((await (await call()).json()).purged).toBe(5000);
-    expect(purges()).toHaveLength(10);
+    expect(purges()).toHaveLength(50);
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
     expect(m.hold).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
@@ -155,7 +155,7 @@ describe('cron retention purge lease', () => {
     m.rpc.mockImplementation(async (name: string) => {
       if (name !== 'purge_expired_sessions') return { data: 0, error: null };
       now += 100_000; // each full batch takes 100 seconds
-      return { data: 500, error: null };
+      return { data: 100, error: null };
     });
     await call();
     expect(purges()).toHaveLength(2);
@@ -164,8 +164,8 @@ describe('cron retention purge lease', () => {
 
   it.each([
     ['an error on the first call', ['error'] as const],
-    ['an error after a full batch', [500, 'error'] as const],
-    ['a thrown transport error', [500, new Error('fetch failed')] as const],
+    ['an error after a full batch', [100, 'error'] as const],
+    ['a thrown transport error', [100, new Error('fetch failed')] as const],
   ])('cools down for five minutes after %s, never 26 hours', async (_name, sizes) => {
     m.lease.mockResolvedValue('tok');
     batches([...sizes]);
@@ -177,6 +177,35 @@ describe('cron retention purge lease', () => {
     expect(m.renew).toHaveBeenCalledWith('retention-purge-running', 'tok', 300);
     expect(m.releaseLease).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
+  });
+
+  it('purges nothing and writes nothing when the lease is lost mid-run', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.renew.mockResolvedValue(false);
+    await call();
+    expect(purges()).toHaveLength(0);
+    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).not.toHaveBeenCalled();
+  });
+
+  it('writes no marker, cooldown or release when the lease is lost during the purge', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.renew.mockResolvedValueOnce(true).mockResolvedValue(false);
+    batches([12]);
+    await call();
+    expect(purges()).toHaveLength(1);
+    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).not.toHaveBeenCalled();
+  });
+
+  it('checks the day marker and cooldown again once it holds the lease', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.held.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await call();
+    expect(purges()).toHaveLength(0);
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
   });
 
   it('alerts when the purge fails and has not succeeded for 3 days', async () => {

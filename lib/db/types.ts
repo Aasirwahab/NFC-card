@@ -14,6 +14,7 @@ export type Database = {
     Tables: {
       bookings: {
         Row: {
+          rescheduled_from_uid: string | null;
           id: string;
           session_id: string | null;
           provider: string;
@@ -25,6 +26,7 @@ export type Database = {
           created_at: string;
         };
         Insert: {
+          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -36,6 +38,7 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -1430,7 +1433,7 @@ export type Database = {
         Returns: boolean;
       };
       purge_expired_sessions: {
-        Args: { p_months: number; p_now?: string };
+        Args: { p_months: number; p_now?: string; p_limit?: number };
         Returns: number;
       };
       pick_event: {

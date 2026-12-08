@@ -41,10 +41,14 @@ const PURGE_OK_KEY = 'retention-purge-ok';
 const PURGE_LEASE_KEY = 'retention-purge-running';
 const PURGE_COOLDOWN_KEY = 'retention-purge-cooldown';
 const PURGE_STALE_MS = 3 * 86_400_000;
-/** purge_expired_sessions deletes at most this many sessions per call (its `limit 500`). */
-const PURGE_BATCH = 500;
+/**
+ * Sessions per purge call. A small batch keeps one database transaction short; this bounds its
+ * work, not its time (each lock wait is capped by the function's lock_timeout, nothing caps the
+ * total).
+ */
+const PURGE_BATCH = 100;
 /** Calls per run: a full batch means more may be due, up to 5,000 sessions a run. */
-const PURGE_MAX_CALLS = 10;
+const PURGE_MAX_CALLS = 50;
 
 // Set explicitly: the purge loop below is bounded by it.
 export const maxDuration = 300;
@@ -109,20 +113,31 @@ export async function GET(request: Request) {
   // check finds nothing still due, so a session another transaction held locked is retried.
   const doneKey = `retention-purge-done:${new Date().toISOString().slice(0, 10)}`;
   const failClosed = { failClosed: true };
-  const skip =
+  const blocked = async () =>
     (await isHeld(doneKey, failClosed)) || (await isHeld(PURGE_COOLDOWN_KEY, failClosed));
-  const lease = skip ? null : await acquireLease(PURGE_LEASE_KEY, PURGE_RUNNING_SECONDS);
-  if (lease) {
+  const lease = (await blocked())
+    ? null
+    : await acquireLease(PURGE_LEASE_KEY, PURGE_RUNNING_SECONDS);
+  // Checked again now that the lease is ours: another run may have finished, or failed, between
+  // the first check and the acquisition.
+  if (lease && (await blocked())) {
+    await releaseLease(PURGE_LEASE_KEY, lease);
+  } else if (lease) {
     // Each call is its own transaction; what one deleted stays deleted.
     let error: string | null = null;
     let total = 0;
     let drained = false;
+    let lost = false;
     try {
       for (let call = 0; call < PURGE_MAX_CALLS; call++) {
         if (Date.now() - startedAt > PURGE_START_BY_MS) break;
-        await renewLease(PURGE_LEASE_KEY, lease, PURGE_RUNNING_SECONDS);
+        if (!(await renewLease(PURGE_LEASE_KEY, lease, PURGE_RUNNING_SECONDS))) {
+          lost = true;
+          break;
+        }
         const result = await serviceClient().rpc('purge_expired_sessions', {
           p_months: env.RETENTION_MONTHS,
+          p_limit: PURGE_BATCH,
         });
         if (result.error) {
           error = result.error.message;
@@ -145,11 +160,14 @@ export async function GET(request: Request) {
     } catch (thrown) {
       error = thrown instanceof Error ? thrown.message : String(thrown);
     }
-    if (error) {
+    // Whatever was decided above is published only while the lease is still ours: a run that
+    // lost it (a stalled call outliving its lease) writes no marker, no cooldown, no release.
+    if (lost || !(await renewLease(PURGE_LEASE_KEY, lease, PURGE_COOLDOWN_SECONDS))) {
+      console.error(JSON.stringify({ event: 'retention_purge_lease_lost', sessions: total }));
+    } else if (error) {
       // The database may still be finishing the call that timed out here: wait it out
       // rather than start a second purge beside it.
       await holdOnce(PURGE_COOLDOWN_KEY, PURGE_COOLDOWN_SECONDS);
-      await renewLease(PURGE_LEASE_KEY, lease, PURGE_COOLDOWN_SECONDS);
       console.error(JSON.stringify({ event: 'retention_purge_failed', error, sessions: total }));
       // Failing for 3 days running (no success marker in that time) is worth an email.
       const lastOk = await readMarker(PURGE_OK_KEY);
