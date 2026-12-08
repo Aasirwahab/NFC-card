@@ -11,7 +11,7 @@ set local lock_timeout = '5s';
 -- drop index if exists public.bookings_rescheduled_from;
 -- alter table public.bookings drop column rescheduled_from_uid, drop column legacy_unlinked;
 -- drop function public.card_id_for_code(text);
--- Also restored from their own files: claim_jobs (20261208170000), jobs_sync_enrichment (20261208170000),
+-- Also restored from their own files: jobs_sync_enrichment (20261208170000),
 -- enable_review_before_live (20261209090000), claim_chat_response (20260922093000).
 -- legacy_unlinked marks the unlinked bookings existing when this file ran (the UPDATE below holds
 -- row locks on them until commit).
@@ -816,6 +816,11 @@ begin
 
   if p_proof = 'first_visit' then
     update public.sessions set erasure_requested_at = now() where id = p_session_id;
+    -- A queued enrichment would only pay for, then fail on, a session nobody may read; cancel it
+    -- (the trigger ignores a session pending removal). A running one finishes or fails on its own.
+    -- Restore queues a new one. 'dead' is what void_session uses; queue_stats ignores it.
+    update public.jobs set status = 'dead', last_error = 'removal_requested'
+     where session_id = p_session_id and type = 'enrich' and status = 'queued';
     return true;
   end if;
 
@@ -829,6 +834,7 @@ language plpgsql security definer set search_path = public, pg_temp
 as $fn$
 declare
   v_session public.sessions;
+  v_requeue boolean;
 begin
   select s.card_id, s.id into v_session.card_id, v_session.id
     from public.sessions s
@@ -855,7 +861,23 @@ begin
    where id = p_removal_id and session_id = v_session.id and status = 'pending';
   if not found then return false; end if;
 
-  update public.sessions set erasure_requested_at = null where id = v_session.id;
+  -- Enrichment that was queued or running when the removal came may have been cancelled or
+  -- failed on the hidden session: queue it again unless one is still queued or running.
+  v_requeue := v_session.enrichment_status in ('queued', 'processing')
+    and v_session.details_completed_at is not null
+    and not exists (select 1 from public.jobs
+                     where session_id = v_session.id and type = 'enrich'
+                       and status in ('queued', 'running'));
+  update public.sessions
+     set erasure_requested_at = null,
+         enrichment_status = case when v_requeue then 'queued' else enrichment_status end
+   where id = v_session.id;
+  if v_requeue then
+    insert into public.jobs(type, session_id, user_id, payload)
+    values ('enrich', v_session.id, v_session.user_id,
+            jsonb_build_object('details_revision', v_session.details_revision))
+    on conflict (session_id, type) where status in ('queued', 'running') do nothing;
+  end if;
   update public.cards set prospect_details_removed = false where id = v_session.card_id;
   return true;
 end $fn$;
@@ -1730,70 +1752,9 @@ begin
      and chat_response_count > 0;
 end $fn$;
 
--- 9. Queued enrich jobs of a session pending removal stay dormant (not claimed, not failed), so
--- a restore finds the session still queued and re-enrichable; a delete cascades them away.
-CREATE OR REPLACE FUNCTION public.claim_jobs(p_worker text, p_limit integer, p_types text[] DEFAULT NULL::text[])
- RETURNS SETOF jobs
- LANGUAGE sql
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  with candidates as materialized (
-    select id, type, session_id, run_after, payload, steps
-      from public.jobs
-     where status = 'queued'
-       and run_after <= now()
-       and (p_types is null or type = any(p_types))
-     order by run_after
-     for update skip locked
-     -- Leave room for candidates whose sessions are busy.
-     limit p_limit::bigint * 5
-  ), ready as materialized (
-    select c.id, s.details_revision,
-           coalesce(s.enrichment_last_error = 'daily_budget', false) as budget_denied,
-           -- Pre-migration jobs may have a snapshot but no revision in their payload.
-           case when s.details_revision is not null
-                 and s.enrichment_last_error is distinct from 'daily_budget'
-             then coalesce((c.payload->>'details_revision')::int,
-                           (c.steps #>> '{snapshot,session,details_revision}')::int)
-           end as job_revision
-      from candidates c
-      left join lateral (
-        select details_revision, enrichment_last_error from public.sessions
-         where id = c.session_id and c.type = 'enrich'
-           and erasure_requested_at is null
-         for no key update skip locked
-      ) s on true
-     where c.type <> 'enrich' or c.session_id is null or s.details_revision is not null
-     order by c.run_after
-     limit p_limit
-  ), transitioned as (
-    -- A budget refusal from before this migration could leave a queued job.
-    update public.jobs j
-       set status     = case when r.budget_denied then 'dead' else 'running' end,
-           locked_at  = case when r.budget_denied then null else now() end,
-           locked_by  = case when r.budget_denied then null else p_worker end,
-           attempts   = case when r.budget_denied then j.attempts
-                             when r.job_revision < r.details_revision then 1
-                             else j.attempts + 1 end,
-           updated_at = now(),
-           last_error = case when r.budget_denied then 'daily_budget'
-                             when r.job_revision < r.details_revision then null
-                             else j.last_error end,
-           steps      = case when not r.budget_denied and r.job_revision < r.details_revision
-                             then '{}'::jsonb else j.steps end,
-           payload    = case when r.details_revision is not null
-                               and not r.budget_denied
-                               and (j.payload->>'details_revision' is null or r.job_revision < r.details_revision)
-                             then j.payload || jsonb_build_object(
-                               'details_revision', greatest(r.job_revision, r.details_revision))
-                             else j.payload end
-      from ready r
-     where j.id = r.id
-    returning j.*
-  )
-  select * from transitioned where status = 'running';
-$function$;
-
+-- 9. A removal cancels the session's queued enrich jobs (prospect_remove_session) and a restore
+-- queues a fresh one (restore_prospect_removal), so claim_jobs needs no special case. The trigger
+-- below ignores a session pending removal: a job that dies for it must not mark it failed.
 CREATE OR REPLACE FUNCTION public.jobs_sync_enrichment()
  RETURNS trigger
  LANGUAGE plpgsql

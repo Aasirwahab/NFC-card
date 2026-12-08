@@ -295,31 +295,92 @@ describe('late work for a session pending removal', () => {
     }
   });
 
-  it('keeps an enrich job dormant while the removal is pending, and claimable after a restore', async () => {
-    const { sessionId, userId } = await register();
+  async function queued() {
+    const fx = await register();
     await db.query(
       `update public.sessions set details_completed_at = now(), enrichment_status = 'queued', details_revision = 1 where id = $1`,
-      [sessionId],
+      [fx.sessionId],
     );
     await db.query(
       `insert into public.jobs(type, session_id, user_id, payload) values ('enrich', $1, $2, '{"details_revision":1}')`,
-      [sessionId, userId],
+      [fx.sessionId, fx.userId],
     );
-    await pend(sessionId);
-    const claim = () =>
-      db.query<{ id: string }>(`select id from public.claim_jobs('w', 5, array['enrich'])`);
-    expect((await claim()).rows).toEqual([]);
-    const status = async () =>
-      (
-        await db.query<{ enrichment_status: string }>(
-          'select enrichment_status from public.sessions where id = $1',
-          [sessionId],
-        )
-      ).rows[0]!.enrichment_status;
-    expect(await status()).toBe('queued');
-    await restore(sessionId);
-    expect((await claim()).rows).toHaveLength(1);
-    expect(await status()).toBe('processing');
+    return fx;
+  }
+  const remove = (fx: { sessionId: string; userId: string }) =>
+    db.query(`select public.prospect_remove_session($1, $2, 'first_visit', null)`, [
+      fx.sessionId,
+      fx.userId,
+    ]);
+  const restoreNotice = async (userId: string) => {
+    const {
+      rows: [n],
+    } = await db.query<{ id: string }>(
+      `select id from public.prospect_removals where user_id = $1 and status = 'pending'`,
+      [userId],
+    );
+    await db.query('select public.restore_prospect_removal($1, $2)', [n!.id, userId]);
+  };
+  const enrichJobs = async (sessionId: string) =>
+    (
+      await db.query<{ status: string; last_error: string | null }>(
+        `select status, last_error from public.jobs where session_id = $1 and type = 'enrich' order by created_at`,
+        [sessionId],
+      )
+    ).rows;
+  const sessionStatus = async (sessionId: string) =>
+    (
+      await db.query<{ enrichment_status: string }>(
+        'select enrichment_status from public.sessions where id = $1',
+        [sessionId],
+      )
+    ).rows[0]!.enrichment_status;
+
+  it('removals cancel their queued enrich jobs, so they never crowd out real work', async () => {
+    for (let i = 0; i < 6; i++) await remove(await queued());
+    const live = await queued();
+    const claimed = await db.query<{ session_id: string }>(
+      `select session_id from public.claim_jobs('w', 1, array['enrich'])`,
+    );
+    expect(claimed.rows).toEqual([{ session_id: live.sessionId }]);
+    // queue_stats ignores the cancelled jobs: nothing claimable is left, nothing is stale.
+    const { rows } = await db.query<{ claimable: number; stale_queued: number }>(
+      `select * from public.queue_stats(array['enrich'])`,
+    );
+    expect(rows[0]).toMatchObject({ claimable: 0, stale_queued: 0 });
+  });
+
+  it('a restore queues the enrichment again and the session completes', async () => {
+    const fx = await queued();
+    await remove(fx);
+    expect(await enrichJobs(fx.sessionId)).toEqual([
+      { status: 'dead', last_error: 'removal_requested' },
+    ]);
+    await restoreNotice(fx.userId);
+    expect(await sessionStatus(fx.sessionId)).toBe('queued');
+    const claimed = await db.query(`select id from public.claim_jobs('w', 5, array['enrich'])`);
+    expect(claimed.rows.length).toBeGreaterThanOrEqual(1);
+    const done = await db.query<{ r: string }>(
+      `select public.complete_enrichment($1, '{}'::jsonb, 'pitch', 'm', 1, null) as r`,
+      [fx.sessionId],
+    );
+    expect(done.rows[0]!.r).toBe('committed');
+  });
+
+  it('a restore requeues enrichment that was running when the removal came', async () => {
+    const fx = await queued();
+    await db.query(`select id from public.claim_jobs('w', 5, array['enrich'])`);
+    expect(await sessionStatus(fx.sessionId)).toBe('processing');
+    await remove(fx);
+    // The worker finds nothing to read and gives up: the session must not be marked failed.
+    await db.query(
+      `update public.jobs set status = 'dead', last_error = 'session no longer exists' where session_id = $1`,
+      [fx.sessionId],
+    );
+    expect(await sessionStatus(fx.sessionId)).toBe('processing');
+    await restoreNotice(fx.userId);
+    expect(await sessionStatus(fx.sessionId)).toBe('queued');
+    expect((await enrichJobs(fx.sessionId)).map((j) => j.status)).toEqual(['dead', 'queued']);
   });
 
   it('chat turns and drafts write nothing for a voided or deleted session, without an error', async () => {
