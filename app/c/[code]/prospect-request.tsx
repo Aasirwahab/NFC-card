@@ -125,9 +125,7 @@ export function ProspectRequest({
       setError(
         channel === 'email'
           ? 'Please enter your email address and confirm below.'
-          : channel === 'call'
-            ? 'Please enter your phone number with country code and confirm below.'
-            : 'Please enter a UK mobile number and confirm below.',
+          : 'Please enter your phone number, including the country code, and confirm below.',
       );
       return;
     }
@@ -152,7 +150,9 @@ export function ProspectRequest({
           : caught instanceof ApiError && caught.status === 429
             ? 'Too many attempts. Please try again later.'
             : caught instanceof ApiError && caught.status === 400
-              ? 'Please check your contact details and try again.'
+              ? channel === 'email'
+                ? 'Please check your email address and try again.'
+                : 'Please check your phone number and include + and the country code.'
               : 'Could not save just now. Please try again in a moment.',
       );
     } finally {
@@ -283,17 +283,14 @@ export function ProspectRequest({
                 ))}
             </div>
             <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
-              {channel === 'email'
-                ? 'Email address'
-                : channel === 'call'
-                  ? 'Phone number, with country code'
-                  : 'UK mobile number'}
+              {channel === 'email' ? 'Email address' : 'Phone number'}
             </label>
             <input
               id="request-contact"
               className={styles.rqInput}
               type={channel === 'email' ? 'email' : 'tel'}
               autoComplete={channel === 'email' ? 'email' : 'tel'}
+              placeholder={channel === 'email' ? undefined : '+ Country code and number'}
               autoCapitalize="none"
               spellCheck={false}
               required

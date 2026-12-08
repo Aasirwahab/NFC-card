@@ -4,6 +4,12 @@ import { POST } from '@/app/api/landing/[code]/answers/request/route';
 const set = vi.hoisted(() => vi.fn());
 const jar = vi.hoisted(() => ({ requests: undefined as string | undefined }));
 const spend = vi.hoisted(() => vi.fn(async () => null));
+const rpc = vi.hoisted(() =>
+  vi.fn(async () => ({
+    data: { id: 'r1', kind: 'details', channel: 'text', best_time: null, status: 'open' },
+    error: null,
+  })),
+);
 
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/env', () => ({ env: {} }));
@@ -15,18 +21,18 @@ vi.mock('@/lib/landing/contact', () => ({
   queueContactAlert: async () => undefined,
   spendContactBucket: spend,
   prospectContactAccess: async () => ({
-    resolved: { session: { id: 's1', user_id: 'u1' }, code: 'ABCDEFGH', screenQr: false },
+    resolved: {
+      session: { id: 's1', user_id: 'u1' },
+      rep: { timezone: 'Europe/London' },
+      code: 'ABCDEFGH',
+      screenQr: false,
+    },
     cookieStore: {
       get: (k: string) =>
         k === 'prospect_requests' && jar.requests ? { value: jar.requests } : undefined,
       set,
     },
-    db: {
-      rpc: async () => ({
-        data: { id: 'r1', kind: 'call', channel: 'text', best_time: null, status: 'open' },
-        error: null,
-      }),
-    },
+    db: { rpc },
   }),
 }));
 
@@ -34,6 +40,7 @@ beforeEach(() => {
   set.mockReset();
   jar.requests = undefined;
   spend.mockClear();
+  rpc.mockClear();
 });
 
 it('scopes the requester cookie to the card path so /remove receives it too', async () => {
@@ -58,11 +65,11 @@ it('scopes the requester cookie to the card path so /remove receives it too', as
   );
 });
 
-const post = (body: unknown, contentType = 'application/json') =>
+const post = (body: unknown, contentType = 'application/json', acceptLanguage = 'en') =>
   POST(
     new Request('https://x/api/landing/ABCDEFGH/answers/request', {
       method: 'POST',
-      headers: { 'content-type': contentType },
+      headers: { 'content-type': contentType, 'accept-language': acceptLanguage },
       body: JSON.stringify(body),
     }),
     { params: Promise.resolve({ code: 'ABCDEFGH' }) },
@@ -72,6 +79,15 @@ it('does not spend the card quota on a post that fails validation', async () => 
   expect((await post({ kind: 'nonsense' })).status).toBe(400);
   expect((await post({}, 'text/plain')).status).toBe(400);
   expect(spend).not.toHaveBeenCalled();
+});
+
+it('saves the visitor’s regional number in E.164 for the selected channel', async () => {
+  const body = { kind: 'details', channel: 'whatsapp', contact: '050 123 4567', consent: true };
+  expect((await post(body, 'application/json', 'ar-AE, en;q=0.8')).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith(
+    'replace_prospect_request',
+    expect.objectContaining({ p_channel: 'whatsapp', p_contact_value: '+971501234567' }),
+  );
 });
 
 it('spends it for a valid post, and answers 429 when the quota is gone', async () => {

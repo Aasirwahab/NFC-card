@@ -29,7 +29,13 @@ export function requestConsent(first: string, channel: RequestChannel): string {
 
 const EMAIL =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
-const UK_MOBILE = /^(?:0|(?:\+|00)440?)7[1-57-9]\d{8}$/;
+const E164 = /^\+[1-9]\d{6,14}$/;
+const UK_MOBILE = /^\+447[1-57-9]\d{8}$/;
+
+/** The format persisted for message recipients, preserving the existing UK mobile ranges. */
+export function isRequestMessageNumber(value: string): boolean {
+  return value.startsWith('+44') ? UK_MOBILE.test(value) : E164.test(value);
+}
 
 /**
  * Browser-side gate only: the right kind of contact for the channel. The server
@@ -39,10 +45,8 @@ export function looksLikeRequestContact(channel: RequestChannel, value: string):
   if (/[\u0000-\u001f\u007f]/.test(value)) return false;
   const trimmed = value.trim();
   if (channel === 'email') return trimmed.length <= 254 && EMAIL.test(trimmed.toLowerCase());
-  // A call can go to any number, as the server accepts; texts stay UK-mobile only.
-  if (channel === 'call') {
-    const digits = trimmed.replace(/\D/g, '').length;
-    return /^\+?[\d ().-]+$/.test(trimmed) && digits >= 7 && digits <= 15;
-  }
-  return UK_MOBILE.test(trimmed.replace(/[\s().-]/g, ''));
+  if (channel === 'call')
+    return /^\+?[\d ().-]+$/.test(trimmed) && /^\d{7,15}$/.test(trimmed.replace(/\D/g, ''));
+  const digits = trimmed.replace(/[ ().-]/g, '').replace(/^00/, '+');
+  return E164.test(digits) || /^\d{4,15}$/.test(digits);
 }

@@ -1,8 +1,5 @@
 import { z } from 'zod';
 
-/** A UK mobile in the normalised form below: the only numbers SMS and WhatsApp links accept. */
-export const UK_MOBILE = /^\+447[1-57-9]\d{8}$/;
-
 /**
  * Any phone number of 7-15 digits (optional leading +; spaces, dashes, dots and
  * brackets allowed). 00 becomes +. A UK-shaped national number (0 plus 10 digits)
