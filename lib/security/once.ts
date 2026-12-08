@@ -104,3 +104,16 @@ export async function readMarker(key: string): Promise<string | null> {
     return null;
   }
 }
+
+/** Pings Redis with a short deadline: 'unconfigured' (local, CI), 'ok', or 'down' with the reason. */
+export async function pingRedis(
+  timeoutMs = 1_000,
+): Promise<{ status: 'ok' | 'unconfigured' } | { status: 'down'; reason: string }> {
+  if (!redis) return { status: 'unconfigured' };
+  try {
+    await withDeadline(redis.ping(), timeoutMs);
+    return { status: 'ok' };
+  } catch (error) {
+    return { status: 'down', reason: error instanceof Error ? error.message : String(error) };
+  }
+}
