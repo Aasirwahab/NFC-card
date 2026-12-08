@@ -31,6 +31,8 @@ describe('next.config security headers', () => {
     expect(h['Content-Security-Policy']).toBe(
       "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
     );
-    expect(h['Content-Security-Policy']).not.toMatch(/script-src|frame-src|connect-src|default-src/);
+    expect(h['Content-Security-Policy']).not.toMatch(
+      /script-src|frame-src|connect-src|default-src/,
+    );
   });
 });

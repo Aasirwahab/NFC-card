@@ -47,7 +47,12 @@ beforeEach(() => {
 });
 
 it('sign-in is blocked by the limiter with the generic error and never calls Supabase', async () => {
-  mocks.check.mockResolvedValueOnce({ allowed: false, degraded: false, remaining: 0, retryAfter: 9 });
+  mocks.check.mockResolvedValueOnce({
+    allowed: false,
+    degraded: false,
+    remaining: 0,
+    retryAfter: 9,
+  });
   const r = await signInAction({}, signInForm());
   expect(r.error).toBe(GENERIC);
   expect(mocks.signIn).not.toHaveBeenCalled();
@@ -60,7 +65,12 @@ it('sign-in also limits per IP and email', async () => {
 });
 
 it('sign-up is blocked by the limiter', async () => {
-  mocks.check.mockResolvedValueOnce({ allowed: false, degraded: false, remaining: 0, retryAfter: 9 });
+  mocks.check.mockResolvedValueOnce({
+    allowed: false,
+    degraded: false,
+    remaining: 0,
+    retryAfter: 9,
+  });
   const r = await signUpAction({}, signUpForm());
   expect(r.error).toBeTruthy();
   expect(mocks.signUp).not.toHaveBeenCalled();

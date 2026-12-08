@@ -65,8 +65,8 @@ export default function PrivacyPage() {
       <Section title="If you request a pilot">
         <p>
           The form on our website collects your name, work email, company and, optionally, team
-          size. We use it only to reply to your request. We keep it for {PILOT_RETENTION}, and you can ask
-          us to delete it at any time using the address above.
+          size. We use it only to reply to your request. We keep it for {PILOT_RETENTION}, and you
+          can ask us to delete it at any time using the address above.
         </p>
       </Section>
 
