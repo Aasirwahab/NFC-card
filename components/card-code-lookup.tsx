@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/field';
@@ -11,7 +11,14 @@ import { isValidCode, normaliseCode } from '@/lib/domain/codes';
  * will not read, and how a card handed over without a tap is completed later.
  * Accepts the printed form (K7M3-PQ2X), spaces and lower case.
  */
-export function CardCodeLookup({ className }: { className?: string }) {
+export function CardCodeLookup({
+  className,
+  label = 'Card code',
+}: {
+  className?: string;
+  label?: string;
+}) {
+  const id = useId();
   const router = useRouter();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -29,8 +36,8 @@ export function CardCodeLookup({ className }: { className?: string }) {
 
   return (
     <form onSubmit={open} className={className} noValidate>
-      <label htmlFor="card-code" className="text-ink text-[13px] font-semibold">
-        Card code
+      <label htmlFor={id} className="text-ink text-[13px] font-semibold">
+        {label}
       </label>
       <p className="text-ink-3 mt-0.5 text-[13px]">
         Printed on the back. Use it if a tap will not read, or to add details to a card you handed
@@ -38,7 +45,7 @@ export function CardCodeLookup({ className }: { className?: string }) {
       </p>
       <div className="mt-2 flex gap-2">
         <Input
-          id="card-code"
+          id={id}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="K7M3-PQ2X"
@@ -46,7 +53,7 @@ export function CardCodeLookup({ className }: { className?: string }) {
           autoCapitalize="characters"
           spellCheck={false}
           enterKeyHint="go"
-          className="font-mono uppercase"
+          className="min-w-0 font-mono uppercase"
         />
         <Button type="submit" className="shrink-0">
           Open

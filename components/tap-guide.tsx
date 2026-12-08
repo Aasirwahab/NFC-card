@@ -1,27 +1,28 @@
-/**
- * How tapping works on an iPhone, in four lines. There is no button and no setting:
- * an iPhone XR or newer reads the tag by itself whenever the screen is on. A web page
- * cannot read NFC on iPhone, so the tap always opens the card's link in Safari.
- */
 export function TapGuide() {
   return (
-    <div className="border-line-soft mt-4 border-t pt-4 text-left">
-      <p className="text-ink text-[13px] font-semibold">How tapping works</p>
-      <ul className="text-ink-2 mt-1.5 list-disc space-y-1 pl-5 text-[13px] leading-snug">
-        <li>
-          Hold the <strong>top edge</strong> of your iPhone against the card, screen on. No app, no
-          setting. A banner appears: tap it to open the card.
-        </li>
-        <li>
-          Signed in on this phone in <strong>Safari</strong>? Then your own tap registers the card
-          and opens its details.
-        </li>
-        <li>
-          Not reading? Scan the QR on the card with the Camera app, or type the code printed on the
-          back into the box above.
-        </li>
-        <li>A metal case, a thick case or a card lying on metal can block the tap.</li>
-      </ul>
+    <div id="tap-guide" tabIndex={-1} className="grid scroll-mt-4 gap-2">
+      <h2 className="text-ink font-semibold">Tap guide</h2>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <h3 className="text-ink font-medium">iPhone</h3>
+          <p className="text-ink-2">
+            Wake the screen and hold the top edge of your iPhone against the card. Tap the banner to
+            open the page. If you’re signed in to INSIGNAR in Safari, your own tap registers the
+            card and opens its details.
+          </p>
+        </div>
+        <div>
+          <h3 className="text-ink font-medium">Android</h3>
+          <p className="text-ink-2">
+            Unlock the phone and turn on NFC in Settings if it’s off. Hold the card to the back of
+            the phone, near the top or middle, then open the link that appears.
+          </p>
+        </div>
+      </div>
+      <p className="text-ink-2">
+        If tapping doesn’t work, move the card away from metal, remove a thick case, or scan the
+        printed QR code with the Camera app. You can also open the card using its code above.
+      </p>
     </div>
   );
 }

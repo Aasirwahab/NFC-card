@@ -11,6 +11,7 @@ import { PitchTools } from './pitch-tools';
 import { WebsiteCheck } from './website-check';
 import { prospectFonts } from '@/app/c/[code]/fonts';
 import { isUuid } from '@/lib/domain/ids';
+import signal from '../../../signal.module.css';
 
 export const metadata = { title: 'Preview', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -48,6 +49,9 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
 
   // What is on the page right now — the starting point for an edit.
   const pitchOnPage = shownPitch(resolved);
+  const awaitingApproval =
+    !session.rep_pitch && heldForReview(resolved.rep.reviewBeforeLive, session);
+  const safeNoteLive = resolved.view.state === 'failed' && !awaitingApproval;
 
   // The rep's judgement of the pitch the model wrote, if they have given one.
   const { data: rating } = session.generated_pitch
@@ -72,27 +76,61 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
 
   return (
     <div className="pb-4">
-      <Link
-        href={`/sessions/${session.id}/edit`}
-        className="text-ink-3 hover:text-ink-2 text-[13px] underline underline-offset-2"
-      >
-        ← Back to the details
-      </Link>
+      <header className={signal.captureHeader}>
+        <Link href={`/sessions/${session.id}/edit`} aria-label="Back to lead details">
+          ←
+        </Link>
+        <h1>Lead review</h1>
+      </header>
+      {session.prospect_name?.trim() ? (
+        <p className="mt-1 text-xl font-semibold wrap-anywhere">{session.prospect_name}</p>
+      ) : null}
+      {session.prospect_company ? (
+        <p className="text-ink-2 wrap-anywhere">{session.prospect_company}</p>
+      ) : null}
 
-      <h1 className="font-display text-ink mt-3 text-2xl font-bold tracking-tight">
-        What {who} sees
-      </h1>
-      <p className="text-ink-3 mt-1 text-[13px]">
-        A preview. Opening it here does not count as {who} looking.
-      </p>
+      {safeNoteLive ? (
+        <>
+          <section className={signal.reviewCard} aria-labelledby="safe-note-heading">
+            <h2 id="safe-note-heading" className="text-xl font-semibold">
+              We sent your safe note
+            </h2>
+            <p className="text-ink-2 mt-1">
+              Their page uses your standard note. You can keep it live or send an edit.
+            </p>
+          </section>
+          <section className={`${signal.tile} mt-2`} aria-labelledby="live-note-heading">
+            <h2 id="live-note-heading" className={signal.label}>
+              Live now · Safe note
+            </h2>
+            <p className="mt-2 wrap-anywhere whitespace-pre-wrap">{pitchOnPage}</p>
+          </section>
+        </>
+      ) : null}
 
       {guessedSite || noSite ? <WebsiteCheck sessionId={session.id} domain={guessedSite} /> : null}
+
+      <PitchTools
+        sessionId={session.id}
+        shownPitch={pitchOnPage}
+        edited={Boolean(session.rep_pitch)}
+        safeNoteLive={safeNoteLive}
+        unapprovedSafeNoteRevision={
+          safeNoteLive &&
+          session.enrichment_status === 'failed' &&
+          session.pitch_approved_revision !== session.details_revision
+            ? session.details_revision
+            : null
+        }
+        canRate={Boolean(session.generated_pitch)}
+        rating={rating ? { rating: rating.rating, reason: rating.reason } : null}
+      />
 
       {resolved.rep.reviewBeforeLive && !session.rep_pitch ? (
         session.enrichment_status === 'completed' || session.enrichment_status === 'failed' ? (
           <ApprovePitch
             sessionId={session.id}
-            approved={!heldForReview(true, session)}
+            approved={!awaitingApproval}
             seenRevision={session.details_revision}
             seenStatus={session.enrichment_status}
           />
@@ -103,17 +141,13 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         )
       ) : null}
 
-      <PitchTools
-        sessionId={session.id}
-        shownPitch={pitchOnPage}
-        edited={Boolean(session.rep_pitch)}
-        canRate={Boolean(session.generated_pitch)}
-        rating={rating ? { rating: rating.rating, reason: rating.reason } : null}
-      />
-
+      <h2 className="mt-6 text-lg font-semibold">
+        {awaitingApproval ? 'Preview before publishing' : `What ${who} sees`}
+      </h2>
+      <p className="text-ink-3 mt-1">Opening this preview won&rsquo;t record a view.</p>
       <div
         data-rep-preview
-        className={`${prospectFonts} border-line shadow-lifted bg-ground mt-6 overflow-hidden rounded-[28px] border`}
+        className={`${prospectFonts} border-line shadow-lifted mt-3 overflow-hidden rounded-[28px] border`}
       >
         <ProspectView resolved={resolved} preview />
       </div>

@@ -110,6 +110,15 @@ const SESSION_LIST_COLUMNS =
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
   'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
 
+export type BoardSession = SessionListItem &
+  Pick<
+    Row<'sessions'>,
+    'prospect_phone' | 'problems' | 'details_revision' | 'pitch_approved_revision'
+  > & {
+    has_rep_pitch: boolean;
+    bookings: Pick<Row<'bookings'>, 'status'>[];
+  };
+
 export type SessionFilter = {
   eventId?: string;
   /** "tapped" / "not tapped" — the dashboard's most-used split (§15.2). */
@@ -117,13 +126,22 @@ export type SessionFilter = {
   enrichmentStatus?: Row<'sessions'>['enrichment_status'];
 };
 
+export function listSessions(
+  userId: string,
+  filter: SessionFilter & { board: true },
+): Promise<BoardSession[]>;
+export function listSessions(userId: string, filter?: SessionFilter): Promise<SessionListItem[]>;
 export async function listSessions(
   userId: string,
-  filter: SessionFilter = {},
+  filter: SessionFilter & { board?: boolean } = {},
 ): Promise<SessionListItem[]> {
   let query = serviceClient()
     .from('sessions')
-    .select(SESSION_LIST_COLUMNS)
+    .select(
+      filter.board
+        ? `${SESSION_LIST_COLUMNS}, prospect_phone, problems, details_revision, pitch_approved_revision, rep_pitch, bookings(status)`
+        : SESSION_LIST_COLUMNS,
+    )
     .eq('user_id', userId)
     .eq('status', 'active')
     .is('erasure_requested_at', null)
@@ -134,7 +152,50 @@ export async function listSessions(
   if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
   if (filter.tapped === false) query = query.is('first_viewed_at', null);
 
+  if (filter.board) {
+    const rows = readMany(
+      'rep sessions read',
+      await query.returns<(Omit<BoardSession, 'has_rep_pitch'> & { rep_pitch: string | null })[]>(),
+    );
+    return rows.map(({ rep_pitch, ...row }) => ({
+      ...row,
+      has_rep_pitch: Boolean(rep_pitch?.trim()),
+    }));
+  }
   return readMany('rep sessions read', await query.returns<SessionListItem[]>());
+}
+
+export async function listEventCountSessions(userId: string, eventId?: string) {
+  const db = serviceClient();
+  const pageSize = 500;
+  const readPage = async (after?: string) => {
+    let query = db
+      .from('sessions')
+      .select(
+        'id, event_id, first_viewed_at, details_completed_at, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
+      )
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .order('id')
+      .limit(pageSize);
+    if (eventId) query = query.eq('event_id', eventId);
+    if (after) query = query.gt('id', after);
+    return readMany('rep event count sessions read', await query);
+  };
+
+  let page = await readPage();
+  const sessions = [...page];
+  while (page.length === pageSize) {
+    const lastId = page.at(-1)?.id;
+    if (!lastId) break;
+    page = await readPage(lastId);
+    sessions.push(...page);
+  }
+  return sessions.map(({ rep_pitch, ...session }) => ({
+    ...session,
+    has_rep_pitch: Boolean(rep_pitch?.trim()),
+  }));
 }
 
 /**
@@ -214,8 +275,8 @@ export type FollowupItem = {
  * sessions first and the drafts second, which is a second round trip to the
  * database on the Today page.
  */
-export async function listFollowups(userId: string): Promise<FollowupItem[]> {
-  const result = await serviceClient()
+export async function listFollowups(userId: string, eventId?: string): Promise<FollowupItem[]> {
+  const query = serviceClient()
     .from('followup_drafts')
     .select(
       'session_id, channel, draft_text, sessions!inner(prospect_name, prospect_company, linkedin_url, prospect_email, event_sequence_number, colour_tag)',
@@ -227,7 +288,8 @@ export async function listFollowups(userId: string): Promise<FollowupItem[]> {
     .is('sent_at', null)
     .order('generated_at', { ascending: true });
 
-  return readMany('rep follow-ups read', result).flatMap((d) => {
+  if (eventId) query.eq('sessions.event_id', eventId);
+  return readMany('rep follow-ups read', await query).flatMap((d) => {
     const s = d.sessions;
     if (!s) return [];
     return [
@@ -254,29 +316,29 @@ export type SetupProgress = {
   tapTested: boolean;
 };
 
-/** What the rep has done to get ready: drives the first-run checklist on Today. */
-export async function getSetupProgress(userId: string): Promise<SetupProgress> {
+/** What the rep has done to get ready: drives the first-run checklist. */
+export async function getSetupProgress(
+  userId: string,
+  loadedProfile?: Pick<Row<'profiles'>, 'photo_url' | 'booking_url' | 'pitch_hook'> | null,
+): Promise<SetupProgress> {
   const db = serviceClient();
-  const [profileResult, businessResult, playbook, tapped] = await Promise.all([
-    db.from('profiles').select('photo_url, booking_url').eq('id', userId).maybeSingle(),
-    db.from('business_profiles').select('services').eq('user_id', userId).maybeSingle(),
-    db.from('playbook_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId),
-    // Their own tap on a card registers it under their name (a prospect's tap is 'prospect_tap').
-    db
-      .from('sessions')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', userId)
-      .neq('registered_by', 'prospect_tap'),
+  const [profile, businessResult, playbook, tapped] = await Promise.all([
+    loadedProfile === undefined ? getProfile(userId) : loadedProfile,
+    db.from('business_profiles').select('tagline, services').eq('user_id', userId).maybeSingle(),
+    db.from('playbook_entries').select('id').eq('user_id', userId).limit(1),
+    // A registration can come from a physical card or a scanned Phone Card QR.
+    db.from('sessions').select('id').eq('user_id', userId).limit(1),
   ]);
-  const profile = readOne('rep setup profile read', profileResult);
   const business = readOne('rep setup business read', businessResult);
-  readOne('rep setup playbook count', playbook);
-  readOne('rep setup tap count', tapped);
   return {
-    photo: Boolean(profile?.photo_url),
-    business: Boolean(business && business.services.length > 0),
+    photo: Boolean(profile?.photo_url?.trim()),
+    business: Boolean(
+      business?.tagline?.trim() ||
+      business?.services.some((service) => service.trim()) ||
+      profile?.pitch_hook?.trim(),
+    ),
     booking: Boolean(parseBookingUrl(profile?.booking_url)),
-    playbook: (playbook.count ?? 0) > 0,
-    tapTested: (tapped.count ?? 0) > 0,
+    playbook: readMany('rep setup playbook read', playbook).length > 0,
+    tapTested: readMany('rep setup tap read', tapped).length > 0,
   };
 }

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
 import { apiSend } from '@/lib/http/client';
 import type { Niche } from '@/lib/db/rep';
+import styles from '../../signal.module.css';
 
 /**
  * Creating an event, including its niches and quick-select problem sets.
@@ -74,50 +75,55 @@ export function EventForm() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <Field label="Event name" htmlFor="name">
+    <form
+      className={styles.signalScreen}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!saving) void save();
+      }}
+    >
+      <Field label="Event name" hint="Shown to the people you meet." htmlFor="name">
         <Input
           id="name"
+          required
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Plant Hire Expo"
         />
       </Field>
 
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Date" htmlFor="date">
-          <Input
-            id="date"
-            type="date"
-            required
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </Field>
-        <Field label="Location" htmlFor="location">
-          <Input
-            id="location"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            placeholder="NEC Birmingham"
-          />
-        </Field>
-        <Field
-          label="Cards you aim to hand out (optional)"
-          hint="A goal, not a limit. Give out more or fewer."
-          htmlFor="target"
-        >
-          <Input
-            id="target"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-            placeholder="20"
-          />
-        </Field>
-      </div>
+      <Field label="Date" htmlFor="date">
+        <Input
+          id="date"
+          type="date"
+          required
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+        />
+      </Field>
+      <Field label="Location" htmlFor="location">
+        <Input
+          id="location"
+          value={location}
+          onChange={(e) => setLocation(e.target.value)}
+          placeholder="NEC Birmingham"
+        />
+      </Field>
+      <Field
+        label="Cards you aim to hand out (optional)"
+        hint="A goal, not a limit. Give out more or fewer."
+        htmlFor="target"
+      >
+        <Input
+          id="target"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          placeholder="20"
+        />
+      </Field>
 
       <div className="border-line-soft border-t pt-4">
         <h2 className="text-ink-2 text-sm font-medium">Niches and the problems they raise</h2>
@@ -141,7 +147,7 @@ export function EventForm() {
                   <button
                     type="button"
                     onClick={() => setNiches((c) => c.filter((_, i) => i !== nicheIndex))}
-                    className="text-ink-3 hover:text-crit shrink-0 p-2"
+                    className="text-ink-3 hover:text-crit grid min-w-12 shrink-0 place-items-center"
                     aria-label={`Remove niche ${nicheIndex + 1}`}
                   >
                     <X className="h-4 w-4" />
@@ -157,7 +163,7 @@ export function EventForm() {
                       value={problem}
                       onChange={(e) => updateProblem(nicheIndex, problemIndex, e.target.value)}
                       placeholder="A problem they actually describe"
-                      className="h-10 text-[15px]"
+                      className="h-12"
                       aria-label={`Problem ${problemIndex + 1} for niche ${nicheIndex + 1}`}
                     />
                   </div>
@@ -192,9 +198,9 @@ export function EventForm() {
         </p>
       ) : null}
 
-      <Button size="block" onClick={save} disabled={saving || name.trim() === '' || date === ''}>
+      <Button type="submit" size="block" disabled={saving || name.trim() === '' || date === ''}>
         {saving ? 'Creating…' : 'Create event'}
       </Button>
-    </div>
+    </form>
   );
 }

@@ -79,6 +79,8 @@ export async function savePitchVoiceAction(
   }
 
   revalidatePath('/settings');
+  revalidatePath('/settings/privacy');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -150,6 +152,8 @@ export async function saveProfileAction(
   if (error) return { error: 'Could not save your profile.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -169,6 +173,8 @@ export async function saveBusinessAction(
   if (error) return { error: 'Could not save your business profile.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -216,6 +222,7 @@ export async function saveKnowledgeAction(
       };
     }
     revalidatePath('/settings');
+    revalidatePath('/settings/portfolio');
     return { saved: true };
   }
 
@@ -236,6 +243,7 @@ export async function saveKnowledgeAction(
   if (error) return { error: 'Could not save that.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -255,6 +263,7 @@ export async function dismissUnansweredAction(
   if (error || !data) return { error: 'Could not dismiss that question. Try refreshing.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -311,6 +320,7 @@ export async function savePlaybookAction(
   if (error) return { error: 'Could not save that.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -324,6 +334,7 @@ export async function deletePlaybookAction(formData: FormData): Promise<void> {
     .eq('id', id.data)
     .eq('user_id', rep.userId);
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
 }
 
 /** Each rep owns the optional form shown on their prospect note page. */
@@ -348,5 +359,6 @@ export async function saveContactFormAction(
   if (error) return { error: 'Could not save your contact form.' };
   if (!data?.length) return { error: 'Save your name first, then set your contact form.' };
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
   return { saved: true };
 }

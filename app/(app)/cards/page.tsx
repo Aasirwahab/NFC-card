@@ -1,47 +1,64 @@
-import { BackLink } from '@/components/back-link';
 import { readMany } from '@/lib/db/read';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
+import { SetupHeading } from '../settings/setup-elements';
+import styles from '../signal.module.css';
 import { CardsOverview } from './cards-overview';
 
-export const metadata = { title: 'Cards' };
+export const metadata = { title: 'NFC cards' };
 export const dynamic = 'force-dynamic';
 
-/**
- * The rep's cards (operating model v2). We issue batches to a rep's account with
- * `npm run cards:issue`; the rep sees what they hold and can open a card by code.
- */
+async function listPhysicalCards(db: ReturnType<typeof serviceClient>, userId: string) {
+  const pageSize = 1000;
+  const page = async (offset: number) =>
+    readMany(
+      'rep cards read',
+      await db
+        .from('cards')
+        .select('code, status, verified_at, sessions!sessions_card_id_fkey(id, prospect_name)')
+        .eq('user_id', userId)
+        .is('screen_issued_at', null)
+        .eq('sessions.user_id', userId)
+        .eq('sessions.status', 'active')
+        .is('sessions.erasure_requested_at', null)
+        .order('code')
+        .range(offset, offset + pageSize - 1),
+    );
+
+  const cards = await page(0);
+  for (let size = cards.length; size === pageSize;) {
+    const next = await page(cards.length);
+    cards.push(...next);
+    size = next.length;
+  }
+  return cards;
+}
+
 export default async function CardsPage() {
   const rep = await requireRep();
   const db = serviceClient();
 
-  const [batchResult, cardResult] = await Promise.all([
+  const [batchResult, cards] = await Promise.all([
     db
       .from('card_batches')
       .select('id, label, size, created_at')
       .eq('user_id', rep.userId)
       .order('created_at', { ascending: false }),
-    db
-      .from('cards')
-      .select('status, verified_at')
-      .eq('user_id', rep.userId)
-      .is('screen_issued_at', null),
+    listPhysicalCards(db, rep.userId),
   ]);
-  const batches = readMany('rep card batches read', batchResult);
-  const cards = readMany('rep cards read', cardResult);
-  const count = (status: string) => cards.filter((c) => c.status === status).length;
 
   return (
-    <div>
-      <BackLink href="/dashboard">Today</BackLink>
-      <div className="mt-3">
-        <CardsOverview
-          batches={batches}
-          inStock={cards.filter((c) => c.status === 'available' && c.verified_at).length}
-          handedOut={count('assigned')}
-          lost={count('voided')}
-        />
-      </div>
+    <div className={styles.signalScreen}>
+      <SetupHeading>NFC cards</SetupHeading>
+      <CardsOverview
+        batches={readMany('rep card batches read', batchResult)}
+        cards={cards.map(({ code, status, verified_at, sessions }) => ({
+          code,
+          status,
+          verified: Boolean(verified_at),
+          session: sessions[0] ?? null,
+        }))}
+      />
     </div>
   );
 }
