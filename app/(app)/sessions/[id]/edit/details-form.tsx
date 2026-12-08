@@ -934,7 +934,7 @@ export function DetailsForm({
                       if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field));
                     }}
-                    className="border-accent bg-accent h-10 rounded-lg border px-3 text-[13px] font-medium text-white"
+                    className="border-accent bg-accent h-11 rounded-lg border px-3 text-[13px] font-medium text-white"
                   >
                     {c.from === 'linkedin' ? 'Use LinkedIn’s' : 'Use the card’s'}
                   </button>
@@ -944,7 +944,7 @@ export function DetailsForm({
                     onClick={() =>
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field))
                     }
-                    className="border-line bg-surface text-ink h-10 rounded-lg border px-3 text-[13px] font-medium"
+                    className="border-field-line bg-surface text-ink h-11 rounded-lg border px-3 text-[13px] font-medium"
                   >
                     Keep mine
                   </button>
@@ -1322,7 +1322,7 @@ function EventPicker({
         value={eventId}
         disabled={busy}
         onChange={(e) => void change(e.target.value)}
-        className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 mt-1 h-11 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
+        className="border-field-line bg-surface text-ink focus:border-accent focus:ring-accent/20 mt-1 h-11 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
       >
         {events.map((event) => (
           <option key={event.id} value={event.id}>
