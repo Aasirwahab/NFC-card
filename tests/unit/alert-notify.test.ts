@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   send: vi.fn(),
   claim: vi.fn(),
+  release: vi.fn(),
   configured: true,
   env: { STAFF_EMAILS: ['a@x.test', 'b@x.test'] as string[] },
 }));
@@ -12,7 +13,7 @@ vi.mock('@/lib/email/mailer', () => ({
   emailConfigured: () => m.configured,
   sendEmail: m.send,
 }));
-vi.mock('@/lib/security/once', () => ({ claimOnce: m.claim }));
+vi.mock('@/lib/security/once', () => ({ claimOnce: m.claim, releaseOnce: m.release }));
 
 import { notifyStaff } from '@/lib/alert-notify';
 
@@ -81,5 +82,33 @@ describe('notifyStaff', () => {
     vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
     m.send.mockRejectedValue(new Error('resend down'));
     await expect(notifyStaff('queue_stalled', {})).resolves.toBe('skipped');
+  });
+
+  it('releases the hourly claim and the memory guard when the send fails, so the next alert retries', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T10:00:00Z'));
+    m.send.mockRejectedValueOnce(new Error('resend down'));
+    expect(await notifyStaff('job_dead', {})).toBe('skipped');
+    expect(m.release).toHaveBeenCalledWith('alert-email:job_dead');
+    vi.setSystemTime(new Date('2026-12-13T10:01:00Z'));
+    expect(await notifyStaff('job_dead', {})).toBe('sent');
+  });
+
+  it('names every limit that failed, including ones that arrived while throttled', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
+    m.claim.mockResolvedValue(true);
+    // A throttled-by-memory call first would hide it; send the first, throttle the second.
+    expect(await notifyStaff('redis_degraded', { limit: 'chat', reason: 'redis_error' })).toBe(
+      'sent',
+    );
+    expect(m.send.mock.calls[0]![0].text).toContain('"limits": [\n    "chat"\n  ]');
+    vi.setSystemTime(new Date('2026-12-14T10:10:00Z'));
+    expect(await notifyStaff('redis_degraded', { limit: 'landingEmail' })).toBe('throttled');
+    vi.setSystemTime(new Date('2026-12-14T11:10:00Z'));
+    expect(await notifyStaff('redis_degraded', { limit: 'chat' })).toBe('sent');
+    const text = m.send.mock.calls.at(-1)![0].text as string;
+    expect(text).toContain('landingEmail');
+    expect(text).toContain('chat');
   });
 });

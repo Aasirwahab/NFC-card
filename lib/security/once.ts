@@ -15,6 +15,17 @@ const redis =
     ? new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
     : null;
 
+/** A Redis call that has not answered in this long is treated as an outage. */
+const REDIS_DEADLINE_MS = 1_500;
+
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`redis did not answer in ${ms}ms`)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Returns true if the caller is the first to claim `key` within `seconds`.
  *
@@ -31,12 +42,15 @@ const redis =
 export async function claimOnce(
   key: string,
   seconds: number,
-  options: { failClosed?: boolean } = {},
+  options: { failClosed?: boolean; timeoutMs?: number } = {},
 ): Promise<boolean> {
   if (!redis) return !(options.failClosed && env.VERCEL_ENV === 'production');
 
   try {
-    const result = await redis.set(`taplead:once:${key}`, '1', { nx: true, ex: seconds });
+    const result = await withDeadline(
+      redis.set(`taplead:once:${key}`, '1', { nx: true, ex: seconds }),
+      options.timeoutMs ?? REDIS_DEADLINE_MS,
+    );
     return result === 'OK';
   } catch (error) {
     console.error(
@@ -47,5 +61,46 @@ export async function claimOnce(
       }),
     );
     return !options.failClosed;
+  }
+}
+
+/** Gives a claim back (best effort), e.g. after the work it guarded failed, so a retry can win it. */
+export async function releaseOnce(key: string): Promise<void> {
+  if (!redis) return;
+  try {
+    await withDeadline(redis.del(`taplead:once:${key}`), REDIS_DEADLINE_MS);
+  } catch {
+    // The claim expires on its own.
+  }
+}
+
+/** Records "this succeeded now" under `key` for `seconds`. Best effort: never throws. */
+export async function setMarker(key: string, seconds: number): Promise<void> {
+  if (!redis) return;
+  try {
+    await withDeadline(
+      redis.set(`taplead:marker:${key}`, new Date().toISOString(), { ex: seconds }),
+      REDIS_DEADLINE_MS,
+    );
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'marker_unavailable',
+        key,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+}
+
+/** When `key` was last marked (ISO string), or null if never, expired or Redis is unusable. */
+export async function readMarker(key: string): Promise<string | null> {
+  if (!redis) return null;
+  try {
+    return (
+      (await withDeadline(redis.get<string>(`taplead:marker:${key}`), REDIS_DEADLINE_MS)) ?? null
+    );
+  } catch {
+    return null;
   }
 }

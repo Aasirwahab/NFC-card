@@ -145,3 +145,19 @@ describe('a limiter that RESOLVES with reason timeout is an outage too', () => {
     expect(results.map((r) => r.allowed)).toEqual([true, true, true, false]);
   });
 });
+
+describe('claimOnce with a Redis that never answers', () => {
+  it('gives up after about 1.5s: fail-open by default, fail-closed when asked', async () => {
+    vi.useFakeTimers();
+    try {
+      state.set.mockReturnValue(new Promise(() => {}));
+      const open = claimOnce('hang-open', 60);
+      const closed = claimOnce('hang-closed', 60, { failClosed: true });
+      await vi.advanceTimersByTimeAsync(1_600);
+      expect(await open).toBe(true);
+      expect(await closed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
