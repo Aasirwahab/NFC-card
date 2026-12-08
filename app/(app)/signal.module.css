@@ -150,6 +150,11 @@
   color: var(--signal-ground);
 }
 
+.shell :is(button, a):global(.bg-surface.border-line):not(:global([data-rep-preview]) *) {
+  background: var(--signal-ground);
+  border-color: var(--signal-field);
+}
+
 .shell
   :is(:global(.text-\[10px\]), :global(.text-\[11px\]), :global(.text-\[12px\])):not(
     :global([data-rep-preview]) *
@@ -219,7 +224,7 @@
   opacity: 0.65;
 }
 
-.newLead {
+.dialog {
   position: fixed;
   inset: 0;
   width: min(calc(100% - 2rem), 25rem);
@@ -232,7 +237,7 @@
   color: var(--signal-ink);
 }
 
-.newLead::backdrop {
+.dialog::backdrop {
   background: rgb(0 0 0 / 65%);
 }
 

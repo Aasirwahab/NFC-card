@@ -33,7 +33,7 @@ export function RepNav() {
             <Plus size={20} aria-hidden="true" /> New lead
           </button>
           <ShowQr label="My QR" variant="secondary" />
-          <dialog ref={dialog} aria-labelledby={heading} className={styles.newLead}>
+          <dialog ref={dialog} aria-labelledby={heading} className={styles.dialog}>
             <h2 id={heading} className="text-xl font-semibold">
               New lead
             </h2>

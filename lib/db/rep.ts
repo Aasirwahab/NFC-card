@@ -315,19 +315,19 @@ export type SetupProgress = {
 };
 
 /** What the rep has done to get ready: drives the first-run checklist. */
-export async function getSetupProgress(userId: string): Promise<SetupProgress> {
+export async function getSetupProgress(
+  userId: string,
+  loadedProfile?: Pick<Row<'profiles'>, 'photo_url' | 'booking_url' | 'pitch_hook'> | null,
+): Promise<SetupProgress> {
   const db = serviceClient();
-  const [profileResult, businessResult, playbook, tapped] = await Promise.all([
-    db.from('profiles').select('photo_url, booking_url, pitch_hook').eq('id', userId).maybeSingle(),
+  const [profile, businessResult, playbook, tapped] = await Promise.all([
+    loadedProfile === undefined ? getProfile(userId) : loadedProfile,
     db.from('business_profiles').select('tagline, services').eq('user_id', userId).maybeSingle(),
-    db.from('playbook_entries').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+    db.from('playbook_entries').select('id').eq('user_id', userId).limit(1),
     // A registration can come from a physical card or a scanned Phone Card QR.
-    db.from('sessions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
+    db.from('sessions').select('id').eq('user_id', userId).limit(1),
   ]);
-  const profile = readOne('rep setup profile read', profileResult);
   const business = readOne('rep setup business read', businessResult);
-  readOne('rep setup playbook count', playbook);
-  readOne('rep setup tap count', tapped);
   return {
     photo: Boolean(profile?.photo_url?.trim()),
     business: Boolean(
@@ -336,7 +336,7 @@ export async function getSetupProgress(userId: string): Promise<SetupProgress> {
       profile?.pitch_hook?.trim(),
     ),
     booking: Boolean(parseBookingUrl(profile?.booking_url)),
-    playbook: (playbook.count ?? 0) > 0,
-    tapTested: (tapped.count ?? 0) > 0,
+    playbook: readMany('rep setup playbook read', playbook).length > 0,
+    tapTested: readMany('rep setup tap read', tapped).length > 0,
   };
 }

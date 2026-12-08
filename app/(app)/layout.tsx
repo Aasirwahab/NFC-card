@@ -8,6 +8,7 @@ import { getRep, requireRep } from '@/lib/db/server';
 import { env } from '@/lib/env';
 import { readRepTheme } from './settings/setup-elements';
 import { RepNav } from './rep-nav';
+import { RepThemeShell } from './rep-theme-shell';
 import styles from './signal.module.css';
 
 const geist = Geist({ subsets: ['latin'], variable: '--signal-geist', display: 'swap' });
@@ -42,9 +43,8 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
   const theme = await readRepTheme();
 
   return (
-    <div
-      data-rep-shell
-      data-theme={theme}
+    <RepThemeShell
+      initialTheme={theme}
       className={`${styles.shell} ${geist.variable} ${mono.variable} ${numbers.variable}`}
     >
       <TimezoneSync />
@@ -55,6 +55,6 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
       ) : null}
       <main className={styles.main}>{children}</main>
       <RepNav />
-    </div>
+    </RepThemeShell>
   );
 }

@@ -30,6 +30,10 @@ vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => null }));
 vi.mock('@/lib/db/card-leads', () => ({ listCardLeads }));
 vi.mock('@/lib/db/results', () => ({ resultsForEvent }));
 vi.mock('@/lib/ops/audit', () => ({ audit: async () => undefined }));
+vi.mock('@/lib/db/bookings', () => ({ listUpcomingBookings: async () => [] }));
+vi.mock('@/lib/db/removals', () => ({ listProspectRemovals: async () => [] }));
+vi.mock('@/lib/db/requests', () => ({ listProspectRequests: async () => [] }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 
 const failed = { data: null, error: { message: 'database unavailable' } };
 const empty = { data: null, count: 0, error: null };
@@ -48,7 +52,7 @@ function builder(result: { data: unknown; error: { message: string } | null }) {
     'limit',
     'returns',
   ]) {
-    chain[method] = () => chain;
+    chain[method] = vi.fn(() => chain);
   }
   chain.maybeSingle = () => Promise.resolve(result);
   chain.throwOnError = async () => {
@@ -149,6 +153,51 @@ describe('rep reads', () => {
     },
   );
 
+  it.each([
+    { tagline: ' ', services: [' '], pitch: ' ', business: false },
+    { tagline: ' Service studio ', services: [' '], pitch: ' ', business: true },
+    { tagline: ' ', services: [' Consulting '], pitch: ' ', business: true },
+    { tagline: ' ', services: [' '], pitch: ' Ask me about setup ', business: true },
+  ])('derives setup progress from trimmed profile and business fields ($#)', async (input) => {
+    const profile = { photo_url: ' ', booking_url: 'invalid', pitch_hook: input.pitch };
+    from.mockImplementation((table) =>
+      table === 'business_profiles'
+        ? builder({ data: { tagline: input.tagline, services: input.services }, error: null })
+        : builder(empty),
+    );
+    await expect(getSetupProgress('rep', profile)).resolves.toEqual({
+      photo: false,
+      business: input.business,
+      booking: false,
+      playbook: false,
+      tapTested: false,
+    });
+    expect(from).not.toHaveBeenCalledWith('profiles');
+  });
+
+  it.each([{ id: 'physical-session' }, { id: 'phone-qr-session' }])(
+    'treats $id as a tap test without filtering by card type',
+    async (registration) => {
+      const playbook = builder({ data: [{ id: 'entry' }], error: null });
+      const sessions = builder({ data: [registration], error: null });
+      from.mockImplementation((table) =>
+        table === 'playbook_entries' ? playbook : table === 'sessions' ? sessions : builder(empty),
+      );
+      await expect(
+        getSetupProgress('rep', {
+          photo_url: ' https://example.test/photo ',
+          booking_url: ' https://cal.com/rep/intro ',
+          pitch_hook: null,
+        }),
+      ).resolves.toMatchObject({ playbook: true, tapTested: true, photo: true, booking: true });
+      for (const query of [playbook, sessions]) {
+        expect(query.select).toHaveBeenCalledWith('id');
+        expect(query.eq).toHaveBeenCalledExactlyOnceWith('user_id', 'rep');
+        expect(query.limit).toHaveBeenCalledWith(1);
+      }
+    },
+  );
+
   /** Walks a React element tree: text nodes, and a `panel:<label>` for each PanelError. */
   function collect(node: unknown, out: string[] = []): string[] {
     if (typeof node === 'string') out.push(node);
@@ -168,6 +217,58 @@ describe('rep reads', () => {
   const renderDashboard = () =>
     DashboardPage({ searchParams: Promise.resolve({}), params: Promise.resolve({}) });
 
+  it('shows the first-lead checklist using the profile already loaded for the board', async () => {
+    expect(renderToStaticMarkup(await renderDashboard())).toContain(
+      'Three steps to your first lead',
+    );
+    expect(from.mock.calls.filter(([table]) => table === 'profiles')).toHaveLength(1);
+    expect(from).toHaveBeenCalledWith('business_profiles');
+  });
+
+  it('shows the event empty state when an active lead exists on another event', async () => {
+    const board = builder(empty);
+    const elsewhere = builder({ data: [{ id: 'another-lead' }], error: null });
+    const sessionQueries = [board, elsewhere];
+    from.mockImplementation((table) =>
+      table === 'sessions' ? sessionQueries.shift() : builder(empty),
+    );
+    const event = 'd0593ee1-abce-40b2-98df-5a789d1dc5d8';
+    const html = renderToStaticMarkup(
+      await DashboardPage({
+        searchParams: Promise.resolve({ event }),
+        params: Promise.resolve({}),
+      }),
+    );
+    expect(html).toContain('No leads for this event yet.');
+    expect(html).not.toContain('Three steps to your first lead');
+    expect(from).not.toHaveBeenCalledWith('business_profiles');
+    expect(board.eq).toHaveBeenCalledWith('event_id', event);
+    expect(elsewhere.select).toHaveBeenCalledWith('id');
+    expect(elsewhere.limit).toHaveBeenCalledWith(1);
+    expect(elsewhere.eq).toHaveBeenCalledWith('status', 'active');
+    expect(elsewhere.is).toHaveBeenCalledWith('erasure_requested_at', null);
+  });
+
+  it.each([
+    ['invalid', true],
+    ['https://cal.com/rep/intro', false],
+  ] as const)(
+    'takes the booking warning from the board profile when its booking URL is %s',
+    async (booking_url, warning) => {
+      // Shared details count as leads even when there are no physical or QR sessions.
+      listCardLeads.mockResolvedValue([{ id: 'shared-lead' }]);
+      from.mockImplementation((table) =>
+        table === 'profiles' ? builder({ data: { booking_url }, error: null }) : builder(empty),
+      );
+      const html = renderToStaticMarkup(await renderDashboard());
+      expect(html).not.toContain('Three steps to your first lead');
+      expect(html.includes('Add a booking link before you hand out cards')).toBe(warning);
+      expect(from).not.toHaveBeenCalledWith('business_profiles');
+      expect(from).not.toHaveBeenCalledWith('playbook_entries');
+      expect(from.mock.calls.filter(([table]) => table === 'sessions')).toHaveLength(1);
+    },
+  );
+
   it.each(['sessions', 'profiles', 'business_profiles', 'playbook_entries'])(
     'lets the dashboard error boundary handle a failed core %s read',
     async (table) => {
@@ -183,6 +284,7 @@ describe('rep reads', () => {
     const found = collect(tree);
     expect(found).toContain('panel:Shared details');
     expect(found).not.toContain('All caught up.');
+    expect(from).not.toHaveBeenCalledWith('business_profiles');
     expect(log).toHaveBeenCalledWith(expect.stringContaining('dashboard_panel_failed'));
     log.mockRestore();
   });
@@ -194,6 +296,35 @@ describe('rep reads', () => {
       await expect(CardsPage()).rejects.toThrow('database unavailable');
     },
   );
+
+  it('reads physical cards past the page boundary and excludes erased leads on every page', async () => {
+    const fullPage = Array.from({ length: 1000 }, (_, index) => ({
+      code: `CARD${String(index).padStart(4, '0')}`,
+      status: 'available',
+      verified_at: null,
+      sessions: [],
+    }));
+    const head = builder({ data: fullPage, error: null });
+    // The embedded filter omits the lead but keeps its assigned card.
+    const tail = builder({
+      data: [{ code: 'TAILCARD', status: 'assigned', verified_at: 'verified', sessions: [] }],
+      error: null,
+    });
+    const pages = [head, tail];
+    from.mockImplementation((table) => (table === 'cards' ? pages.shift() : builder(empty)));
+
+    const html = renderToStaticMarkup(await CardsPage());
+    expect(html).toContain('CARD-0000');
+    expect(html).toContain('TAIL-CARD');
+    expect(html).toContain('Lead unavailable');
+    expect(head.range).toHaveBeenCalledWith(0, 999);
+    expect(tail.range).toHaveBeenCalledWith(1000, 1999);
+    for (const page of [head, tail]) {
+      expect(page.eq).toHaveBeenCalledWith('user_id', 'rep');
+      expect(page.is).toHaveBeenCalledWith('screen_issued_at', null);
+      expect(page.is).toHaveBeenCalledWith('sessions.erasure_requested_at', null);
+    }
+  });
 });
 
 describe('staff tap verification', () => {

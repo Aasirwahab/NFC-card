@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CardCodeLookup } from '@/components/card-code-lookup';
@@ -22,8 +22,17 @@ type Card = {
 
 export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Card[] }) {
   const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submitting = useRef(false);
+  const focusAfterSubmit = useRef<HTMLAnchorElement | null>(null);
+  const dialogId = useId();
   const [search, setSearch] = useState('');
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    card: Card;
+    trigger: HTMLButtonElement;
+    link: HTMLAnchorElement | null;
+  } | null>(null);
   const [disabledCards, setDisabledCards] = useState<string[]>([]);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const current = cards.map((card) =>
@@ -32,17 +41,28 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
   const query = normaliseCode(search);
   const matches = current.filter(({ code }) => code.includes(query));
 
-  async function markLost(card: Card) {
-    const code = printedCode(card.code);
-    const name = card.session?.prospect_name?.trim();
-    const outcome = 'Taps will show your public profile only.';
-    if (
-      !window.confirm(`Mark card ${code}${name ? `, given to ${name},` : ''} as lost? ${outcome}`)
-    ) {
-      return;
+  useEffect(() => {
+    if (confirmation) {
+      if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    } else {
+      focusAfterSubmit.current?.focus();
+      focusAfterSubmit.current = null;
     }
+  }, [confirmation]);
 
-    setBusy(card.code);
+  function cancelMarkLost() {
+    if (submitting.current) return;
+    dialog.current?.close();
+    confirmation?.trigger.focus();
+    setConfirmation(null);
+  }
+
+  async function markLost() {
+    if (!confirmation || submitting.current || !dialog.current?.open) return;
+    submitting.current = true;
+    const { card, link } = confirmation;
+    const code = printedCode(card.code);
+    setBusy(true);
     setMessage(null);
     try {
       if (card.session) {
@@ -55,17 +75,22 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
         ok: true,
         text: `Card ${code} disabled — taps will show your public profile only.`,
       });
-      router.refresh();
     } catch {
       setMessage({
         ok: false,
         text: `Could not mark card ${code} lost. Check its updated status and try again.`,
       });
-      router.refresh();
     } finally {
-      setBusy(null);
+      dialog.current?.close();
+      focusAfterSubmit.current = link;
+      setConfirmation(null);
+      setBusy(false);
+      submitting.current = false;
     }
+    router.refresh();
   }
+
+  const confirmedName = confirmation?.card.session?.prospect_name?.trim();
 
   return (
     <>
@@ -108,7 +133,8 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
           <p>No cards have been issued to you yet.</p>
         )}
         <div role="status" className={message ? (message.ok ? 'text-ok' : 'text-crit') : 'sr-only'}>
-          {message?.text ?? (query ? `${matches.length} cards found.` : null)}
+          {message?.text ??
+            (query ? `${matches.length} ${matches.length === 1 ? 'card' : 'cards'} found.` : null)}
         </div>
         {query && matches.length === 0 ? <p>No cards match this code.</p> : null}
         <ul className="grid gap-2">
@@ -118,10 +144,11 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
             const assigned = card.status === 'assigned';
             const name = card.session?.prospect_name?.trim();
             const leadUnavailable = assigned && !card.session;
+            const unavailableId = `${dialogId}-unavailable-${card.code}`;
             return (
               <li
                 key={card.code}
-                className={`${styles.tile} flex flex-wrap items-center justify-between gap-x-4`}
+                className={`${styles.tile} flex flex-wrap items-center justify-between gap-x-4 gap-y-2`}
               >
                 <div className="min-w-0">
                   <Link
@@ -142,17 +169,28 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                           ? 'In stock'
                           : 'Awaiting verification'}
                   </p>
-                  {leadUnavailable ? <p className="text-ink-2">Lead unavailable</p> : null}
+                  {leadUnavailable ? (
+                    <p id={unavailableId} className="text-ink-2">
+                      Lead unavailable
+                    </p>
+                  ) : null}
                 </div>
                 {!lost ? (
                   <Button
                     type="button"
                     variant="secondary"
-                    aria-label={busy === card.code ? undefined : `Mark lost: card ${code}`}
-                    disabled={busy !== null || leadUnavailable}
-                    onClick={() => void markLost(card)}
+                    aria-label={`Mark lost: card ${code}`}
+                    aria-describedby={leadUnavailable ? unavailableId : undefined}
+                    disabled={busy || leadUnavailable}
+                    onClick={({ currentTarget: trigger }) =>
+                      setConfirmation({
+                        card,
+                        trigger,
+                        link: trigger.closest('li')?.querySelector('a') ?? null,
+                      })
+                    }
                   >
-                    {busy === card.code ? 'Saving…' : 'Mark lost'}
+                    Mark lost
                   </Button>
                 ) : null}
               </li>
@@ -160,6 +198,47 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
           })}
         </ul>
       </section>
+
+      {confirmation ? (
+        <dialog
+          ref={dialog}
+          aria-labelledby={`${dialogId}-title`}
+          aria-describedby={`${dialogId}-description`}
+          className={styles.dialog}
+          onCancel={(event) => {
+            event.preventDefault();
+            cancelMarkLost();
+          }}
+        >
+          <h2 id={`${dialogId}-title`} className="text-xl font-semibold">
+            Mark card {printedCode(confirmation.card.code)}
+            {confirmedName ? `, given to ${confirmedName},` : ''} as lost?
+          </h2>
+          <p id={`${dialogId}-description`} className="my-3">
+            Taps will show your public profile only.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-12"
+              disabled={busy}
+              onClick={cancelMarkLost}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              className="min-h-12"
+              disabled={busy}
+              onClick={markLost}
+            >
+              {busy ? 'Saving…' : 'Mark lost'}
+            </Button>
+          </div>
+        </dialog>
+      ) : null}
 
       <section className={styles.tile}>
         <TapGuide />

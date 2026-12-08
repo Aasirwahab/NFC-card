@@ -1,35 +1,31 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { REP_THEMES, repThemeCookie, type RepTheme } from '@/lib/rep/theme';
+import { useId } from 'react';
+import { REP_THEMES } from '@/lib/rep/theme';
+import { useRepTheme } from '../rep-theme-shell';
 import styles from '../signal.module.css';
 
-export function ThemePicker({ initialTheme }: { initialTheme: RepTheme }) {
-  const router = useRouter();
-  const [theme, setTheme] = useState(initialTheme);
+export function ThemePicker() {
+  const { theme, selectTheme } = useRepTheme();
+  const headingId = useId();
 
   return (
-    <fieldset className={styles.tile}>
-      <legend className={styles.label}>Appearance</legend>
-      <div className={styles.themeOptions}>
+    <section className={`${styles.tile} grid gap-2`} aria-labelledby={headingId}>
+      <h2 id={headingId} className={styles.label}>
+        Appearance
+      </h2>
+      <div className={styles.themeOptions} role="group" aria-labelledby={headingId}>
         {REP_THEMES.map((option) => (
           <button
             key={option}
             type="button"
             aria-pressed={theme === option}
-            onClick={(event) => {
-              document.cookie = repThemeCookie(option, window.location.protocol === 'https:');
-              const shell = event.currentTarget.closest<HTMLElement>('[data-rep-shell]');
-              if (shell) shell.dataset.theme = option;
-              setTheme(option);
-              router.refresh();
-            }}
+            onClick={() => selectTheme(option)}
           >
             {option}
           </button>
         ))}
       </div>
-    </fieldset>
+    </section>
   );
 }

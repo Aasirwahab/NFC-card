@@ -2,6 +2,7 @@ import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
 import { SharedDetailsList } from '@/components/shared-details';
 import { getStaff } from '@/lib/auth/staff';
 import { listUpcomingBookings } from '@/lib/db/bookings';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { formatInZone } from '@/lib/booking/upcoming';
 import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
@@ -20,7 +21,7 @@ import {
   listSessions,
 } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
-import { readOne } from '@/lib/db/read';
+import { readMany } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
@@ -43,11 +44,10 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
 
   // Core reads throw (the error boundary handles them). The four optional panels
   // degrade on their own: a failure shows a notice in that panel, not a 500.
-  const [sessions, allFollowups, progress, requestsRead, sharedRead, bookingsRead, removalsRead] =
+  const [sessions, allFollowups, requestsRead, sharedRead, bookingsRead, removalsRead] =
     await Promise.all([
       listSessions(rep.userId, { eventId: boardEventId, board: true }),
       listFollowups(rep.userId, boardEventId),
-      getSetupProgress(rep.userId),
       panel('requests', () => listProspectRequests(rep.userId, undefined, boardEventId)),
       panel('card_leads', () => listCardLeads(rep.userId)),
       panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),
@@ -69,6 +69,10 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
     !removals.length &&
     !anyPanelFailed;
   const firstRun = empty && (!boardEventId || !(await hasLeadsInOtherEvents(rep.userId)));
+  const steps = firstRun
+    ? firstLeadSteps(profile, await getSetupProgress(rep.userId, profile))
+    : null;
+  const hasBooking = Boolean(parseBookingUrl(profile?.booking_url));
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
@@ -86,7 +90,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
       />
-      {firstRun ? <FirstRunChecklist steps={firstLeadSteps(profile, progress)} /> : null}
+      {steps ? <FirstRunChecklist steps={steps} /> : null}
       {empty && !firstRun ? <p className="mt-3">No leads for this event yet.</p> : null}
 
       <EmailAlertsNotice />
@@ -169,7 +173,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </section>
       ) : null}
 
-      {!firstRun && !progress.booking ? (
+      {!firstRun && !hasBooking ? (
         <aside className={styles.bookingWarning}>
           <Link href="/settings/card#booking_url">
             Add a booking link before you hand out cards
@@ -224,10 +228,10 @@ function PanelError({ label }: { label: string }) {
 async function hasLeadsInOtherEvents(userId: string): Promise<boolean> {
   const result = await serviceClient()
     .from('sessions')
-    .select('id', { count: 'exact', head: true })
+    .select('id')
     .eq('user_id', userId)
     .eq('status', 'active')
-    .is('erasure_requested_at', null);
-  readOne('rep lead count', result);
-  return (result.count ?? 0) > 0;
+    .is('erasure_requested_at', null)
+    .limit(1);
+  return readMany('rep lead existence read', result).length > 0;
 }
