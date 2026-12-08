@@ -18,7 +18,7 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  *
  * It needs proof it is the prospect's own browser (see below): any of the answers,
  * request or first-visit cookies. The answer is the same
- * whether or not anything was deleted, so this reveals nothing about which codes exist. Limited to 5 an hour per IP.
+ * whether or not anything was deleted, so this reveals nothing about which codes exist. Limited to 5 an hour per card and IP, and 30 an hour per card.
  *
  *   200 { ok: true }    404 not_found (malformed code)    429 rate_limited
  */
@@ -28,8 +28,12 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   const code = normaliseCode((await context.params).code);
   if (!isValidCode(code)) return fail('not_found', 404);
 
-  const limit = await checkRateLimit('landingRemove', clientIp(await headers()));
-  if (!limit.allowed) return fail('rate_limited', 429);
+  // Per card AND IP (one venue Wi-Fi is one IP for a room of prospects), with a per-card cap.
+  const [ipLimit, cardLimit] = [
+    await checkRateLimit('landingRemove', `card:${code}:ip:${clientIp(await headers())}`),
+    await checkRateLimit('landingRemoveCard', `card:${code}`),
+  ];
+  if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
   // A failed read must not look like "nothing to remove": answering ok without

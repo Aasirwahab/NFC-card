@@ -7,7 +7,11 @@ const state = vi.hoisted(() => ({
   dead: 0,
   alert: vi.fn(),
   types: null as string[] | null,
+  deadIds: [] as string[],
+  claim: vi.fn(),
+  ping: vi.fn(),
 }));
+vi.mock('@/lib/security/once', () => ({ claimOnce: state.claim, pingRedis: state.ping }));
 
 vi.mock('@/lib/alert', () => ({ alert: state.alert }));
 const handlerState = vi.hoisted(() => ({
@@ -40,7 +44,14 @@ vi.mock('@/lib/db/service', () => ({
         return Promise.resolve(
           state.dbError
             ? { count: null, error: state.dbError }
-            : { count: state.dead, error: null },
+            : {
+                count: state.dead,
+                data: (state.deadIds.length
+                  ? state.deadIds
+                  : Array.from({ length: state.dead }, (_, i) => `job-${i}`)
+                ).map((id) => ({ id })),
+                error: null,
+              },
         );
       };
       chain.in = (_column: string, values: string[]) => {
@@ -71,6 +82,9 @@ describe('GET /api/health (T-020)', () => {
     state.queries = 0;
     state.dead = 0;
     state.alert.mockReset();
+    state.deadIds = [];
+    state.claim.mockReset().mockResolvedValue(true);
+    state.ping.mockReset().mockResolvedValue({ status: 'ok' });
   });
 
   it('is ok with a fresh queue', async () => {
@@ -103,14 +117,41 @@ describe('GET /api/health (T-020)', () => {
     );
   });
 
-  it('is 503 listing the reason when jobs went dead recently, and alerts', async () => {
+  it('is degraded but still 200 when jobs went dead recently, and alerts once per new job', async () => {
     state.dead = 2;
+    state.claim.mockImplementation(async (key: string) => key.endsWith('job-0'));
     const response = await GET();
     const body = await response.json();
-    expect(response.status).toBe(503);
-    expect(body.checks.deadJobs).toBe('dead');
+    expect(response.status).toBe(200);
+    expect(body.checks.deadJobs).toBe('degraded');
     expect(body.reasons).toEqual(['2 job(s) went dead in the last 24 hours']);
-    expect(state.alert).toHaveBeenCalledWith('job_dead', { source: 'health', deadJobs: 2 });
+    expect(state.alert).toHaveBeenCalledWith('job_dead', {
+      source: 'health',
+      deadJobs: 2,
+      newDeadJobIds: ['job-0'],
+    });
+  });
+
+  it('does not alert again for dead jobs it has already alerted on', async () => {
+    state.dead = 1;
+    state.claim.mockResolvedValue(false);
+    expect((await GET()).status).toBe(200);
+    expect(state.alert).not.toHaveBeenCalled();
+  });
+
+  it('pings Redis: ok when it answers, degraded (still 200) and alerted when it does not', async () => {
+    expect((await (await GET()).json()).checks.redis).toBe('ok');
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    state.ping.mockResolvedValue({ status: 'down', reason: 'timeout' });
+    const response = await GET();
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.checks.redis).toBe('degraded');
+    expect(state.ping).toHaveBeenLastCalledWith(1000);
+    expect(state.alert).toHaveBeenCalledWith(
+      'redis_degraded',
+      expect.objectContaining({ limit: 'health_ping' }),
+    );
   });
 
   it('lists every reason at once', async () => {
@@ -118,6 +159,7 @@ describe('GET /api/health (T-020)', () => {
     state.dead = 1;
     const body = await (await GET()).json();
     expect(body.reasons).toHaveLength(2);
+    expect(body.status).toBe('unhealthy');
   });
 
   it('is 503 with a reason when the database is unreachable', async () => {

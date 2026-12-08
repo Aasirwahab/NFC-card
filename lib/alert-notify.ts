@@ -1,7 +1,7 @@
 import 'server-only';
 import { env } from '@/lib/env';
 import { emailConfigured, sendEmail } from '@/lib/email/mailer';
-import { claimOnce } from '@/lib/security/once';
+import { claimOnce, releaseOnce } from '@/lib/security/once';
 
 /**
  * Emails STAFF_EMAILS about the alerts that mean "the product is not working right now".
@@ -18,10 +18,13 @@ export const EMAILED_EVENTS = [
   'queue_stalled',
   'daily_budget_exhausted',
   'redis_degraded',
+  'retention_purge_stale',
 ] as const;
 
 const THROTTLE_SECONDS = 3600;
 const lastSent = new Map<string, number>();
+/** Which limits failed since the last redis_degraded email, so a throttled one is not lost. */
+const failedLimits = new Set<string>();
 
 const escapeHtml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -34,25 +37,38 @@ export async function notifyStaff(
     if (!(EMAILED_EVENTS as readonly string[]).includes(event)) return 'skipped';
     if (!emailConfigured() || env.STAFF_EMAILS.length === 0) return 'skipped';
 
+    if (event === 'redis_degraded' && typeof details.limit === 'string') {
+      failedLimits.add(details.limit);
+    }
+
     const now = Date.now();
     if (now - (lastSent.get(event) ?? 0) < THROTTLE_SECONDS * 1000) return 'throttled';
     lastSent.set(event, now);
     if (!(await claimOnce(`alert-email:${event}`, THROTTLE_SECONDS))) return 'throttled';
 
     const when = new Date(now).toISOString();
-    const body = JSON.stringify(details, null, 2);
+    const limits = event === 'redis_degraded' ? [...failedLimits].sort() : [];
+    const body = JSON.stringify(limits.length > 0 ? { ...details, limits } : details, null, 2);
     const hour = Math.floor(now / (THROTTLE_SECONDS * 1000));
-    await Promise.all(
-      env.STAFF_EMAILS.map((to) =>
-        sendEmail({
-          to,
-          subject: `[INSIGNAR alert] ${event}`,
-          text: `${event} at ${when}\n\n${body}\n\nAt most one email per alert type per hour; the log has every occurrence.`,
-          html: `<p><strong>${escapeHtml(event)}</strong> at ${when}</p><pre>${escapeHtml(body)}</pre><p>At most one email per alert type per hour; the log has every occurrence.</p>`,
-          idempotencyKey: `alert-${event}-${hour}-${to}`,
-        }),
-      ),
-    );
+    try {
+      await Promise.all(
+        env.STAFF_EMAILS.map((to) =>
+          sendEmail({
+            to,
+            subject: `[INSIGNAR alert] ${event}`,
+            text: `${event} at ${when}\n\n${body}\n\nAt most one email per alert type per hour; the log has every occurrence.`,
+            html: `<p><strong>${escapeHtml(event)}</strong> at ${when}</p><pre>${escapeHtml(body)}</pre><p>At most one email per alert type per hour; the log has every occurrence.</p>`,
+            idempotencyKey: `alert-${event}-${hour}-${to}`,
+          }),
+        ),
+      );
+    } catch (error) {
+      // Nothing went out: give the hour back so the next occurrence retries.
+      lastSent.delete(event);
+      await releaseOnce(`alert-email:${event}`);
+      throw error;
+    }
+    if (event === 'redis_degraded') failedLimits.clear();
     return 'sent';
   } catch (error) {
     console.error(

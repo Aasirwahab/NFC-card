@@ -34,7 +34,7 @@ export const POST = withRep(async (rep, request) => {
       message: `You can issue up to ${MAX_CARDS_PER_BATCH} cards at a time.`,
     });
   }
-  const over = await spendDailyBudget(rep.userId, 'cardBatch', { exempt: staff });
+  const over = await spendDailyBudget(rep.userId, 'cardBatch', { exempt: staff, failOpen: true });
   if (over) return over;
 
   // crypto.randomBytes with rejection sampling (§22.1). The domain function owns

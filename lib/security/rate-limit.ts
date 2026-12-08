@@ -62,8 +62,10 @@ const LIMITS = {
   landingStatus: { tokens: 60, window: '1 m' },
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
-  /** POST /api/webhooks/cal, per IP, before the signature is checked. Cal.com retries are few. */
-  calWebhook: { tokens: 120, window: '1 m' },
+  /** The same route per card across all IPs: an outer cap, so one venue Wi-Fi is not one bucket. */
+  landingRemoveCard: { tokens: 30, window: '1 h' },
+  /** POST /api/webhooks/cal, per IP, before the signature is checked. Generous: a burst of bookings from Cal.com's few IPs must not drop the retries. */
+  calWebhook: { tokens: 600, window: '1 m' },
   /** POST /api/cards/screen: a rep showing a QR on screen. Outer cap over the database's own. */
   screenIssue: { tokens: 30, window: '10 m' },
   /** The early access form on the home page. */
@@ -191,7 +193,10 @@ export async function checkRateLimit(name: LimitName, key: string): Promise<Rate
   if (!instance) return degradedLimit(name, key, 'redis_not_configured');
 
   try {
-    const { success, remaining, reset } = await instance.limit(key);
+    const { success, remaining, reset, reason } = await instance.limit(key);
+    // A slow Redis can RESOLVE with success: true and reason 'timeout': the limiter gave up
+    // and let the call through. That is an outage, not a healthy answer.
+    if (reason === 'timeout') throw new Error('rate limiter timed out');
     return {
       allowed: success,
       degraded: false,
@@ -244,7 +249,8 @@ export async function checkDailyBudget(
   }
 
   try {
-    const { success, remaining, reset } = await instance.limit(key);
+    const { success, remaining, reset, reason } = await instance.limit(key);
+    if (reason === 'timeout') throw new Error('rate limiter timed out');
     return {
       allowed: success,
       degraded: false,

@@ -48,7 +48,7 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
   if (!isValidCode(code)) return miss();
 
   const [ipLimit, cardLimit] = await Promise.all([
-    checkRateLimit('prospectAnswers', `ip:${ip}`),
+    checkRateLimit('prospectAnswers', `ip:${ip}:card:${code}`),
     checkRateLimit('prospectAnswers', `card:${code}`),
   ]);
   if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);

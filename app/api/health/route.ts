@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { alert } from '@/lib/alert';
 import { serviceClient } from '@/lib/db/service';
 import { handlers } from '@/lib/jobs/handlers';
+import { claimOnce, pingRedis } from '@/lib/security/once';
 
 /**
  * GET /api/health — liveness plus a dependency check (spec §15.1).
@@ -11,9 +12,11 @@ import { handlers } from '@/lib/jobs/handlers';
  * degraded system, not a dead one (§24.3). A queue whose oldest due job has waited
  * longer than QUEUE_STALE_MINUTES is unhealthy: the kick and the cron sweep are both
  * failing, and no lead is being processed. Jobs that went dead in the last day (retries
- * spent: a lead that will never be processed without a human) are unhealthy too.
+ * spent: a lead that will never be processed without a human) are reported, not failed.
  * Every reason is listed in `reasons`; stalled or dead also raises an alert, which is
- * emailed to staff at most once an hour per type (lib/alert-notify.ts).
+ * emailed to staff at most once an hour per type (lib/alert-notify.ts). Dead jobs are
+ * `deadJobs: 'degraded'` (still 200, alerted once per job); only an unreachable database
+ * or a stalled queue is 503. `checks.redis` is a real ping with a 1s deadline.
  * `checks.enrichment` is degraded (still 200) when pitches are switched off, so a deploy
  * with no pitch model is visible to monitoring.
  */
@@ -21,6 +24,7 @@ export const dynamic = 'force-dynamic';
 
 const QUEUE_STALE_MINUTES = 10;
 const DEAD_JOB_WINDOW_HOURS = 24;
+const REDIS_PING_MS = 1_000;
 
 // Anonymous callers share one answer for a few seconds, so health is not a cheap DB hammer.
 const CACHE_MS = 5_000;
@@ -33,7 +37,7 @@ export async function GET() {
       headers: { 'cache-control': 'no-store' },
     });
   }
-  const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale' | 'dead'> = {};
+  const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale'> = {};
   const reasons: string[] = [];
 
   try {
@@ -51,7 +55,7 @@ export async function GET() {
         .limit(1),
       serviceClient()
         .from('jobs')
-        .select('id', { count: 'exact', head: true })
+        .select('id', { count: 'exact' })
         .eq('status', 'dead')
         .in('type', types)
         .gte('updated_at', new Date(Date.now() - DEAD_JOB_WINDOW_HOURS * 3_600_000).toISOString()),
@@ -69,24 +73,37 @@ export async function GET() {
       alert('queue_stalled', { source: 'health', oldestQueuedMinutes: Math.floor(ageMinutes) });
     }
     const deadCount = dead.count ?? 0;
-    checks.deadJobs = deadCount > 0 ? 'dead' : 'ok';
+    // Degraded, not unhealthy: one dead job must not turn monitoring red for a day. The
+    // alert fires once per dead job, not once per poll.
+    checks.deadJobs = deadCount > 0 ? 'degraded' : 'ok';
     if (deadCount > 0) {
       reasons.push(`${deadCount} job(s) went dead in the last ${DEAD_JOB_WINDOW_HOURS} hours`);
-      alert('job_dead', { source: 'health', deadJobs: deadCount });
+      const fresh: string[] = [];
+      for (const row of (dead.data ?? []) as Array<{ id: string }>) {
+        if (await claimOnce(`dead-job-alert:${row.id}`, 7 * 86_400)) fresh.push(row.id);
+      }
+      if (fresh.length > 0) {
+        alert('job_dead', { source: 'health', deadJobs: deadCount, newDeadJobIds: fresh });
+      }
     }
   } catch {
     checks.database = 'down';
     reasons.push('database unreachable');
   }
 
-  checks.redis =
-    process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
+  // A real round trip (1s deadline), not just "are the env vars set".
+  const redis = await pingRedis(REDIS_PING_MS);
+  checks.redis = redis.status === 'ok' ? 'ok' : 'degraded';
+  if (redis.status === 'down') {
+    reasons.push(`redis did not answer: ${redis.reason}`);
+    alert('redis_degraded', { limit: 'health_ping', reason: redis.reason, failedClosed: false });
+  }
 
   // No enrich handler means no pitch is ever written (production on the mock model): the
   // app still works, with the template pitch, but that is a degraded product.
   checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
 
-  const healthy = checks.database === 'ok' && checks.queue === 'ok' && checks.deadJobs === 'ok';
+  const healthy = checks.database === 'ok' && checks.queue === 'ok';
   const body = {
     status: healthy ? 'ok' : 'unhealthy',
     checks,

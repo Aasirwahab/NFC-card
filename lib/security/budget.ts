@@ -53,12 +53,14 @@ const lastOutageAlert = new Map<BudgetName, number>();
  * Fails CLOSED when Redis is unavailable (503): these budgets are the only thing between
  * a script account and an unbounded model or search bill. Alerts, at most once a minute
  * per budget per instance. With no Redis configured at all (local, CI) the limiter
- * reports degraded-but-allowed and the work goes ahead. `exempt` is for staff.
+ * reports degraded-but-allowed and the work goes ahead. `exempt` is for staff;
+ * `failOpen` is for budgets that guard no spend (events, card batches): the store being down
+ * then lets the work through, with the alert above as the log.
  */
 export async function spendDailyBudget(
   userId: string,
   name: BudgetName,
-  options: { exempt?: boolean } = {},
+  options: { exempt?: boolean; failOpen?: boolean } = {},
 ): Promise<Response | null> {
   if (options.exempt) return null;
 
@@ -72,6 +74,8 @@ export async function spendDailyBudget(
       alert('budget_limiter_unavailable', { budget: name, failedOpen: result.allowed });
     }
     if (result.allowed) return null;
+    // Not spend (an event, a batch of codes): a store outage must not block the rep's work.
+    if (options.failOpen) return null;
     return NextResponse.json(
       {
         error: 'budget_unavailable',

@@ -3,7 +3,7 @@ import { alert } from '@/lib/alert';
 import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { claimOnce } from '@/lib/security/once';
+import { claimOnce, readMarker, setMarker } from '@/lib/security/once';
 import { supabaseJobStore } from '@/lib/jobs/store';
 import { bearerMatches } from '@/lib/security/bearer';
 
@@ -28,6 +28,8 @@ import { bearerMatches } from '@/lib/security/bearer';
 
 /** Longer than any worker can legitimately hold a job: maxDuration is 300s. */
 const STALE_AFTER_SECONDS = 10 * 60;
+const PURGE_OK_KEY = 'retention-purge-ok';
+const PURGE_STALE_MS = 3 * 86_400_000;
 
 export async function GET(request: Request) {
   if (!bearerMatches(request.headers.get('authorization'), env.CRON_SECRET)) {
@@ -56,9 +58,11 @@ export async function GET(request: Request) {
     );
   }
 
-  // Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
-  // back, rather than running a database delete on every minute's sweep.
   let purged: number | null = null;
+  const kick = await kickWorkers();
+
+  // After the kick, so a slow Redis can never delay the queue. Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
+  // back, rather than running a database delete on every minute's sweep.
   if (
     await claimOnce(`retention-purge:${new Date().toISOString().slice(0, 10)}`, 26 * 3600, {
       failClosed: true,
@@ -69,13 +73,19 @@ export async function GET(request: Request) {
     });
     if (error) {
       console.error(JSON.stringify({ event: 'retention_purge_failed', error: error.message }));
+      // Failing for 3 days running (no success marker in that time) is worth an email.
+      const lastOk = await readMarker(PURGE_OK_KEY);
+      if (!lastOk || Date.now() - new Date(lastOk).getTime() > PURGE_STALE_MS) {
+        alert('retention_purge_stale', { lastSuccess: lastOk, error: error.message });
+      }
     } else {
       purged = data ?? 0;
-      if (purged > 0) console.log(JSON.stringify({ event: 'retention_purge', purged }));
+      // The function returns the sessions purged; card leads and pilot requests are deleted
+      // in the same call but not counted by it.
+      console.log(JSON.stringify({ event: 'retention_purge', sessions: purged }));
+      await setMarker(PURGE_OK_KEY, 14 * 86_400);
     }
   }
-
-  const kick = await kickWorkers();
 
   if (kick.staleQueued > 3) {
     alert('queue_stalled', {

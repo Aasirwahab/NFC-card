@@ -1,15 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ claim: vi.fn(), rpc: vi.fn() }));
+const m = vi.hoisted(() => ({
+  claim: vi.fn(),
+  rpc: vi.fn(),
+  alert: vi.fn(),
+  set: vi.fn(),
+  read: vi.fn(),
+  kick: vi.fn(),
+}));
 
 vi.mock('@/lib/env', () => ({ env: { CRON_SECRET: 's'.repeat(32), RETENTION_MONTHS: 12 } }));
-vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
+vi.mock('@/lib/alert', () => ({ alert: m.alert }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ rpc: m.rpc }) }));
 vi.mock('@/lib/jobs/kick', () => ({
-  kickWorkers: async () => ({ staleQueued: 0, claimable: 0, running: 0 }),
+  kickWorkers: async () => (m.kick(), { staleQueued: 0, claimable: 0, running: 0 }),
 }));
 vi.mock('@/lib/jobs/store', () => ({ supabaseJobStore: { reap: async () => [] } }));
-vi.mock('@/lib/security/once', () => ({ claimOnce: m.claim }));
+vi.mock('@/lib/security/once', () => ({
+  claimOnce: m.claim,
+  setMarker: m.set,
+  readMarker: m.read,
+}));
 
 import { GET } from '@/app/api/cron/jobs/route';
 
@@ -23,6 +34,9 @@ const call = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   m.rpc.mockResolvedValue({ data: 0, error: null });
+  m.read.mockResolvedValue(null);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 describe('cron retention purge claim', () => {
@@ -40,5 +54,37 @@ describe('cron retention purge claim', () => {
     m.claim.mockResolvedValue(true);
     expect((await (await call()).json()).purged).toBe(0);
     expect(m.rpc).toHaveBeenCalledWith('purge_expired_sessions', { p_months: 12 });
+  });
+
+  it('kicks the workers before the purge, so a hanging Redis cannot delay the queue', async () => {
+    const order: string[] = [];
+    m.kick.mockImplementation(() => order.push('kick'));
+    m.claim.mockImplementation(async () => (order.push('claim'), true));
+    await call();
+    expect(order).toEqual(['kick', 'claim']);
+  });
+
+  it('logs what was purged and records the success time', async () => {
+    m.claim.mockResolvedValue(true);
+    m.rpc.mockResolvedValue({ data: 4, error: null });
+    await call();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"sessions":4'));
+    expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
+  });
+
+  it('alerts when the purge fails and has not succeeded for 3 days', async () => {
+    m.claim.mockResolvedValue(true);
+    m.rpc.mockImplementation(async (name: string) =>
+      name === 'purge_expired_sessions'
+        ? { data: null, error: { message: 'boom' } }
+        : { data: 0, error: null },
+    );
+    m.read.mockResolvedValue(new Date(Date.now() - 4 * 86_400_000).toISOString());
+    await call();
+    expect(m.alert).toHaveBeenCalledWith('retention_purge_stale', expect.anything());
+    m.alert.mockClear();
+    m.read.mockResolvedValue(new Date(Date.now() - 86_400_000).toISOString());
+    await call();
+    expect(m.alert).not.toHaveBeenCalled();
   });
 });

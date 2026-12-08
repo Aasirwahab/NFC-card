@@ -82,12 +82,12 @@ describe('apiSend and apiUpload deadlines', () => {
     expect((error as Error).name).toBe('AbortError');
   });
 
-  it('adds no deadline or signal when none is asked for', async () => {
+  it('adds the default deadline signal when none is asked for', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     await apiSend('/api/x', 'POST', {});
     const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect(init.signal).toBeUndefined();
+    expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 });
 
@@ -128,5 +128,40 @@ describe('apiGet deadline', () => {
       vi.fn(async () => new Response('{}', { status: 404 })),
     );
     expect(await apiGet('/api/x').catch((e: unknown) => e)).toBeInstanceOf(ApiError);
+  });
+});
+
+describe('default deadlines', () => {
+  it('apiSend gives up after 20s by default', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+    const result = apiSend('/api/x', 'POST', {}).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(19_999);
+    await vi.advanceTimersByTimeAsync(2);
+    const error = await result;
+    expect(error).toBeInstanceOf(NetworkError);
+    expect((error as NetworkError).timedOut).toBe(true);
+  });
+
+  it('apiUpload waits past 20s and gives up after 60s by default', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+    let settled = false;
+    const result = apiUpload('/api/up', new Blob(['x'])).catch((e: unknown) => {
+      settled = true;
+      return e;
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(await result).toBeInstanceOf(NetworkError);
+  });
+
+  it('a caller timeout still wins over the default', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hangingFetch());
+    const result = apiSend('/api/x', 'POST', {}, { timeoutMs: 1_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(await result).toBeInstanceOf(NetworkError);
   });
 });

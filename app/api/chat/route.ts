@@ -160,6 +160,10 @@ export async function POST(request: Request) {
     readStrikes(strikeKeys.session),
     strikeKeys.ip ? readStrikes(strikeKeys.ip) : Promise.resolve(0),
   ]);
+  // A strike store that cannot be read reads as Infinity: that is an outage, not a lockout.
+  if (!Number.isFinite(sessionStrikes) || !Number.isFinite(ipStrikes)) {
+    return fail('chat_unavailable', 503, { retryAfter: 30 });
+  }
   if (sessionStrikes >= SESSION_STRIKE_LIMIT || ipStrikes >= IP_STRIKE_LIMIT) {
     return json({
       reply: lockedReply(context.repFirstName),
@@ -303,11 +307,14 @@ export async function POST(request: Request) {
     const output = Output.object({ schema: modelReplySchema });
 
     // Debit the rep's daily model budget only after screening and claiming a page slot.
-    if (await spendDailyBudget(session.user_id, 'chatAnswers')) {
+    const over = await spendDailyBudget(session.user_id, 'chatAnswers');
+    if (over) {
       const { error } = await db.rpc('release_chat_response', { p_session_id: session.id });
       if (error) {
         console.error(JSON.stringify({ event: 'chat_release_failed', sessionId: session.id }));
       }
+      // 503: the budget store is down. Retryable, and not the prospect's cap being spent.
+      if (over.status === 503) return fail('chat_unavailable', 503, { retryAfter: 60 });
       return json({ reply: capReachedReply(context.repFirstName), remaining: 0 });
     }
 
