@@ -30,6 +30,7 @@ export async function listProspectRequests(
     )
     .eq('user_id', userId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .eq('prospect_requests.status', 'open')
     .order('registered_at', { ascending: false });
   if (sessionId) query = query.eq('id', sessionId);

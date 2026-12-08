@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createTestDb, seedFixture } from './harness';
 
 it('backfills old worker events by their occurrence, including an open request created before its consent timestamp', async () => {
-  const db = await createTestDb('20261208140000');
+  const db = await createTestDb('20261209094500');
   try {
     const { userId, eventId, codes } = await seedFixture(db, { cards: 3 });
     const alertTimes = ['2026-12-02T10:00:00Z', '2026-12-02T09:00:00Z', '2026-12-01T10:00:00Z'];
@@ -31,7 +31,7 @@ it('backfills old worker events by their occurrence, including an open request c
       );
     }
     await db.exec(
-      readFileSync('supabase/migrations/20261208140000_prospect_request_alert_sent.sql', 'utf8'),
+      readFileSync('supabase/migrations/20261209094500_prospect_request_alert_sent.sql', 'utf8'),
     );
     const { rows } = await db.query<{ id: string; alert_sent_at: Date | null }>(
       'select id, alert_sent_at from public.prospect_requests',
@@ -42,6 +42,52 @@ it('backfills old worker events by their occurrence, including an open request c
       '2026-12-02T09:00:00.000Z',
       null,
     ]);
+  } finally {
+    await db.close();
+  }
+});
+
+it('leaves unalerted open requests for the sweep and stamps closed ones with the cutover', async () => {
+  // Every migration before the alert one has run, so the file works in `db push` order.
+  const db = await createTestDb('20261209094500');
+  try {
+    const { userId, eventId, codes } = await seedFixture(db, { cards: 3 });
+    const ids: Record<string, string> = {};
+    for (const [index, status] of ['open', 'done', 'withdrawn'].entries()) {
+      const sessionId = crypto.randomUUID();
+      await db.query("select public.register_card($1, $2, $3, $4, 'Rep', null)", [
+        sessionId,
+        codes[index],
+        eventId,
+        userId,
+      ]);
+      const {
+        rows: [row],
+      } = await db.query<{ id: string }>(
+        `insert into public.prospect_requests
+          (session_id, kind, channel, contact_value, consent_version, requester_token_hash, status, done_at, created_at, consent_at)
+         values ($1, 'call', 'call', '+447700900123', 'v1', repeat('a',64), $2,
+                 case when $2 = 'done' then now() end, now() - interval '1 hour', now() - interval '1 hour')
+         returning id`,
+        [sessionId, status],
+      );
+      ids[status] = row!.id;
+    }
+    await db.exec(
+      readFileSync('supabase/migrations/20261209094500_prospect_request_alert_sent.sql', 'utf8'),
+    );
+    const { rows } = await db.query<{ status: string; alert_sent_at: Date | null }>(
+      'select status, alert_sent_at from public.prospect_requests order by status',
+    );
+    expect(rows.map((r) => [r.status, r.alert_sent_at !== null])).toEqual([
+      ['done', true],
+      ['open', false],
+      ['withdrawn', true],
+    ]);
+    const { rows: queued } = await db.query<{ n: number }>(
+      'select public.queue_request_alerts() as n',
+    );
+    expect(queued[0]!.n).toBe(1);
   } finally {
     await db.close();
   }

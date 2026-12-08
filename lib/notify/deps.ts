@@ -17,12 +17,13 @@ export function productionNotifyTapDeps(): NotifyTapDeps {
         await db
           .from('sessions')
           .select(
-            'status, user_id, event_id, prospect_name, prospect_company, problems, custom_problems',
+            'status, erasure_requested_at, user_id, event_id, prospect_name, prospect_company, problems, custom_problems',
           )
           .eq('id', sessionId)
           .maybeSingle(),
       );
-      if (!session) return null;
+      // A pending removal: no alert until it is restored.
+      if (!session || session.erasure_requested_at) return null;
 
       const [profileRes, eventRes, userRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', session.user_id).maybeSingle(),

@@ -23,6 +23,7 @@ export async function listUpcomingBookings(
       .from('bookings')
       .select(`${COLUMNS}, sessions!inner(user_id)`)
       .eq('sessions.user_id', userId)
+      .is('sessions.erasure_requested_at', null)
       .eq('status', 'confirmed')
       .gte('starts_at', since)
       .limit(100),

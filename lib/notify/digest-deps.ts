@@ -32,6 +32,7 @@ export function productionEventDigestDeps(): EventDigestDeps {
           .eq('event_id', eventId)
           .eq('user_id', userId)
           .eq('status', 'active')
+          .is('erasure_requested_at', null)
           .order('event_sequence_number', { ascending: true }),
       );
 

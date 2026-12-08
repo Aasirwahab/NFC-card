@@ -2,6 +2,9 @@ set local lock_timeout = '5s';
 
 -- Rollback:
 -- drop function public.queue_request_alerts(timestamptz);
+-- (the alert_sent_at column and its index come from 20261208120000 and 20261209093000;
+-- see their headers.) Dated after 20261209094000 on purpose: the sweep reads
+-- sessions.erasure_requested_at, and `supabase db push` applies files in name order.
 --
 -- A callback request must never be lost between the notify job's last read and its
 -- completion (the one-live-job rule swallows the enqueue, and the job's pass cap can
@@ -71,6 +74,8 @@ begin
      and r.created_at <  p_now - interval '2 minutes'
      and r.created_at >= p_now - interval '3 days'
      and s.status = 'active'
+     -- A prospect who asked to be removed must not reach the rep through a late alert.
+     and s.erasure_requested_at is null
    group by s.id, s.user_id
   on conflict do nothing;
 

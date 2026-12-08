@@ -30,6 +30,7 @@ export const GET = withRep(async (rep, _request, context: { params: Promise<{ id
       .eq('event_id', id)
       .eq('user_id', rep.userId)
       .eq('status', 'active')
+      .is('erasure_requested_at', null)
       .order('event_sequence_number', { ascending: true }),
   );
 
