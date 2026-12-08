@@ -367,18 +367,11 @@ begin
    where session_id is null
      and coalesce(starts_at, created_at) < p_now - make_interval(months => 12);
 
-  -- Backstop for racing Cal.com deliveries: a replacement that was recorded unlinked while its
-  -- predecessor's session was being erased. Link the ones whose predecessor is linked; scrub
-  -- (and tombstone) the ones whose predecessor was erased, down the chain. Stated guarantee:
-  -- attendee data of a racing replacement is removed by the next purge run, within a day.
-  loop
-    update public.bookings r set session_id = p.session_id
-      from public.bookings p
-     where r.provider = 'cal.com' and p.provider = 'cal.com'
-       and r.session_id is null and p.session_id is not null
-       and r.rescheduled_from_uid = p.provider_event_id;
-    exit when not found;
-  end loop;
+  -- Backstop for racing Cal.com deliveries, SCRUB ONLY: purge never updates bookings.session_id
+  -- (that foreign-key update needs a key-share lock on a session row, which purge must not
+  -- wait for). Linking stays in record_booking. A replacement recorded unlinked while its
+  -- predecessor's session was being erased has its attendee data scrubbed, and its UID
+  -- tombstoned, down the chain. Stated guarantee: gone by the next purge run, within a day.
   loop
     with hit as (
       select r.id from public.bookings r
@@ -402,6 +395,14 @@ begin
     select count(*) into v_n from scrubbed;
     exit when v_n = 0;
   end loop;
+
+  -- Legacy rows: bookings recorded before rescheduled_from_uid existed carry no link to a
+  -- predecessor, and an unlinked booking belongs to no lead, so nothing needs its attendee.
+  -- Scrub those older than 7 days. This is the guarantee for pre-v0.3.0 rows: a replacement
+  -- of an erased booking loses its attendee data within seven days.
+  update public.bookings set prospect_email = null, prospect_name = null
+   where session_id is null and (prospect_email is not null or prospect_name is not null)
+     and created_at < p_now - interval '7 days';
 
   -- Candidates are read without locks. Each is then locked in the rule's order by TRYING the
   -- card and session locks (a busy one is skipped, retried next run), then its row, and only
@@ -750,6 +751,9 @@ begin
   if not found then return false; end if;
   perform public.lock_card(v_session.card_id);
   perform public.lock_session(p_session_id);
+  -- The immediate proofs go on to delete_session, which takes the bookings lock: take it now,
+  -- before the session row lock below, as the rule requires.
+  if p_proof <> 'first_visit' then perform public.lock_bookings(); end if;
   -- Only the card's live session: a voided or released one no longer owns the card, which may
   -- already carry another prospect's session.
   select * into v_session from public.sessions
@@ -1325,7 +1329,9 @@ begin
   select * into v_session from public.sessions where id = p_session_id for update;
 
   if not found then return 'missing'; end if;
-  if v_session.status <> 'active' then return 'inactive'; end if;
+  if v_session.status <> 'active' or v_session.erasure_requested_at is not null then
+    return 'inactive';
+  end if;
   if p_revision is not null and v_session.details_revision <> p_revision then return 'stale'; end if;
 
   update public.sessions
@@ -1542,7 +1548,13 @@ CREATE OR REPLACE FUNCTION public.issue_screen_card(p_user_id uuid, p_code text)
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 begin
-  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  -- Every card this call can change (the requested code, if it exists, and the rep's open
+  -- screen cards it voids), locked in id order before any row lock.
+  perform public.lock_card(x.id) from (
+    select c.id from public.cards c
+     where c.code = p_code
+        or (c.user_id = p_user_id and c.screen_issued_at is not null and c.status = 'available')
+     order by c.id) x;
   perform pg_advisory_xact_lock(hashtextextended('screen_qr:' || p_user_id::text, 0));
   if (select count(*) from public.screen_card_codes c where c.user_id = p_user_id
       and c.issued_at >= clock_timestamp() - interval '1 hour') >= 30 then
@@ -1615,6 +1627,7 @@ declare
   v_event uuid;
 begin
   perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  perform public.lock_session(p_session_id);
   -- An idempotent replay must not create an "Unsorted" event as a side effect.
   if exists (select 1 from public.sessions
               where id = p_session_id and user_id = p_user_id) then

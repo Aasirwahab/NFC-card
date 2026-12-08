@@ -182,6 +182,8 @@ export async function GET(request: Request) {
       // in the same call but not counted by it.
       console.log(JSON.stringify({ event: 'retention_purge', sessions: purged, drained }));
       if (drained && (await publishIfLeased(PURGE_LEASE_KEY, lease, doneKey, 26 * 3600))) {
+        // Telemetry only (feeds the 3-day staleness alert): not fenced by the lease, and nothing
+        // gates on it.
         await setMarker(PURGE_OK_KEY, 14 * 86_400);
       }
       await releaseLease(PURGE_LEASE_KEY, lease);

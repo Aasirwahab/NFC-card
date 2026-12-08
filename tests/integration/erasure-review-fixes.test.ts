@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, seedFixture, type TestDb } from './harness';
 
@@ -140,16 +141,64 @@ describe('purge backstop for racing Cal.com deliveries', () => {
     }
   });
 
-  it('links unlinked replacements whose predecessor is linked', async () => {
+  it('never changes a booking link: linking is left to record_booking', async () => {
     const { sessionId } = await register();
     const first = crypto.randomUUID();
     const second = crypto.randomUUID();
     await book(first, sessionId, null);
     await insertUnlinked(second, first);
     await db.query('select public.purge_expired_sessions(12)');
-    expect(await bookings(second)).toEqual([
-      { session_id: sessionId, prospect_email: 'visitor@example.com' },
-    ]);
+    expect((await bookings(second))[0]!.session_id).toBeNull();
+  });
+
+  it('scrubs a legacy replacement (no stored predecessor) after seven days, keeps newer ones', async () => {
+    // The shape before this migration: the old RPC, no rescheduled_from_uid.
+    const old = await createTestDb('20261209097000');
+    try {
+      const { userId, eventId, codes } = await seedFixture(old, { cards: 1 });
+      const sessionId = crypto.randomUUID();
+      await old.query('select public.register_card($1, $2, $3, $4, $5, null)', [
+        sessionId,
+        codes[0],
+        eventId,
+        userId,
+        'Rep',
+      ]);
+      const first = crypto.randomUUID();
+      const second = crypto.randomUUID();
+      const third = crypto.randomUUID();
+      const rec = (uid: string, session: string | null, from: string | null) =>
+        old.query(
+          `select public.record_booking($1, 'confirmed', $2, now(), 'visitor@example.com', 'Visitor', $3)`,
+          [uid, session, from],
+        );
+      await rec(first, sessionId, null);
+      await rec(second, null, first); // metadata-free replacement: unlinked, with attendee data
+      await rec(third, null, first);
+      await old.query(
+        "update public.bookings set created_at = now() - interval '8 days' where provider_event_id = $1",
+        [second],
+      );
+      for (const f of [
+        '20261209097000_erasure_review_fixes.sql',
+        '20261209097500_bookings_rescheduled_index.sql',
+      ]) {
+        await old.exec(readFileSync(`supabase/migrations/${f}`, 'utf8'));
+      }
+      await old.query('select public.delete_session($1, $2)', [sessionId, userId]);
+      await old.query('select public.purge_expired_sessions(12)');
+      const pii = async (uid: string) =>
+        (
+          await old.query<{ e: string | null }>(
+            'select prospect_email as e from public.bookings where provider_event_id = $1',
+            [uid],
+          )
+        ).rows[0]!.e;
+      expect(await pii(second)).toBeNull();
+      expect(await pii(third)).toBe('visitor@example.com'); // under seven days: next runs
+    } finally {
+      await old.close();
+    }
   });
 
   it('keeps a session that has a confirmed booking even when it is old enough', async () => {
@@ -315,6 +364,21 @@ describe('write guards', () => {
       checked.push(proname);
     }
     expect(checked.length).toBeGreaterThan(25);
+  });
+
+  it('a failed enrichment stores no research for a session pending removal', async () => {
+    const { sessionId } = await register();
+    await db.query('update public.sessions set erasure_requested_at = now() where id = $1', [
+      sessionId,
+    ]);
+    const { rows } = await db.query<{ r: string }>(
+      `select public.reject_enrichment($1, '{"facts":["x"]}'::jsonb, 'bad', null) as r`,
+      [sessionId],
+    );
+    expect(rows[0]!.r).toBe('inactive');
+    expect(
+      (await db.query('select research from public.sessions where id = $1', [sessionId])).rows[0],
+    ).toEqual({ research: null });
   });
 
   it('enrichment, chat turns and follow-up drafts are dropped for a session pending removal', async () => {
