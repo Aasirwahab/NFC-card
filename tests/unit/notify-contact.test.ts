@@ -24,8 +24,9 @@ const tom: ContactAlertData = {
 };
 
 type Kind = 'contact' | 'request';
+type Loaded = ContactAlertData | null;
 function harness(
-  data: ContactAlertData | null,
+  data: Loaded | ((kind: Kind) => Loaded),
   // A bare time is the last contact-form alert; an object sets each kind.
   lastAlert: string | Partial<Record<Kind, string>> | null = null,
   nowMs = NOW,
@@ -34,10 +35,11 @@ function harness(
   const logs: { event: string; details: Record<string, unknown> }[] = [];
   const recorded: string[] = [];
   const kinds: Kind[] = [];
+  const alerted = new Set<string>();
   const checkpoints = new Map<string, unknown>();
 
   const handler = createNotifyContactHandler({
-    load: async () => data,
+    load: async (_id, kind) => (typeof data === 'function' ? data(kind) : data),
     send: async (email) => {
       sent.push(email);
       return 'sent';
@@ -49,9 +51,11 @@ function harness(
         : kind === 'contact'
           ? lastAlert
           : null) ?? null,
-    recordAlert: async (id, kind) => {
+    alreadyAlerted: async (_id, kind, consentAt) => alerted.has(`${kind}:${consentAt}`),
+    recordAlert: async (id, kind, consentAt) => {
       recorded.push(id);
       kinds.push(kind);
+      alerted.add(`${kind}:${consentAt}`);
     },
     now: () => nowMs,
     log: (event, details) => logs.push({ event, details }),
@@ -72,7 +76,7 @@ function harness(
       },
     }) as unknown as JobContext;
 
-  return { handler, context, sent, logs, recorded, kinds };
+  return { handler, context, sent, logs, recorded, kinds, alerted };
 }
 
 describe('the notify_contact handler', () => {
@@ -83,7 +87,7 @@ describe('the notify_contact handler', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe('zaid@tma.example');
     expect(sent[0]!.subject).toBe('Tom shared their details');
-    expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:${tom.consentAt}`);
+    expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:contact:${tom.consentAt}`);
     expect(sent[0]!.text).toContain(`https://taplead.app/sessions/${SESSION}/edit`);
   });
 
@@ -118,7 +122,7 @@ describe('the notify_contact handler', () => {
     data.consentAt = '2026-11-14T13:00:00.000Z';
     await handler(context());
     expect(sent[0]!.text).toContain('latest@example.com');
-    expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:${data.consentAt}`);
+    expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:contact:${data.consentAt}`);
   });
   it.each([null, { ...tom, consentAt: null }, { ...tom, email: null, phone: null }])(
     'skips a missing or unconsented contact',
@@ -128,24 +132,34 @@ describe('the notify_contact handler', () => {
       expect(sent).toEqual([]);
     },
   );
-  describe('request alerts have their own cooldown', () => {
+  describe('request alerts', () => {
     const recent = new Date(NOW - 2 * 60_000).toISOString();
     const asked: ContactAlertData = {
       ...tom,
       consentAt: '2026-11-14T12:28:00.000Z',
       request: { kind: 'call', channel: 'call' },
     };
+    const both = (kind: Kind) => (kind === 'request' ? asked : tom);
+
     it('sends a request right after a contact-form alert', async () => {
       const { handler, context, sent, kinds } = harness(asked, { contact: recent });
       await handler(context());
       expect(sent).toHaveLength(1);
       expect(kinds).toEqual(['request']);
     });
-    it('suppresses a second request within 10 minutes', async () => {
-      const { handler, context, sent, recorded } = harness(asked, { request: recent });
+    it('does not repeat an alert already sent for the same request (job retry)', async () => {
+      const { handler, context, sent, alerted } = harness(asked);
+      alerted.add(`request:${asked.consentAt}`);
       await handler(context());
       expect(sent).toEqual([]);
-      expect(recorded).toEqual([]);
+    });
+    it('sends an edited request within 10 minutes of the previous one', async () => {
+      const edited = { ...asked, consentAt: '2026-11-14T12:29:00.000Z' };
+      const { handler, context, sent, alerted } = harness(edited, { request: recent });
+      alerted.add(`request:${asked.consentAt}`);
+      await handler(context());
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:request:${edited.consentAt}`);
     });
     it('keeps the contact-form cooldown separate after a request', async () => {
       const first = harness(tom, { request: recent });
@@ -155,6 +169,41 @@ describe('the notify_contact handler', () => {
       const second = harness(tom, { contact: recent });
       await second.handler(second.context());
       expect(second.sent).toEqual([]);
+    });
+    it('sends both when a request and a contact form are waiting, in either order', async () => {
+      // Request first then form, and form first then request, look the same to the
+      // job: both are open when it runs, so both must go out.
+      const { handler, context, sent, kinds } = harness(both);
+      await handler(context());
+      expect(sent).toHaveLength(2);
+      expect(kinds.sort()).toEqual(['contact', 'request']);
+    });
+    it('sends a request that arrives while the job is already sending', async () => {
+      // The job loaded request A; request B replaces it during the send. The enqueue
+      // for B was swallowed by the one-live-job rule, so this job must pick B up.
+      let current: ContactAlertData | null = asked;
+      const { handler, context, sent } = harness((kind) => (kind === 'request' ? current : null));
+      const first = context();
+      const original = first.step.bind(first);
+      let swapped = false;
+      first.step = (async (name: string, est: number, fn: () => Promise<unknown>) => {
+        const out = await original(name, est, fn);
+        if (!swapped && name.startsWith('record:request')) {
+          swapped = true;
+          current = { ...asked, consentAt: '2026-11-14T12:29:00.000Z' };
+        }
+        return out;
+      }) as typeof first.step;
+      await handler(first);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.idempotencyKey).toContain('2026-11-14T12:29:00.000Z');
+    });
+    it('does not resend on a retry after both alerts were checkpointed', async () => {
+      const { handler, context, sent } = harness(both);
+      const ctx = context();
+      await handler(ctx);
+      await handler(ctx);
+      expect(sent).toHaveLength(2);
     });
   });
   it('records a sent alert and skips a second one within 10 minutes, logging it', async () => {
