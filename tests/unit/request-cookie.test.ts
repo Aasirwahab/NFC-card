@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/landing/[code]/answers/request/route';
 
 const set = vi.hoisted(() => vi.fn());
+const jar = vi.hoisted(() => ({ requests: undefined as string | undefined }));
 const spend = vi.hoisted(() => vi.fn(async () => null));
 
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
@@ -15,7 +16,11 @@ vi.mock('@/lib/landing/contact', () => ({
   spendContactBucket: spend,
   prospectContactAccess: async () => ({
     resolved: { session: { id: 's1', user_id: 'u1' }, code: 'ABCDEFGH', screenQr: false },
-    cookieStore: { get: () => undefined, set },
+    cookieStore: {
+      get: (k: string) =>
+        k === 'prospect_requests' && jar.requests ? { value: jar.requests } : undefined,
+      set,
+    },
     db: {
       rpc: async () => ({
         data: { id: 'r1', kind: 'call', channel: 'text', best_time: null, status: 'open' },
@@ -27,6 +32,7 @@ vi.mock('@/lib/landing/contact', () => ({
 
 beforeEach(() => {
   set.mockReset();
+  jar.requests = undefined;
   spend.mockClear();
 });
 
@@ -76,4 +82,27 @@ it('spends it for a valid post, and answers 429 when the quota is gone', async (
     new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429 }) as never,
   );
   expect((await post(valid)).status).toBe(429);
+});
+
+it('reissues a request cookie seen from the old narrow path at the card path', async () => {
+  jar.requests = 'd'.repeat(64);
+  const res = await POST(
+    new Request('https://x/api/landing/ABCDEFGH/answers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'details',
+        channel: 'text',
+        contact: '07712345678',
+        consent: true,
+      }),
+    }),
+    { params: Promise.resolve({ code: 'ABCDEFGH' }) },
+  );
+  expect(res.status).toBe(200);
+  expect(set).toHaveBeenCalledWith(
+    'prospect_requests',
+    'd'.repeat(64),
+    expect.objectContaining({ path: '/api/landing/ABCDEFGH', maxAge: 60 * 60 * 24 * 30 }),
+  );
 });
