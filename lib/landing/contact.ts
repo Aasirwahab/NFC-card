@@ -6,7 +6,7 @@ import { fail } from '@/lib/api';
 import { alert } from '@/lib/alert';
 import { screenCookieName } from '@/lib/cards/screen-access';
 import { getStaff } from '@/lib/auth/staff';
-import { resolveCode } from '@/lib/db/landing';
+import { resolveGate } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -59,7 +59,7 @@ async function cardGate(raw: string) {
   if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
-  const resolved = await resolveCode(code, rep?.userId ?? null);
+  const resolved = await resolveGate(code, rep?.userId ?? null);
   if (resolved.audience === 'unavailable') return fail('unavailable', 503);
   if (resolved.audience === 'rep') return fail('owner_preview', 403);
   return { code, rep, cookieStore, resolved, miss };

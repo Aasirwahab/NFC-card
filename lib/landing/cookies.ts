@@ -24,4 +24,14 @@ export function setProspectCookie(
     path: `/api/landing/${code}`,
     maxAge: PROSPECT_COOKIE_MAX_AGE[name],
   });
+  // A readable flag, no secret in it: the page cannot see the HttpOnly proof above, so it
+  // uses this to skip mount calls that could only return "nothing here" (lib/browser/prospect-seen).
+  jar.set(prospectSeenName(name), '1', {
+    secure: true,
+    sameSite: 'lax',
+    path: `/c/${code}`,
+    maxAge: PROSPECT_COOKIE_MAX_AGE[name],
+  });
 }
+
+export const prospectSeenName = (name: string) => `${name}_seen`;

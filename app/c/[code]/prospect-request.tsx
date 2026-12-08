@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
+import { hasProspectProof } from '@/lib/browser/prospect-seen';
 import { pollRequests } from '@/lib/browser/request-poll';
 import {
   bestTimeLabels,
@@ -31,6 +32,7 @@ export function ProspectRequest({
   first,
   canAsk = true,
   booked = false,
+  alwaysRead = false,
 }: {
   code: string;
   first: string;
@@ -38,6 +40,8 @@ export function ProspectRequest({
   canAsk?: boolean;
   /** A meeting is booked: no new or edited requests, just the confirmation. */
   booked?: boolean;
+  /** A Phone Card proves itself with its screen cookie, which has no flag: always read. */
+  alwaysRead?: boolean;
 }) {
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const [open, setOpen] = useState(false);
@@ -57,6 +61,8 @@ export function ProspectRequest({
 
   // The first read runs once and is not cancelled by opening the sheet.
   useEffect(() => {
+    // No proof cookie in this browser: the answer can only be "no request", so don't ask.
+    if (!alwaysRead && !hasProspectProof('prospect_requests', 'prospect_answers')) return;
     let active = true;
     void apiGet<RequestStatus>(path)
       .then((state) => {
@@ -66,7 +72,7 @@ export function ProspectRequest({
     return () => {
       active = false;
     };
-  }, [path]);
+  }, [path, alwaysRead]);
 
   useEffect(() => {
     if (open) return;

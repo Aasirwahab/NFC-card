@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProspectContactForm } from '@/components/prospect-contact-form';
 import ui from '@/app/ui-slice.module.css';
 import type { ContactForm } from '@/lib/domain/contact-form-view';
@@ -24,15 +24,27 @@ export function LeaveDetails({
   const [error, setError] = useState('');
   const path = `/api/landing/${encodeURIComponent(code)}/answers`;
 
+  const section = useRef<HTMLElement>(null);
+
+  // Lives inside a collapsed <details>: nothing to show until it opens, so read then.
   useEffect(() => {
+    const parent = section.current?.closest('details');
     let active = true;
-    void apiGet<{ saved: boolean }>(path)
-      .then((state) => {
-        if (active) setSaved(state.saved);
-      })
-      .catch(() => {});
+    let started = false;
+    const read = () => {
+      if (started || (parent && !parent.open)) return;
+      started = true;
+      void apiGet<{ saved: boolean }>(path)
+        .then((state) => {
+          if (active) setSaved(state.saved);
+        })
+        .catch(() => {});
+    };
+    read();
+    parent?.addEventListener('toggle', read);
     return () => {
       active = false;
+      parent?.removeEventListener('toggle', read);
     };
   }, [path]);
 
@@ -65,7 +77,7 @@ export function LeaveDetails({
   }
 
   return (
-    <section className={ui.shareCard} aria-label="Share your details">
+    <section ref={section} className={ui.shareCard} aria-label="Share your details">
       <h2 className={ui.shareTitle}>Share your details</h2>
       {saved ? (
         <p className={ui.shareDone} role="status">
