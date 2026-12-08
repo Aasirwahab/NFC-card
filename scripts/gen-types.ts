@@ -104,6 +104,10 @@ const FUNCTIONS = `    {
         Args: { p_now?: string };
         Returns: number;
       };
+      queue_request_alerts: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
       save_followup_draft: {
         Args: { p_session_id: string; p_channel: string; p_text: string };
         Returns: boolean;
