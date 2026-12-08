@@ -284,7 +284,12 @@ export function ProspectView({
           />
         ) : null}
         {!preview ? (
-          <ProspectRequest code={code} first={first} canAsk={resolved.repliesOpen} />
+          <ProspectRequest
+            code={code}
+            first={first}
+            canAsk={resolved.repliesOpen}
+            booked={resolved.booked}
+          />
         ) : null}
 
         <div className={styles.chatRegion}>
