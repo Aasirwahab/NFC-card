@@ -1,3 +1,5 @@
+import { after } from 'next/server';
+
 /**
  * The alerts worth waking up for (spec §24.2), as one structured log line each.
  *
@@ -11,7 +13,14 @@ export function alert(event: string, details: Record<string, unknown>): void {
     JSON.stringify({ level: 'alert', event, at: new Date().toISOString(), ...details }),
   );
 
-  // Lazy and fire-and-forget: an alert must never throw, wait, or pull the env/mailer
-  // modules into a caller that only wanted a log line.
-  void import('./alert-notify').then((m) => m.notifyStaff(event, details)).catch(() => {});
+  // Lazy: an alert must never throw, wait, or pull the env/mailer modules into a caller
+  // that only wanted a log line. The send is registered with Next's after() so a serverless
+  // function is kept alive until the email has gone; outside a request (a script, a test)
+  // after() throws and the promise simply runs on its own.
+  const send = import('./alert-notify').then((m) => m.notifyStaff(event, details)).catch(() => {});
+  try {
+    after(send);
+  } catch {
+    void send;
+  }
 }
