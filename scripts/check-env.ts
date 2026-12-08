@@ -33,32 +33,8 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-// Not a failure: a hard stop would block unrelated hotfix deploys of a live app. But a
-// production deploy on the mock pitch model writes no pitches (enrich is switched off),
-// so every prospect gets the template page; say so where the build log cannot be missed.
-if (
-  (process.env.VERCEL_ENV ?? '') === 'production' &&
-  (!process.env.MODEL_PITCH?.trim() || process.env.MODEL_PITCH.trim() === 'mock')
-) {
-  console.warn(
-    '\n!! WARNING: VERCEL_ENV=production but MODEL_PITCH is "mock" or unset.\n' +
-      '!! No pitches will be written; prospects see the template page and /api/health\n' +
-      '!! reports checks.enrichment: "degraded". Set MODEL_PITCH and MODEL_API_KEY.\n',
-  );
-}
-
-// Same idea for chat: with the mock model, visitors get canned answers. Loud, not fatal.
-if (
-  (process.env.VERCEL_ENV ?? '') === 'production' &&
-  (process.env.CHAT_ENABLED ?? 'true').trim() !== 'false' &&
-  (!process.env.MODEL_CHAT?.trim() || process.env.MODEL_CHAT.trim() === 'mock')
-) {
-  console.warn(
-    '\n!! WARNING: VERCEL_ENV=production, CHAT_ENABLED is on, but MODEL_CHAT is "mock" or unset.\n' +
-      '!! Visitors will get canned chat replies and /api/health reports checks.chat: "degraded".\n' +
-      '!! Set MODEL_CHAT and MODEL_API_KEY, or set CHAT_ENABLED=false.\n',
-  );
-}
+// Production on the mock pitch or chat model, or without OpenRouter's zero-retention
+// routing, fails the schema above (lib/env.schema.ts): real prospects never get canned text.
 
 // A short webhook secret is easy to brute-force. Warn only: a hard stop could block a
 // deploy of a live app whose secret we cannot see from here.

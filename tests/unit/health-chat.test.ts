@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const envState = vi.hoisted(() => ({ CHAT_ENABLED: true, MODEL_CHAT: 'mock' }));
+const envState = vi.hoisted(() => ({
+  CHAT_ENABLED: true,
+  MODEL_CHAT: 'mock',
+  MODEL_PITCH: 'some/model',
+}));
 vi.mock('@/lib/env', () => ({ env: envState }));
 vi.mock('@/lib/security/once', () => ({
   claimOnce: vi.fn(),
@@ -42,4 +46,21 @@ it('reports chat ok with a real model, or with chat switched off', async () => {
   envState.CHAT_ENABLED = false;
   envState.MODEL_CHAT = 'mock';
   expect((await (await GET()).json()).checks.chat).toBe('ok');
+});
+
+it('reports models degraded (still 200) whenever the pitch or chat model is the mock', async () => {
+  vi.setSystemTime(new Date(Date.now() + 120_000));
+  envState.MODEL_CHAT = 'some/model';
+  envState.MODEL_PITCH = 'mock';
+  let res = await GET();
+  expect(res.status).toBe(200);
+  let body = await res.json();
+  expect(body.status).toBe('ok');
+  expect(body.checks.models).toBe('degraded');
+  expect(body.reasons).toContain('MODEL_PITCH is "mock"');
+  vi.setSystemTime(new Date(Date.now() + 60_000));
+  envState.MODEL_PITCH = 'some/model';
+  res = await GET();
+  body = await res.json();
+  expect(body.checks.models).toBe('ok');
 });

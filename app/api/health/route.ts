@@ -19,7 +19,8 @@ import { claimOnce, pingRedis } from '@/lib/security/once';
  * `deadJobs: 'degraded'` (still 200, alerted once per job); only an unreachable database
  * or a stalled queue is 503. `checks.redis` is a real ping with a 1s deadline.
  * `checks.enrichment` is degraded (still 200) when pitches are switched off, so a deploy
- * with no pitch model is visible to monitoring.
+ * with no pitch model is visible to monitoring; `checks.models` likewise when MODEL_PITCH or
+ * MODEL_CHAT is the offline mock.
  */
 export const dynamic = 'force-dynamic';
 
@@ -103,6 +104,13 @@ export async function GET() {
   // No enrich handler means no pitch is ever written (production on the mock model): the
   // app still works, with the template pitch, but that is a degraded product.
   checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
+
+  // A mock pitch or chat model writes canned text: fine locally, never for real prospects
+  // (the env schema refuses it in production; this makes any other deploy visible).
+  const mocked = (['MODEL_PITCH', 'MODEL_CHAT'] as const).filter((key) => env[key] === 'mock');
+  checks.models = mocked.length > 0 ? 'degraded' : 'ok';
+  if (mocked.length > 0)
+    reasons.push(`${mocked.join(' and ')} ${mocked.length > 1 ? 'are' : 'is'} "mock"`);
 
   // Chat on, but answered by the mock model: visitors would get canned replies.
   checks.chat = env.CHAT_ENABLED && env.MODEL_CHAT === 'mock' ? 'degraded' : 'ok';

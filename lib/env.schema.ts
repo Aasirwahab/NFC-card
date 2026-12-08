@@ -210,6 +210,24 @@ export const serverEnvSchema = z
           });
         }
       }
+      // Real prospects never get canned mock text, and their details only go to models through
+      // OpenRouter with zero data retention (lib/ai/models.ts). Local, test and preview may mock.
+      for (const key of ['MODEL_PITCH', 'MODEL_CHAT'] as const) {
+        if (vars[key] === 'mock') {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'must be a real model id in production, not "mock"',
+          });
+        }
+      }
+      if (vars.MODEL_PROVIDER !== 'openrouter') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MODEL_PROVIDER'],
+          message: 'must be "openrouter" in production (zero data retention routing)',
+        });
+      }
     }
 
     if (vars.RESEND_API_KEY && !vars.EMAIL_FROM) {

@@ -36,7 +36,14 @@ describe('server environment (§22.3)', () => {
   });
 
   it('requires Upstash in production only, so limits cannot be silently off', () => {
-    const prod = { ...valid, VERCEL_ENV: 'production' };
+    const prod = {
+      ...valid,
+      VERCEL_ENV: 'production',
+      MODEL_PROVIDER: 'openrouter',
+      MODEL_PITCH: 'anthropic/claude-x',
+      MODEL_CHAT: 'anthropic/claude-x',
+      MODEL_API_KEY: 'key',
+    };
     const result = serverEnvSchema.safeParse(prod);
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.path[0])).toEqual([
@@ -52,6 +59,34 @@ describe('server environment (§22.3)', () => {
     ).toBe(true);
     expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: 'preview' }).success).toBe(true);
     expect(serverEnvSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it('refuses mock models and non-ZDR routing in production only', () => {
+    const prod = {
+      ...valid,
+      VERCEL_ENV: 'production',
+      UPSTASH_REDIS_REST_URL: 'https://redis.example.com',
+      UPSTASH_REDIS_REST_TOKEN: 'token',
+      MODEL_PITCH: 'mock',
+      MODEL_CHAT: 'mock',
+    };
+    const result = serverEnvSchema.safeParse(prod);
+    expect(result.error?.issues.map((i) => i.path[0])).toEqual([
+      'MODEL_PITCH',
+      'MODEL_CHAT',
+      'MODEL_PROVIDER',
+    ]);
+    const real = {
+      ...prod,
+      MODEL_PITCH: 'anthropic/claude-x',
+      MODEL_CHAT: 'anthropic/claude-x',
+      MODEL_API_KEY: 'key',
+    };
+    expect(serverEnvSchema.safeParse({ ...real, MODEL_PROVIDER: 'gateway' }).success).toBe(false);
+    expect(serverEnvSchema.safeParse({ ...real, MODEL_PROVIDER: 'openrouter' }).success).toBe(true);
+    // Local, test and preview keep the offline mock.
+    expect(serverEnvSchema.safeParse({ ...prod, VERCEL_ENV: 'preview' }).success).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...prod, VERCEL_ENV: undefined }).success).toBe(true);
   });
 
   it('refuses a Resend key with no sender, rather than failing on the first alert', () => {
