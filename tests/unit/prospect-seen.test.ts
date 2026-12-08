@@ -12,8 +12,8 @@ it('issues a readable flag at the page path beside the HttpOnly proof', () => {
     'tok',
     expect.objectContaining({ httpOnly: true, path: '/api/landing/ABCDEFGH' }),
   );
-  const [, value, options] = set.mock.calls[1];
-  expect(set.mock.calls[1][0]).toBe('prospect_visit_seen');
+  const [name, value, options] = set.mock.calls[1]!;
+  expect(name).toBe('prospect_visit_seen');
   expect(value).toBe('1');
   expect(options).toMatchObject({ path: '/c/ABCDEFGH' });
   expect(options.httpOnly).toBeUndefined();

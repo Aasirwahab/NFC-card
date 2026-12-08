@@ -29,10 +29,11 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   if (!isValidCode(code)) return fail('not_found', 404);
 
   // Per card AND IP (one venue Wi-Fi is one IP for a room of prospects), with a per-card cap.
-  const [ipLimit, cardLimit] = [
-    await checkRateLimit('landingRemove', `card:${code}:ip:${clientIp(await headers())}`),
-    await checkRateLimit('landingRemoveCard', `card:${code}`),
-  ];
+  const ip = clientIp(await headers());
+  const [ipLimit, cardLimit] = await Promise.all([
+    checkRateLimit('landingRemove', `card:${code}:ip:${ip}`),
+    checkRateLimit('landingRemoveCard', `card:${code}`),
+  ]);
   if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);
 
   const db = serviceClient();
