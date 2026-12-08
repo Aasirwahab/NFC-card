@@ -1,25 +1,18 @@
 import Link from 'next/link';
 import { ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
 import { printedCode } from '@/lib/cards/issue-batch';
-import { heldForReview } from '@/lib/domain/render-state';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
   boardFilters,
+  boardHref,
+  boardLeadState,
   boardMatches,
   leadStatus,
   relativeTime,
   whatsappHref,
-  type BoardFilter,
   type LeadState,
 } from '@/lib/rep/board';
 import styles from '../signal.module.css';
-
-function boardHref(eventId?: string, filter?: BoardFilter): string {
-  const query = new URLSearchParams();
-  query.set('event', eventId ?? 'all');
-  if (filter && filter !== 'all') query.set('filter', filter);
-  return `/dashboard?${query}`;
-}
 
 export function Board({
   sessions,
@@ -58,16 +51,7 @@ export function Board({
       const slot = Number(hour.format(registered));
       hourly[slot] = (hourly[slot] ?? 0) + 1;
     }
-    const state: LeadState = {
-      viewed: Boolean(session.first_viewed_at),
-      booked: session.bookings.some(
-        ({ status }) => status === 'confirmed' || status === 'rescheduled',
-      ),
-      complete: Boolean(session.details_completed_at),
-      enrichment: session.enrichment_status,
-      held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
-      edited: session.has_rep_pitch,
-    };
+    const state = boardLeadState(session, reviewBeforeLive);
     return { session, state };
   });
   const visible = leads.filter(({ state }) => boardMatches(selected, state));

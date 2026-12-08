@@ -1,3 +1,6 @@
+import type { BoardSession } from '@/lib/db/rep';
+import { heldForReview } from '@/lib/domain/render-state';
+
 export const boardFilters = [
   { key: 'follow-up', index: '02', label: 'Follow up' },
   { key: 'viewed', index: '03', label: 'Viewed' },
@@ -14,6 +17,35 @@ export type LeadState = {
   held: boolean;
   edited: boolean;
 };
+
+export function boardLeadState(session: BoardSession, reviewBeforeLive: boolean): LeadState {
+  return {
+    viewed: Boolean(session.first_viewed_at),
+    booked: session.bookings.some(
+      ({ status }) => status === 'confirmed' || status === 'rescheduled',
+    ),
+    complete: Boolean(session.details_completed_at),
+    enrichment: session.enrichment_status,
+    held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
+    edited: session.has_rep_pitch,
+  };
+}
+
+export function boardHref(eventId?: string, filter?: BoardFilter): string {
+  const query = new URLSearchParams();
+  query.set('event', eventId ?? 'all');
+  if (filter && filter !== 'all') query.set('filter', filter);
+  return `/dashboard?${query}`;
+}
+
+export function boardDate(now: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone,
+  }).format(now);
+}
 
 export function needsAttention(lead: LeadState): boolean {
   return (

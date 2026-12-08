@@ -22,7 +22,7 @@ import {
 } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { RestoreProspect } from './restore-prospect';
-import { activeBoardEvent } from '@/lib/rep/board';
+import { activeBoardEvent, boardDate } from '@/lib/rep/board';
 import { Board } from './board';
 
 export const metadata = { title: 'Board' };
@@ -66,12 +66,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   );
   const timezone = profile?.timezone ?? 'UTC';
   const now = new Date();
-  const today = new Intl.DateTimeFormat('en-CA', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: timezone,
-  }).format(now);
+  const today = boardDate(now, timezone);
   const boardEventId =
     event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
   const boardSessions =
@@ -180,7 +175,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
 
       {!progress.booking ? (
         <aside className={styles.bookingWarning}>
-          <Link href="/settings#booking_url">Add a booking link before you hand out cards</Link>
+          <Link href="/settings/card#booking_url">
+            Add a booking link before you hand out cards
+          </Link>
         </aside>
       ) : null}
 

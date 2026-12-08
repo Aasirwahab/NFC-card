@@ -177,7 +177,7 @@ export function ProfileForm({
           hint={
             profile?.booking_url && !parseBookingUrl(profile.booking_url)
               ? 'To enable booking on your prospect page, replace your saved link with a Cal.com link.'
-              : 'Your booking link. Prospects book straight from their page; leave it blank to hide booking.'
+              : 'Use a Cal.com link to let prospects book from their page. Leave it blank to hide booking.'
           }
           htmlFor="booking_url"
         >
@@ -205,7 +205,7 @@ export function ProfileForm({
         </Field>
 
         <Field
-          label="Spelling"
+          label="Page language"
           hint="Which English your pitches are written in."
           htmlFor="language"
         >
@@ -215,8 +215,8 @@ export function ProfileForm({
             defaultValue={kept(state, 'language', profile?.language ?? 'en-GB')}
             className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 h-12 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
           >
-            <option value="en-GB">British</option>
-            <option value="en-US">American</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="en-US">English (US)</option>
           </select>
         </Field>
         <DeviceTimezone current={profile?.timezone ?? 'UTC'} />
@@ -258,11 +258,34 @@ export function PitchVoiceForm({
 
   return (
     <form action={action}>
-      <Panel
-        title="How your notes sound"
-        hint="Applies to every prospect note the AI writes for you. You can still ask for a change on any one contact, or write your own."
-      >
-        <fieldset>
+      <Panel title="When a page goes live">
+        <label className="flex min-h-11 items-start gap-3">
+          <input
+            type="checkbox"
+            name="review_before_live"
+            defaultChecked={
+              state.error
+                ? 'review_before_live' in (state.values ?? {})
+                : (profile?.review_before_live ?? false)
+            }
+            className="accent-accent mt-1 h-5 w-5 shrink-0"
+          />
+          <span>
+            <span className="text-ink font-medium">Review each page before it goes live</span>
+            <span className="text-ink-3 block">
+              With auto-publish, pages go live as soon as they are written. Review holds each new
+              page until you approve it or write your own.
+            </span>
+          </span>
+        </label>
+
+        <div className="border-line border-t pt-4">
+          <h3 className="font-semibold">How your notes sound</h3>
+          <p className="text-ink-3 mt-1">
+            Applies to every prospect note the AI writes for you. You can still edit any note.
+          </p>
+        </div>
+        <fieldset id="pitch-tone">
           <legend className="text-ink-2 text-sm font-medium">Tone</legend>
           <input type="hidden" name="pitch_tone" value={tone} />
           <div className="mt-2 flex flex-wrap gap-2">
@@ -302,7 +325,7 @@ export function PitchVoiceForm({
         </Field>
 
         <Field
-          label="Words to never use"
+          label="Banned claims"
           htmlFor="pitch_avoid"
           hint="Separated by commas. A note that uses one is rewritten."
         >
@@ -315,30 +338,8 @@ export function PitchVoiceForm({
           />
         </Field>
 
-        <label className="flex min-h-11 items-start gap-3">
-          <input
-            type="checkbox"
-            name="review_before_live"
-            defaultChecked={
-              state.error
-                ? 'review_before_live' in (state.values ?? {})
-                : (profile?.review_before_live ?? false)
-            }
-            className="mt-1 h-5 w-5"
-          />
-          <span>
-            <span className="text-ink text-sm font-medium">
-              Review each page before it goes live
-            </span>
-            <span className="text-ink-3 block text-[13px]">
-              Off: the page goes live as soon as it is written. On: your prospect sees a short
-              holding page until you approve it in the preview, or write your own.
-            </span>
-          </span>
-        </label>
-
         <Status state={state} />
-        <SaveButton label="Save voice" />
+        <SaveButton label="Save publishing and voice" />
       </Panel>
     </form>
   );
@@ -691,14 +692,20 @@ const TOPICS = [
   },
 ] as const;
 
-export function KnowledgeForm({ entries }: { entries: Record<string, string> }) {
+export function KnowledgeForm({
+  entries,
+  topics,
+}: {
+  entries: Record<string, string>;
+  topics: readonly (typeof TOPICS)[number]['value'][];
+}) {
   return (
     <Panel
       title="Knowledge base"
       // §6: the spec is explicit that a markdown editor here kills adoption.
       hint="Plain text, no formatting. This is what the chatbot is allowed to answer from — and only this."
     >
-      {TOPICS.map((topic) => (
+      {TOPICS.filter((topic) => topics.includes(topic.value)).map((topic) => (
         <KnowledgeTopic
           key={topic.value}
           topic={topic.value}

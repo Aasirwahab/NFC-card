@@ -97,7 +97,7 @@ export function PhotoUpload({ name, photoUrl }: { name: string; photoUrl: string
   }
 
   return (
-    <div id="public-photo" tabIndex={-1} className="flex scroll-mt-24 items-center gap-4">
+    <div id="public-photo" tabIndex={-1} className="flex scroll-mt-24 flex-wrap items-center gap-4">
       {photoUrl ? (
         // A plain <img>: the file is one we stored, square and small.
         // eslint-disable-next-line @next/next/no-img-element
@@ -122,7 +122,7 @@ export function PhotoUpload({ name, photoUrl }: { name: string; photoUrl: string
         <p className="text-ink-3 mt-0.5 text-[13px] leading-snug">
           A face makes the page read as a person rather than a brochure.
         </p>
-        <div className="mt-2 flex items-center gap-3">
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           <button
             type="button"
             disabled={busy}
