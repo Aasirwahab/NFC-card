@@ -389,3 +389,108 @@ describe('no LinkedIn invitation without a LinkedIn button', () => {
     expect(qualityGate(body, saveOnly).failures.map((f) => f.check)).toContain('promises_booking');
   });
 });
+
+describe('5. never repeats the rep inputs word for word (T-062)', () => {
+  const PROBLEM =
+    'Our drivers lose two hours every day waiting for depot paperwork to be signed off by a supervisor';
+  const withProblem = (customProblem: string | null) => brief({ customProblem });
+  const withGuidance = (guidance: string | null) => brief({ guidance });
+  const withHook = (hook: string | null) => brief({ voice: { tone: 'warm', hook, avoid: [] } });
+  const echoes = (body: string, b: Brief) => checks(body, b).includes('echoes_input');
+
+  it('fails on an eight-word run of what they said', () => {
+    const body = `${GOOD}\nI know your drivers lose two hours every day waiting for paperwork.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(true);
+  });
+
+  it('ignores case, punctuation and curly apostrophes when comparing', () => {
+    const body = `${GOOD}\n"Our Drivers lose two hours -- every day, waiting for depot paperwork!"`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(true);
+    expect(echoes(`${GOOD}\nIt’s a driver’s day.`, withProblem("It's a driver's day."))).toBe(true);
+  });
+
+  it('passes a paraphrase of what they said', () => {
+    const body = `${GOOD}\nDrivers sit at the depot for hours while a supervisor signs paperwork off.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(false);
+  });
+
+  it('passes a seven-word overlap, one short of the threshold', () => {
+    const body = `${GOOD}\nYes, lose two hours every day waiting for a lift.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(false);
+  });
+
+  it('fails when a short problem (three words or more) is repeated whole', () => {
+    expect(
+      echoes(
+        `${GOOD}\nBack to manual timesheet entry again.`,
+        withProblem('manual timesheet entry'),
+      ),
+    ).toBe(true);
+  });
+
+  it('allows a one- or two-word topic, which the pitch is meant to name', () => {
+    expect(echoes(`${GOOD}\nDowntime costs add up.`, withProblem('downtime costs'))).toBe(false);
+    expect(echoes(`${GOOD}\nDowntime is the cost.`, withProblem('downtime'))).toBe(false);
+  });
+
+  it('fails when a tone instruction appears in the note', () => {
+    expect(echoes(`${GOOD}\nI will keep it formal.`, withGuidance('keep it formal'))).toBe(true);
+    expect(echoes(`${GOOD}\nSo, be warm about it.`, withGuidance('be warm'))).toBe(true);
+  });
+
+  it('passes when a tone instruction is followed rather than quoted', () => {
+    const formal = GOOD.replace('It was good to meet you', 'It was a pleasure to meet you');
+    expect(echoes(formal, withGuidance('keep it formal'))).toBe(false);
+    expect(echoes(GOOD, withGuidance('formal'))).toBe(false);
+  });
+
+  it('fails on an eight-word run of a long style request', () => {
+    const g = 'write short sentences and avoid jargon wherever you can, please';
+    expect(
+      echoes(
+        `${GOOD}\nI write short sentences and avoid jargon wherever you can.`,
+        withGuidance(g),
+      ),
+    ).toBe(true);
+  });
+
+  it('fails when the rep profile line is copied, whole or in a long run', () => {
+    expect(echoes(`${GOOD}\nWe cut idle time.`, withHook('We cut idle time.'))).toBe(true);
+    const hook = 'We help plant hire firms see every machine, every hour, without chasing anyone';
+    const body = `${GOOD}\nWe help plant hire firms see every machine, every hour, every day.`;
+    expect(echoes(body, withHook(hook))).toBe(true);
+  });
+
+  it('passes when the profile line is only paraphrased', () => {
+    const hook = 'We help plant hire firms see every machine, every hour, without chasing anyone';
+    expect(echoes(`${GOOD}\nWe give hire firms a live view of their fleet.`, withHook(hook))).toBe(
+      false,
+    );
+  });
+
+  it('is silent when the brief has none of the inputs', () => {
+    expect(echoes(GOOD, brief())).toBe(false);
+  });
+});
+
+describe('prompt: rep inputs are references, not copy (T-062)', () => {
+  const { instructions } = pitchPrompt(
+    brief({ voice: { tone: 'warm', hook: 'We cut idle time.', avoid: [] } }),
+    [],
+  );
+
+  it('treats the profile line as a voice reference only', () => {
+    expect(instructions).toContain('voice reference');
+    expect(instructions).not.toContain('close to as written');
+  });
+
+  it('forbids quoting what they said or the style request', () => {
+    expect(instructions).toMatch(/in_their_words[^]*never quote it/);
+    expect(instructions).toMatch(/Never quote it, repeat its/);
+  });
+
+  it('is recorded under a new prompt version', async () => {
+    const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v5');
+  });
+});
