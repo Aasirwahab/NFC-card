@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   set: vi.fn(),
   read: vi.fn(),
   release: vi.fn(),
+  hold: vi.fn(),
   kick: vi.fn(),
 }));
 
@@ -24,6 +25,7 @@ vi.mock('@/lib/security/once', () => ({
   setMarker: m.set,
   readMarker: m.read,
   releaseOnce: m.release,
+  holdOnce: m.hold,
 }));
 
 import { GET } from '@/app/api/cron/jobs/route';
@@ -36,6 +38,7 @@ const call = () =>
   );
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
   m.rpc.mockResolvedValue({ data: 0, error: null });
   m.email = false;
@@ -48,7 +51,7 @@ describe('cron retention purge claim', () => {
   it('claims the day with failClosed, so a Redis outage cannot repeat the purge', async () => {
     m.claim.mockResolvedValue(false);
     const body = await (await call()).json();
-    expect(m.claim).toHaveBeenCalledWith(expect.stringMatching(/^retention-purge:\d{4}-/), 93600, {
+    expect(m.claim).toHaveBeenCalledWith(expect.stringMatching(/^retention-purge:\d{4}-/), 360, {
       failClosed: true,
     });
     expect(m.rpc).not.toHaveBeenCalledWith('purge_expired_sessions', expect.anything());
@@ -77,28 +80,71 @@ describe('cron retention purge claim', () => {
     expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
   });
 
-  it('gives the day back when the purge fails, so the next sweep retries it', async () => {
+  const purges = () => m.rpc.mock.calls.filter(([name]) => name === 'purge_expired_sessions');
+  const batches = (sizes: (number | Error | 'error')[]) =>
+    m.rpc.mockImplementation(async (name: string) => {
+      if (name !== 'purge_expired_sessions') return { data: 0, error: null };
+      const next = sizes.shift() ?? 0;
+      if (next instanceof Error) throw next;
+      if (next === 'error') return { data: null, error: { message: 'lock timeout' } };
+      return { data: next, error: null };
+    });
+  const key = () => m.claim.mock.calls[0]![0] as string;
+
+  it('holds the day for 26 hours once nothing more is due', async () => {
     m.claim.mockResolvedValue(true);
-    m.rpc.mockImplementation(async (name: string) =>
-      name === 'purge_expired_sessions'
-        ? { data: null, error: { message: 'lock timeout' } }
-        : { data: 0, error: null },
-    );
+    batches([12]);
     await call();
-    expect(m.release).toHaveBeenCalledWith(m.claim.mock.calls[0]![0]);
-    expect(m.set).not.toHaveBeenCalled();
+    expect(m.hold).toHaveBeenCalledWith(key(), 93600);
+    expect(m.release).not.toHaveBeenCalled();
+    expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
   });
 
   it('keeps purging past a full batch of 500, and stops at the first short one', async () => {
     m.claim.mockResolvedValue(true);
-    const batches = [500, 500, 37];
-    m.rpc.mockImplementation(async (name: string) => ({
-      data: name === 'purge_expired_sessions' ? batches.shift() : 0,
-      error: null,
-    }));
+    batches([500, 500, 37]);
     expect((await (await call()).json()).purged).toBe(1037);
-    expect(m.rpc.mock.calls.filter(([name]) => name === 'purge_expired_sessions')).toHaveLength(3);
+    expect(purges()).toHaveLength(3);
+    expect(m.hold).toHaveBeenCalledWith(key(), 93600);
+  });
+
+  it('gives the day back after the call cap, so the next minute carries on', async () => {
+    m.claim.mockResolvedValue(true);
+    batches(Array(20).fill(500));
+    expect((await (await call()).json()).purged).toBe(5000);
+    expect(purges()).toHaveLength(10);
+    expect(m.release).toHaveBeenCalledWith(key());
+    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+  });
+
+  it('starts no purge call past the time reserve, and gives the day back', async () => {
+    m.claim.mockResolvedValue(true);
+    let now = Date.parse('2026-12-08T03:00:00Z');
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    m.rpc.mockImplementation(async (name: string) => {
+      if (name !== 'purge_expired_sessions') return { data: 0, error: null };
+      now += 100_000; // each full batch takes 100 seconds
+      return { data: 500, error: null };
+    });
+    await call();
+    expect(purges()).toHaveLength(2);
+    expect(m.release).toHaveBeenCalledWith(key());
+  });
+
+  it.each([
+    ['an error on the first call', ['error'] as const],
+    ['an error after a full batch', [500, 'error'] as const],
+    ['a thrown transport error', [500, new Error('fetch failed')] as const],
+  ])('cools down for five minutes after %s, never 26 hours', async (_name, sizes) => {
+    m.claim.mockResolvedValue(true);
+    batches([...sizes]);
+    const body = await (await call()).json();
+    expect(body.purged).toBeNull();
+    expect(m.hold).toHaveBeenCalledWith(key(), 300);
+    expect(m.hold).not.toHaveBeenCalledWith(key(), 93600);
     expect(m.release).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
   });
 
   it('alerts when the purge fails and has not succeeded for 3 days', async () => {

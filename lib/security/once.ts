@@ -74,6 +74,19 @@ export async function releaseOnce(key: string): Promise<void> {
   }
 }
 
+/**
+ * Re-holds a claim already won for a new length of time (best effort), e.g. to turn a short
+ * "running" claim into "done for today", or into a cooldown after a failure.
+ */
+export async function holdOnce(key: string, seconds: number): Promise<void> {
+  if (!redis) return;
+  try {
+    await withDeadline(redis.set(`taplead:once:${key}`, '1', { ex: seconds }), REDIS_DEADLINE_MS);
+  } catch {
+    // The running claim expires on its own, and the next run retries.
+  }
+}
+
 /** Records "this succeeded now" under `key` for `seconds`. Best effort: never throws. */
 export async function setMarker(key: string, seconds: number): Promise<void> {
   if (!redis) return;

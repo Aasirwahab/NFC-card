@@ -4,7 +4,7 @@ import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { claimOnce, readMarker, releaseOnce, setMarker } from '@/lib/security/once';
+import { claimOnce, holdOnce, readMarker, releaseOnce, setMarker } from '@/lib/security/once';
 import { supabaseJobStore } from '@/lib/jobs/store';
 import { bearerMatches } from '@/lib/security/bearer';
 
@@ -36,11 +36,21 @@ const PURGE_BATCH = 500;
 /** Calls per run: a full batch means more may be due, up to 5,000 sessions a run. */
 const PURGE_MAX_CALLS = 10;
 
+// Set explicitly: the purge loop below is bounded by it.
+export const maxDuration = 300;
+/** No purge call starts after this much of the run: one call, and the rest, must still fit. */
+const PURGE_START_BY_MS = (maxDuration - 120) * 1000;
+/** While a purge runs, its day claim lasts only this long, so a killed run is retried soon. */
+const PURGE_RUNNING_SECONDS = maxDuration + 60;
+/** After a failed purge: not every minute all day, but well before the day is out. */
+const PURGE_COOLDOWN_SECONDS = 5 * 60;
+
 export async function GET(request: Request) {
   if (!bearerMatches(request.headers.get('authorization'), env.CRON_SECRET)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
+  const startedAt = Date.now();
   const reaped = await supabaseJobStore.reap(STALE_AFTER_SECONDS);
 
   for (const job of reaped.filter((j) => j.outcome === 'dead')) {
@@ -79,41 +89,60 @@ export async function GET(request: Request) {
   let purged: number | null = null;
   const kick = await kickWorkers();
 
-  // After the kick, so a slow Redis can never delay the queue. Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
-  // back, rather than running a database delete on every minute's sweep.
+  // After the kick, so a slow Redis can never delay the queue. Once a day. Fails closed: with
+  // Redis unreachable the purge is skipped until it is back, rather than running a database
+  // delete on every minute's sweep.
+  //
+  // The day's claim is short while a purge runs (no two purges overlap, and a killed run is
+  // retried within minutes). It becomes "done for today" only once nothing more is due; a run
+  // stopped by the call cap or the clock gives it back, so the next minute continues; a
+  // failure holds it for a short cooldown.
   const purgeKey = `retention-purge:${new Date().toISOString().slice(0, 10)}`;
-  if (await claimOnce(purgeKey, 26 * 3600, { failClosed: true })) {
-    // Keep going while a call fills its batch, so a backlog past the cap is not left for a
-    // day. Each call is its own transaction; what one deleted stays deleted.
-    let error: { message: string } | null = null;
+  if (await claimOnce(purgeKey, PURGE_RUNNING_SECONDS, { failClosed: true })) {
+    // Each call is its own transaction; what one deleted stays deleted.
+    let error: string | null = null;
     let total = 0;
-    for (let call = 0; call < PURGE_MAX_CALLS; call++) {
-      const result = await serviceClient().rpc('purge_expired_sessions', {
-        p_months: env.RETENTION_MONTHS,
-      });
-      if (result.error) {
-        error = result.error;
-        break;
+    let drained = false;
+    try {
+      for (let call = 0; call < PURGE_MAX_CALLS; call++) {
+        if (Date.now() - startedAt > PURGE_START_BY_MS) break;
+        const result = await serviceClient().rpc('purge_expired_sessions', {
+          p_months: env.RETENTION_MONTHS,
+        });
+        if (result.error) {
+          error = result.error.message;
+          break;
+        }
+        total += result.data ?? 0;
+        if ((result.data ?? 0) < PURGE_BATCH) {
+          drained = true;
+          break;
+        }
       }
-      total += result.data ?? 0;
-      if ((result.data ?? 0) < PURGE_BATCH) break;
+    } catch (thrown) {
+      error = thrown instanceof Error ? thrown.message : String(thrown);
     }
     if (error) {
-      // Give the day back, so the next minute's sweep retries instead of waiting a day with
-      // pending erasures overdue. The purge is idempotent.
-      await releaseOnce(purgeKey);
-      console.error(JSON.stringify({ event: 'retention_purge_failed', error: error.message }));
+      // The database may still be finishing the call that timed out here: wait it out
+      // rather than start a second purge beside it.
+      await holdOnce(purgeKey, PURGE_COOLDOWN_SECONDS);
+      console.error(JSON.stringify({ event: 'retention_purge_failed', error, sessions: total }));
       // Failing for 3 days running (no success marker in that time) is worth an email.
       const lastOk = await readMarker(PURGE_OK_KEY);
       if (!lastOk || Date.now() - new Date(lastOk).getTime() > PURGE_STALE_MS) {
-        alert('retention_purge_stale', { lastSuccess: lastOk, error: error.message });
+        alert('retention_purge_stale', { lastSuccess: lastOk, error });
       }
     } else {
       purged = total;
       // The function returns the sessions purged; card leads and pilot requests are deleted
       // in the same call but not counted by it.
-      console.log(JSON.stringify({ event: 'retention_purge', sessions: purged }));
-      await setMarker(PURGE_OK_KEY, 14 * 86_400);
+      console.log(JSON.stringify({ event: 'retention_purge', sessions: purged, drained }));
+      if (drained) {
+        await holdOnce(purgeKey, 26 * 3600);
+        await setMarker(PURGE_OK_KEY, 14 * 86_400);
+      } else {
+        await releaseOnce(purgeKey);
+      }
     }
   }
 
