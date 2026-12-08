@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '@/lib/http/client';
+import { craftingStep } from '@/lib/domain/crafting-steps';
 
 /**
  * The `queued` / `processing` render state (spec §16).
@@ -28,9 +29,12 @@ const GIVE_UP_MS = 90_000;
 export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch: string }) {
   const router = useRouter();
   const [gaveUp, setGaveUp] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    const startedAt = Date.now();
+    const tick = setInterval(() => setElapsed(Date.now() - startedAt), 5_000);
 
     const poll = setInterval(async () => {
       // A backgrounded tab does not need the answer yet; the next tick after it returns will.
@@ -58,6 +62,7 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
     // the poll, and nothing impure during render.
     const giveUp = setTimeout(() => {
       clearInterval(poll);
+      clearInterval(tick);
       if (!cancelled) setGaveUp(true);
     }, GIVE_UP_MS);
 
@@ -65,6 +70,7 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
       cancelled = true;
       clearTimeout(giveUp);
       clearInterval(poll);
+      clearInterval(tick);
     };
   }, [code, router]);
 
@@ -102,13 +108,19 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
             />
           ))}
         </span>
-        Adding the finishing touches for you
+        {craftingStep(elapsed)}
       </div>
+      <p className="text-ink-3 mt-1.5 text-[13px]">
+        Usually under 2 minutes. This page updates by itself.
+      </p>
 
       <style>{`
         @keyframes insignar-pulse {
           0%, 100% { opacity: 0.3; transform: scale(0.85); }
           50%      { opacity: 1;   transform: scale(1); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [style*="insignar-pulse"] { animation: none !important; opacity: 0.7; }
         }
       `}</style>
     </div>

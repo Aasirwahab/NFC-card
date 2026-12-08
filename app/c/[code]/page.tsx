@@ -21,6 +21,7 @@ import { RepView } from './rep-view';
 import { Programmed, StaffTapBanner } from './programmed';
 import { OtherBrowser } from './other-browser';
 import { Unavailable } from './unavailable';
+import { CodeExpired } from './code-expired';
 
 /**
  * The dual-audience route (spec §8).
@@ -113,6 +114,8 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
   }
 
   if (resolved.audience === 'missing' && resolved.otherBrowser) return <OtherBrowser />;
+  if (resolved.audience === 'missing' && resolved.expired)
+    return <CodeExpired first={resolved.expired.repFirstName} />;
 
   if (resolved.audience === 'missing') {
     // Byte-identical to an unknown code: nothing distinguishes "no such card"

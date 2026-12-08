@@ -1424,6 +1424,10 @@ export type Database = {
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
+      grandfather_pitch_approvals: {
+        Args: { p_user_id: string };
+        Returns: number;
+      };
       set_rep_pitch: {
         Args: { p_session_id: string; p_user_id: string; p_text: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];

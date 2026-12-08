@@ -34,7 +34,7 @@ const rep: Owner['rep'] = {
     title: 'Share your details with {first}',
     intro: 'So {first} can get back to you. Only {first} sees this.',
     button: 'Share with {first}',
-    contactLabel: 'Email address or UK mobile',
+    contactLabel: 'Email or mobile number',
     contactRequired: true as const,
     fields: {
       name: { ask: false, required: false },

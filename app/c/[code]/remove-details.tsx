@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { apiSend } from '@/lib/http/client';
 
@@ -8,6 +9,7 @@ import { apiSend } from '@/lib/http/client';
  * emailing anyone. Two steps, because it cannot be undone.
  */
 export function RemoveDetails({ code }: { code: string }) {
+  const router = useRouter();
   const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'unproven' | 'error'>(
     'idle',
   );
@@ -21,6 +23,8 @@ export function RemoveDetails({ code }: { code: string }) {
         {},
       );
       setStep(result?.removed ? 'done' : 'unproven');
+      // The open page still holds the name and pitch; re-render it without them.
+      if (result?.removed) router.refresh();
     } catch {
       setStep('error');
     }

@@ -46,7 +46,7 @@ export function ShareDetails({ code, first }: { code: string; first: string }) {
       const status = caught instanceof ApiError ? caught.status : 0;
       setError(
         status === 400
-          ? 'Check your name and email address, and use a UK mobile number if you add one.'
+          ? 'Check your name and email address, and check the mobile number if you add one.'
           : status === 429
             ? 'Too many attempts. Please try again later.'
             : status === 403

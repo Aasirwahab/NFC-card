@@ -23,7 +23,12 @@ import { serviceClient } from '@/lib/db/service';
  * 'url_import' and 'pdf_import' as valid values.
  */
 
-export type SettingsState = { error?: string; saved?: boolean };
+export type SettingsState = {
+  error?: string;
+  saved?: boolean;
+  /** What the rep typed, handed back on an error so the form keeps it (client-added). */
+  values?: Record<string, string>;
+};
 
 const pitchVoiceSchema = z.object({
   pitch_tone: z.enum(['warm', 'direct', 'formal']).default('warm'),
@@ -46,8 +51,15 @@ export async function savePitchVoiceAction(
   const parsed = pitchVoiceSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: firstIssue(parsed.error) };
 
+  const db = serviceClient();
+  const { data: before } = await db
+    .from('profiles')
+    .select('review_before_live')
+    .eq('id', rep.userId)
+    .maybeSingle();
+
   // Update, not upsert: a rep with no profile yet has nothing to attach a voice to.
-  const { data, error } = await serviceClient()
+  const { data, error } = await db
     .from('profiles')
     .update(parsed.data)
     .eq('id', rep.userId)
@@ -55,6 +67,19 @@ export async function savePitchVoiceAction(
 
   if (error) return { error: 'Could not save your pitch voice.' };
   if (!data?.length) return { error: 'Save your name first, then set your voice.' };
+
+  // Turning review ON must not pull pages that are already live back to the holding
+  // page: every finished, unapproved pitch is approved as it stands. Only pitches
+  // produced from now on wait for the rep.
+  if (parsed.data.review_before_live && before && !before.review_before_live) {
+    const { error: grandfatherError } = await db.rpc('grandfather_pitch_approvals', {
+      p_user_id: rep.userId,
+    });
+    if (grandfatherError) {
+      await db.from('profiles').update({ review_before_live: false }).eq('id', rep.userId);
+      return { error: 'Could not turn review on. Nothing changed; try again.' };
+    }
+  }
 
   revalidatePath('/settings');
   return { saved: true };
