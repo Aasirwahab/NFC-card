@@ -39,6 +39,7 @@ import {
   resyncForEvent,
   SAVE_TIMEOUT_MS,
   saveFailureMessage,
+  saveStatus,
 } from '@/lib/capture/form-state';
 import {
   chipProblemsAllAreas,
@@ -137,6 +138,9 @@ export function DetailsForm({
   const linkedinRequest = useRef(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The last save never reached the server (no signal): `heldOnPhone` says the draft was kept.
+  const [offline, setOffline] = useState(false);
+  const [heldOnPhone, setHeldOnPhone] = useState(false);
   // The form as it was when last saved. "Saved" holds only while the form still matches it.
   const [savedJson, setSavedJson] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -206,6 +210,7 @@ export function DetailsForm({
     niche,
     problems,
     customProblems,
+    memorable,
   });
   const [restored, setRestored] = useState(false);
   useEffect(() => {
@@ -236,7 +241,13 @@ export function DetailsForm({
         if (v.niche !== baseline.niche) setSelectedNiches(parseNicheList(v.niche, niches));
         setProblems(v.problems);
         setCustomProblems(v.customProblems);
-        if (v.niche !== baseline.niche || v.customProblems.trim() || v.problems.length > 0)
+        setMemorable(v.memorable);
+        if (
+          v.niche !== baseline.niche ||
+          v.customProblems.trim() ||
+          v.memorable.trim() ||
+          v.problems.length > 0
+        )
           setMoreOpen(true);
         if (v.email || v.phone || v.website || v.linkedin) setContactsOpen(true);
         setRestored(true);
@@ -261,6 +272,7 @@ export function DetailsForm({
     niche,
     problems,
     customProblems,
+    memorable,
   };
   const draftJson = JSON.stringify(draftNow);
   const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline) });
@@ -516,18 +528,59 @@ export function DetailsForm({
         return;
       }
       clearDraft();
+      setOffline(false);
+      setHeldOnPhone(false);
       setBaseline(sentDraft);
       setSavedJson(sent);
       router.refresh();
     } catch (caught) {
       // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
-      setError(saveFailureMessage(caught));
+      if (caught instanceof NetworkError) {
+        // No signal: write the draft now (not after the autosave pause) so moving on is safe.
+        let held = false;
+        try {
+          window.localStorage.setItem(draftKey, serializeCaptureDraft(sentDraft, baseline));
+          held = true;
+        } catch {
+          /* storage unavailable: the rep stays here until it saves */
+        }
+        setOffline(true);
+        setHeldOnPhone(held);
+        setError(null);
+      } else {
+        setOffline(false);
+        setError(saveFailureMessage(caught));
+      }
       // A refused link or address is in the folded contact section: show it.
       if (caught instanceof ApiError && caught.status === 400) setContactsOpen(true);
     } finally {
       setSaving(false);
     }
   }
+
+  // A failed save for lack of signal tries again by itself: when the phone says it is back
+  // online, and every 15 seconds while it believes it is.
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  const busyRef = useRef(false);
+  useEffect(() => {
+    busyRef.current = saving;
+  });
+  useEffect(() => {
+    if (!offline) return;
+    const retry = () => {
+      if (!busyRef.current && navigator.onLine) void saveRef.current();
+    };
+    window.addEventListener('online', retry);
+    const timer = setInterval(retry, 15_000);
+    return () => {
+      window.removeEventListener('online', retry);
+      clearInterval(timer);
+    };
+  }, [offline]);
+  const status = saveStatus({ saving, saved, offline, heldOnPhone });
 
   async function regenerate() {
     setError(null);
@@ -881,7 +934,7 @@ export function DetailsForm({
                       if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field));
                     }}
-                    className="border-accent bg-accent h-10 rounded-lg border px-3 text-[13px] font-medium text-white"
+                    className="border-accent bg-accent h-11 rounded-lg border px-3 text-[13px] font-medium text-white"
                   >
                     {c.from === 'linkedin' ? 'Use LinkedIn’s' : 'Use the card’s'}
                   </button>
@@ -891,7 +944,7 @@ export function DetailsForm({
                     onClick={() =>
                       setCardConflicts((list) => list.filter((x) => x.field !== c.field))
                     }
-                    className="border-line bg-surface text-ink h-10 rounded-lg border px-3 text-[13px] font-medium"
+                    className="border-field-line bg-surface text-ink h-11 rounded-lg border px-3 text-[13px] font-medium"
                   >
                     Keep mine
                   </button>
@@ -1163,6 +1216,14 @@ export function DetailsForm({
       {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
           so a long form never hides the button or its feedback. -mx-4/px-4 match the rep surface padding. */}
       <div className="border-line-soft bg-surface/95 sticky bottom-0 z-10 -mx-4 mt-4 flex flex-col gap-2 border-t px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur">
+        {offline && !saving ? (
+          <p
+            className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
+            role="status"
+          >
+            {status.label}
+          </p>
+        ) : null}
         {error ? (
           <p
             className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
@@ -1176,7 +1237,7 @@ export function DetailsForm({
             Saved. We&rsquo;re putting their page together now.
           </p>
         ) : null}
-        {saved && !error ? (
+        {status.canMoveOn && !error ? (
           <Link
             href="/dashboard"
             className="border-line bg-surface text-ink [@media(hover:hover)_and_(pointer:fine)]:hover:border-ink-3 flex h-12 items-center justify-center rounded-lg border text-[15px] font-medium"
@@ -1261,7 +1322,7 @@ function EventPicker({
         value={eventId}
         disabled={busy}
         onChange={(e) => void change(e.target.value)}
-        className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 mt-1 h-11 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
+        className="border-field-line bg-surface text-ink focus:border-accent focus:ring-accent/20 mt-1 h-11 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
       >
         {events.map((event) => (
           <option key={event.id} value={event.id}>

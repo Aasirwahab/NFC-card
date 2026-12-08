@@ -11,6 +11,7 @@ describe('capture drafts', () => {
     niche: 'Property developers',
     problems: ['Deals stall waiting on funding'],
     customProblems: '',
+    memorable: '',
   };
 
   const empty = { ...draft, name: '', company: '', niche: '', problems: [] };
@@ -30,12 +31,20 @@ describe('capture drafts', () => {
     expect(stored.savedAt).toBeLessThanOrEqual(Date.now());
   });
 
-  it('excludes private notes and any other fields from local storage', () => {
-    const withPrivateNote = { ...draft, memorable: 'Private', memorable_info: 'Private' };
-    const text = serializeCaptureDraft(withPrivateNote, empty);
+  it('keeps the private note on the phone, and nothing outside the known fields', () => {
+    const text = serializeCaptureDraft(
+      { ...draft, memorable: 'Met at the bar', memorable_info: 'x' } as typeof draft,
+      empty,
+    );
+    expect(JSON.parse(text).fields.memorable).toBe('Met at the bar');
+    expect(text).not.toContain('memorable_info');
+  });
 
-    expect(text).not.toContain('memorable');
-    expect(text).not.toContain('Private');
+  it('brings a private note back after a reload', () => {
+    const stored = JSON.parse(
+      serializeCaptureDraft({ ...empty, memorable: 'Dog called Max' }, empty),
+    );
+    expect(restorableDraft(stored, empty, Date.now())?.memorable).toBe('Dog called Max');
   });
 });
 
@@ -150,6 +159,7 @@ describe('drafts follow unsaved changes', () => {
     niche: 'Property',
     problems: ['A'],
     customProblems: 'old note',
+    memorable: '',
   };
   const now = Date.parse('2026-12-04T12:00:00Z');
   const edit = (over: Partial<CaptureDraft>, at = now - 1000) => ({

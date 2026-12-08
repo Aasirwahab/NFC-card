@@ -19,6 +19,8 @@
   --color-surface-2: #efeae0;
   --color-line: #ddd6c8;
   --color-line-soft: #e9e3d6;
+  /* The edge of a form field: 3.9:1 on the field fill (WCAG 1.4.11). --color-line is for rules and cards. */
+  --color-field-line: #857e72;
 
   --color-ink: #14110f;
   --color-ink-2: #45403a;

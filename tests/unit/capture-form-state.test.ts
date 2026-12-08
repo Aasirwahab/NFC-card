@@ -100,3 +100,26 @@ describe('mergeNoteProblems', () => {
     expect(r.added).toBe(1);
   });
 });
+
+import { saveStatus } from '@/lib/capture/form-state';
+
+describe('saveStatus', () => {
+  const idle = { saving: false, saved: false, offline: false, heldOnPhone: false };
+  it('says Saving, then Saved, and lets the rep move on only when safe', () => {
+    expect(saveStatus({ ...idle, saving: true })).toEqual({ label: 'Saving…', canMoveOn: false });
+    expect(saveStatus({ ...idle, saved: true })).toEqual({ label: 'Saved', canMoveOn: true });
+  });
+  it('holds on the phone when offline with a local draft, and blocks without one', () => {
+    expect(saveStatus({ ...idle, offline: true, heldOnPhone: true })).toMatchObject({
+      label: expect.stringContaining('on this phone'),
+      canMoveOn: true,
+    });
+    expect(saveStatus({ ...idle, offline: true })).toMatchObject({
+      label: expect.stringContaining('Not saved'),
+      canMoveOn: false,
+    });
+  });
+  it('is quiet when nothing is pending', () => {
+    expect(saveStatus(idle)).toEqual({ label: null, canMoveOn: false });
+  });
+});

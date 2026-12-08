@@ -552,7 +552,7 @@
 
 .capture button[aria-pressed='false'] {
   background: transparent;
-  border-color: var(--color-line);
+  border-color: var(--color-field-line);
   color: var(--color-ink-2);
 }
 
