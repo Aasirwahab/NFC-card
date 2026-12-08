@@ -50,7 +50,7 @@ it('a held page still gets a removal token route; the form routes stay shut', as
   state.resolved = prospect(true);
   const visit = await prospectVisitAccess('ABCDEFGH');
   expect(visit).toMatchObject({ sessionId: 's1', screenQr: false });
-  const form = await prospectContactAccess('ABCDEFGH', false);
+  const form = await prospectContactAccess('ABCDEFGH');
   expect((form as Response).status).toBe(409);
 });
 
