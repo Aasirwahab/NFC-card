@@ -60,4 +60,13 @@ if (
   );
 }
 
+// A short webhook secret is easy to brute-force. Warn only: a hard stop could block a
+// deploy of a live app whose secret we cannot see from here.
+const calSecret = process.env.CAL_WEBHOOK_SECRET?.trim();
+if (calSecret && calSecret.length < 24) {
+  console.warn(
+    '\n!! WARNING: CAL_WEBHOOK_SECRET is shorter than 24 characters. Use a long random value.\n',
+  );
+}
+
 console.log('Environment check passed.');

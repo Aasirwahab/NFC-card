@@ -48,11 +48,15 @@ const FORBIDDEN_NAMES = [
   'CAL_WEBHOOK_SECRET',
   'UPSTASH_REDIS_REST_TOKEN',
   'SENTRY_DSN',
+  'SEARCH_API_KEY',
+  'SEARCH_FALLBACK_API_KEY',
+  'UPSTASH_REDIS_REST_URL',
+  'STAFF_EMAILS',
 ];
 
-/** Values, when this environment actually holds them. Short values are skipped. */
+/** Values, when this environment actually holds them. Values under 8 characters are skipped (too likely to match by chance). */
 const FORBIDDEN_VALUES = FORBIDDEN_NAMES.map((name) => [name, process.env[name]]).filter(
-  ([, value]) => typeof value === 'string' && value.length >= 20,
+  ([, value]) => typeof value === 'string' && value.length >= 8,
 );
 
 function* walk(dir) {
@@ -102,7 +106,7 @@ if (FORBIDDEN_VALUES.length === 0) {
   // failure mode this whole file exists to prevent.
   console.error(
     'Secret-leak check: no secret VALUES available to scan for — every secret in ' +
-      'this environment is unset or under 20 characters. Name checks still ran.',
+      'this environment is unset or under 8 characters. Name checks still ran.',
   );
   process.exit(1);
 }
