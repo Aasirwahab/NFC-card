@@ -14,7 +14,6 @@ export type Database = {
     Tables: {
       bookings: {
         Row: {
-          rescheduled_from_uid: string | null;
           id: string;
           session_id: string | null;
           provider: string;
@@ -24,9 +23,10 @@ export type Database = {
           starts_at: string | null;
           status: string;
           created_at: string;
+          rescheduled_from_uid: string | null;
+          legacy_unlinked: boolean;
         };
         Insert: {
-          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -36,9 +36,10 @@ export type Database = {
           starts_at?: string | null;
           status?: string;
           created_at?: string;
+          rescheduled_from_uid?: string | null;
+          legacy_unlinked?: boolean;
         };
         Update: {
-          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -48,6 +49,8 @@ export type Database = {
           starts_at?: string | null;
           status?: string;
           created_at?: string;
+          rescheduled_from_uid?: string | null;
+          legacy_unlinked?: boolean;
         };
         Relationships: [
           {
