@@ -1,6 +1,7 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { serviceClient } from '@/lib/db/service';
@@ -50,6 +51,8 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   // Saving a lead always succeeds. The enrichment budget gates only the job: over
   // budget, the details are saved and the page falls back to the template pitch.
   // A job already queued or running has paid; a new pitch after an edit pays again.
+  // With no pitch model (production on the mock) no worker would ever claim an enrich job, so
+  // none is queued: the details are saved and the page shows the template pitch at once.
   const { data: existing, error: existingError } = await db
     .from('jobs')
     .select('id')
@@ -59,7 +62,8 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     .limit(1);
   if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
   const enqueue =
-    existing.length > 0 || (await spendDailyBudget(rep.userId, 'enrichment')) === null;
+    !enrichmentDisabled() &&
+    (existing.length > 0 || (await spendDailyBudget(rep.userId, 'enrichment')) === null);
 
   const { data: session, error } = await db.rpc('save_session_details', {
     p_session_id: id,

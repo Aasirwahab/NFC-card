@@ -14,6 +14,8 @@ import { handlers } from '@/lib/jobs/handlers';
  * spent: a lead that will never be processed without a human) are unhealthy too.
  * Every reason is listed in `reasons`; stalled or dead also raises an alert, which is
  * emailed to staff at most once an hour per type (lib/alert-notify.ts).
+ * `checks.enrichment` is degraded (still 200) when pitches are switched off, so a deploy
+ * with no pitch model is visible to monitoring.
  */
 export const dynamic = 'force-dynamic';
 
@@ -79,6 +81,10 @@ export async function GET() {
 
   checks.redis =
     process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
+
+  // No enrich handler means no pitch is ever written (production on the mock model): the
+  // app still works, with the template pitch, but that is a degraded product.
+  checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
 
   const healthy = checks.database === 'ok' && checks.queue === 'ok' && checks.deadJobs === 'ok';
   const body = {

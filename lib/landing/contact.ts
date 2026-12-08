@@ -76,7 +76,8 @@ export async function queueContactAlert(sessionId: string, userId: string) {
     session_id: sessionId,
     user_id: userId,
   });
-  // A live job reads the latest submission when it runs.
+  // A live job picks this submission up: it re-reads after sending, so one that loaded
+  // before this save still sends it (lib/notify/contact.ts).
   if (error && !(error.code === '23505' && error.message.includes('jobs_one_live_per_session'))) {
     alert('contact_alert_enqueue_failed', { sessionId, code: error.code });
     return;

@@ -30,11 +30,14 @@ export function ProspectRequest({
   code,
   first,
   canAsk = true,
+  booked = false,
 }: {
   code: string;
   first: string;
   /** False once the conversation is closed (e.g. a booking): new requests would be refused. */
   canAsk?: boolean;
+  /** A meeting is booked: no new or edited requests, just the confirmation. */
+  booked?: boolean;
 }) {
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const [open, setOpen] = useState(false);
@@ -162,6 +165,16 @@ export function ProspectRequest({
     } finally {
       setBusy(false);
     }
+  }
+  // Booked: the request form (and any open request) gives way to a plain confirmation.
+  if (booked) {
+    return (
+      <section className={styles.section} aria-label="Your booking">
+        <p className={styles.rqLabel} role="status">
+          You&rsquo;re booked in with {first}.
+        </p>
+      </section>
+    );
   }
   // Closed and nothing to report: no empty section or divider.
   if (!canAsk && !request) return null;

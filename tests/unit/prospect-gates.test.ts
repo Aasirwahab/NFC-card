@@ -43,7 +43,10 @@ vi.mock('next/headers', () => ({
           : undefined,
   }),
 }));
-vi.mock('@/lib/ai/models', () => ({ modelFor: () => ({ model: 'test' }) }));
+vi.mock('@/lib/ai/models', () => ({
+  modelFor: () => ({ model: 'test' }),
+  enrichmentDisabled: () => false,
+}));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => null }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => true, sendEmail: state.sendEmail }));
 vi.mock('@/lib/env', () => ({

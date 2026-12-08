@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createNotifyContactHandler, type ContactAlertData } from '@/lib/notify/contact';
 import { createBudget } from '@/lib/jobs/budget';
 import { drain, runNext, type RunnerDeps } from '@/lib/jobs/runner';
 import { PermanentJobError, type Handlers, type JobStore } from '@/lib/jobs/types';
@@ -484,5 +485,86 @@ describe('queue_stats', () => {
       // cannot trip the "queue stalled" alert however long they wait.
       unhandled: 3,
     });
+  });
+});
+
+describe('contact alerts on the queue', () => {
+  const asked = (consentAt: string): ContactAlertData => ({
+    status: 'active',
+    to: 'rep@example.com',
+    repFirstName: 'Zaid',
+    prospectName: 'Tom',
+    email: null,
+    phone: '+447712345678',
+    answers: [],
+    consentAt,
+    request: { kind: 'call', channel: 'call' },
+  });
+
+  async function sessionId() {
+    const fx = await seedFixture(db, { cards: 1 });
+    const id = crypto.randomUUID();
+    await db.query(`select * from public.register_card($1, $2, $3, $4, $5, $6)`, [
+      id,
+      fx.codes[0]!,
+      fx.eventId,
+      fx.userId,
+      'Zaid',
+      null,
+    ]);
+    return { id, userId: fx.userId };
+  }
+  const queueAlert = (id: string, user: string) =>
+    db.query(
+      `insert into public.jobs(type, session_id, user_id) values ('notify_contact', $1, $2)`,
+      [id, user],
+    );
+
+  it('refuses a second live job, so the running job must pick up the newer request', async () => {
+    const { id, userId: user } = await sessionId();
+    await queueAlert(id, user);
+    await expect(queueAlert(id, user)).rejects.toThrow(/jobs_one_live_per_session/);
+  });
+
+  it('sends a request that was swallowed mid-run, and does not double-send on retry', async () => {
+    const { id, userId: user } = await sessionId();
+    await queueAlert(id, user);
+    let current = asked('2026-12-01T10:00:00.000Z');
+    const sent: string[] = [];
+    const alerted = new Set<string>();
+    let failOnce = true;
+    const handler = createNotifyContactHandler({
+      load: async (_s, kind) => (kind === 'request' ? current : null),
+      send: async (email) => {
+        sent.push(email.idempotencyKey!);
+        // The second request lands while the first is being sent, then the job fails once.
+        if (sent.length === 1) current = asked('2026-12-01T10:01:00.000Z');
+        if (sent.length === 2 && failOnce) {
+          failOnce = false;
+          throw new Error('mail provider timed out');
+        }
+        return 'sent';
+      },
+      appUrl: 'https://taplead.app',
+      lastAlertAt: async () => null,
+      alreadyAlerted: async (_s, kind, at) => alerted.has(`${kind}:${at}`),
+      recordAlert: async (_s, kind, at) => void alerted.add(`${kind}:${at}`),
+      log: () => undefined,
+    });
+
+    const first = await runNext(deps({ handlers: { notify_contact: handler } }));
+    expect(first.kind).toBe('retrying');
+    const { rows } = await db.query<{ id: string }>(
+      `select id from public.jobs where session_id = $1`,
+      [id],
+    );
+    await makeDue(rows[0]!.id);
+    const second = await runNext(deps({ handlers: { notify_contact: handler } }));
+    expect(second.kind).toBe('succeeded');
+    // First request once, second request attempted twice (failed, then retried): none lost.
+    expect(sent.filter((key) => key.endsWith('10:00:00.000Z'))).toHaveLength(1);
+    expect(alerted).toEqual(
+      new Set(['request:2026-12-01T10:00:00.000Z', 'request:2026-12-01T10:01:00.000Z']),
+    );
   });
 });

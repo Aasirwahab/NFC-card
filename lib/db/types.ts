@@ -968,6 +968,7 @@ export type Database = {
           prospect_submitted_phone: string | null;
           prospect_consent_at: string | null;
           prospect_answer_token_hash: string | null;
+          prospect_visit_token_hash: string | null;
           prospect_form_answers: Json | null;
         };
         Insert: {
@@ -1020,6 +1021,7 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
+          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
         };
         Update: {
@@ -1072,6 +1074,7 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
+          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
         };
         Relationships: [

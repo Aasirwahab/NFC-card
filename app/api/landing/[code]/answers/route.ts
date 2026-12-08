@@ -79,7 +79,7 @@ async function answers(request: Request, context: Context, write: boolean) {
       secure: true,
       sameSite: 'lax',
       path: `/api/landing/${code}`, // also sent to /remove, which needs the same proof
-      maxAge: 86400,
+      maxAge: 60 * 60 * 24 * 365, // the record is kept 12 months (privacy page); so is the way to remove it
     });
   await queueContactAlert(session.id, session.user_id);
   return json({ saved: true }, noStore);

@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   jobs: [] as unknown[],
   rpc: vi.fn(),
   kick: vi.fn(),
+  disabled: false,
 }));
+vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => mocks.disabled }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({
@@ -46,6 +48,7 @@ const save = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.jobs = [];
+  mocks.disabled = false;
   mocks.rpc.mockResolvedValue({ data: { id: ID }, error: null });
   mocks.limit.mockResolvedValue({ allowed: true, degraded: false, remaining: 5, retryAfter: 0 });
 });
@@ -84,5 +87,16 @@ describe('PATCH /api/sessions/[id] enrichment budget', () => {
       'save_session_details',
       expect.objectContaining({ p_enqueue: true }),
     );
+  });
+
+  it('saves but queues nothing, and spends no budget, when no pitch model is configured', async () => {
+    mocks.disabled = true;
+    expect((await save()).status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'save_session_details',
+      expect.objectContaining({ p_enqueue: false }),
+    );
+    expect(mocks.limit).not.toHaveBeenCalled();
+    expect(mocks.kick).not.toHaveBeenCalled();
   });
 });

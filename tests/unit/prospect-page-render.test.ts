@@ -82,6 +82,7 @@ const prospect = (over: Partial<Prospect> = {}, repOver: Partial<Owner['rep']> =
     eventName: 'Build Expo',
     playbook: null,
     repliesOpen: true,
+    booked: false,
     ...over,
   }) as Prospect;
 const owner = (over: Partial<Owner> = {}, repOver: Partial<Owner['rep']> = {}): Owner => ({
@@ -103,6 +104,23 @@ const at = (markup: string, text: string) => {
   expect(i, `"${text}" should be on the page`).toBeGreaterThan(-1);
   return i;
 };
+
+describe('after a booking', () => {
+  const booked = html(
+    createElement(ProspectView, { resolved: prospect({ booked: true, repliesOpen: false }) }),
+  );
+  it('says the prospect is booked in and offers no call request', () => {
+    expect(booked).toContain('booked in with');
+    expect(booked).not.toContain('to call me');
+    expect(booked).not.toContain('Send me the details');
+    expect(booked).not.toContain('closed to new requests');
+  });
+  it('still offers the call request when nothing is booked', () => {
+    const open = html(createElement(ProspectView, { resolved: prospect() }));
+    expect(open).toContain('to call me');
+    expect(open).not.toContain('booked in with');
+  });
+});
 
 describe('the full page', () => {
   const page = html(createElement(ProspectView, { resolved: prospect() }));

@@ -195,6 +195,8 @@ export type Resolved =
       playbook: Playbook | null;
       /** A follow-up request would be accepted now (not booked, closed or expired). */
       repliesOpen: boolean;
+      /** A confirmed or rescheduled booking exists: the page says so instead of asking for a call. */
+      booked: boolean;
     };
 
 export type Playbook = { why: string | null; checks: string[]; resourceUrl: string | null };
@@ -449,6 +451,7 @@ async function prospectView(
     eventDate: event?.event_date ?? null,
     playbook,
     repliesOpen: repliesOpen(session, bookedRes),
+    booked: (bookedRes.data ?? []).some((b) => REPLY_CLOSING_BOOKING_STATUSES.includes(b.status)),
   };
 }
 
