@@ -90,8 +90,8 @@ vi.mock('@/lib/db/service', () => ({
         q.limit = async (count: number) => ({ data: bookings.slice(0, count), error: null });
       }
       q.maybeSingle = async () => ({ data, error: null });
-      q.is = (column: string) => {
-        state.nullChecks.push(`${table}.${column}`);
+      q.is = (column: string, value: unknown) => {
+        if (value === null) state.nullChecks.push(`${table}.${column}`);
         return q;
       };
       q.then = (resolve: (value: unknown) => void) =>

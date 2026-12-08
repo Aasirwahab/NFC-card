@@ -15,19 +15,25 @@ vi.mock('@/lib/db/service', () => ({
 
 import { listProspectRemovals } from '@/lib/db/removals';
 
-it('offers Restore only for a pending notice still tied to its session', async () => {
+it('offers Restore only for a pending notice still tied to its active session', async () => {
   const recent = new Date(Date.now() - 3_600_000).toISOString();
-  const row = (id: string, session_id: string | null) => ({
+  const row = (id: string, session_id: string | null, status: string | null) => ({
     id,
     removed_at: recent,
     status: 'pending',
     session_id,
     events: null,
+    sessions: status ? { status } : null,
   });
-  state.rows = [row('linked', 's1'), row('stranded', null)];
+  state.rows = [
+    row('linked', 's1', 'active'),
+    row('stranded', null, null),
+    row('voided', 's2', 'voided'),
+  ];
   const notices = await listProspectRemovals('u1');
   expect(notices.map((n) => [n.id, n.restorable])).toEqual([
     ['linked', true],
     ['stranded', false],
+    ['voided', false],
   ]);
 });

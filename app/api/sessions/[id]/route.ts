@@ -95,6 +95,7 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
       .in('status', ['queued', 'running'])
       .eq('sessions.user_id', rep.userId)
       .eq('sessions.status', 'active')
+      .is('sessions.erasure_requested_at', null)
       .limit(1);
     if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
 
