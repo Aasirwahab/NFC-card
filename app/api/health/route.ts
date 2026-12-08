@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { alert } from '@/lib/alert';
+import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
 import { handlers } from '@/lib/jobs/handlers';
 import { claimOnce, pingRedis } from '@/lib/security/once';
@@ -102,6 +103,10 @@ export async function GET() {
   // No enrich handler means no pitch is ever written (production on the mock model): the
   // app still works, with the template pitch, but that is a degraded product.
   checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
+
+  // Chat on, but answered by the mock model: visitors would get canned replies.
+  checks.chat = env.CHAT_ENABLED && env.MODEL_CHAT === 'mock' ? 'degraded' : 'ok';
+  if (checks.chat === 'degraded') reasons.push('chat is enabled but MODEL_CHAT is "mock"');
 
   const healthy = checks.database === 'ok' && checks.queue === 'ok';
   const body = {

@@ -27,7 +27,12 @@ describe('next.config security headers', () => {
     expect(report).toMatch(/frame-src [^;]*https:\/\/cal\.com/);
     expect(report).toMatch(/script-src [^;]*https:\/\/app\.cal\.com/);
     expect(report).toMatch(/frame-src [^;]*https:\/\/app\.cal\.com/);
-    // The enforced policy is only frame-ancestors; nothing else can block the page yet.
-    expect(h['Content-Security-Policy']).toBe("frame-ancestors 'none'");
+    // Enforced: only the non-script directives; script-src, frame-src and connect-src stay report-only.
+    expect(h['Content-Security-Policy']).toBe(
+      "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    );
+    expect(h['Content-Security-Policy']).not.toMatch(
+      /script-src|frame-src|connect-src|default-src/,
+    );
   });
 });

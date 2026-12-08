@@ -20,13 +20,25 @@ const cspReportOnly = [
   "frame-ancestors 'none'",
 ].join('; ');
 
+/**
+ * Enforced: the directives that cannot break Next's inline scripts, the Cal.com embed
+ * (an iframe and scripts, governed by script-src/frame-src, which stay report-only) or
+ * Supabase (connect-src, also report-only). Our forms post to our own origin.
+ */
+const cspEnforced = [
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export const securityHeaders = [
   { key: 'X-Content-Type-Options', value: 'nosniff' },
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
   { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
-  { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+  { key: 'Content-Security-Policy', value: cspEnforced },
   { key: 'Content-Security-Policy-Report-Only', value: cspReportOnly },
 ];
 

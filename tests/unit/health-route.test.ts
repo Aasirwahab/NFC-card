@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/lib/security/once', () => ({ claimOnce: state.claim, pingRedis: state.ping }));
 
 vi.mock('@/lib/alert', () => ({ alert: state.alert }));
+vi.mock('@/lib/env', () => ({ env: { CHAT_ENABLED: true, MODEL_CHAT: 'some/model' } }));
 const handlerState = vi.hoisted(() => ({
   handlers: { enrich: () => {}, followup: () => {} } as Record<string, () => void>,
 }));

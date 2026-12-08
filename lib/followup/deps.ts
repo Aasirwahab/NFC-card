@@ -1,7 +1,7 @@
 import 'server-only';
 import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
-import { primaryProblem } from '@/lib/domain/pitch';
+import { primaryProblem, publicEventName } from '@/lib/domain/pitch';
 import type { FollowupData, FollowupDeps } from './handler';
 
 /** Production wiring for the followup handler. */
@@ -37,7 +37,7 @@ export function productionFollowupDeps(): FollowupDeps {
         linkedinUrl: s.linkedin_url,
         prospectEmail: s.prospect_email,
         problem: primaryProblem({ problems: s.problems, customProblems: s.custom_problems }),
-        eventName: event?.name ?? null,
+        eventName: publicEventName(event?.name),
         repFullName: profile?.full_name?.trim() || 'the team',
         businessName: business?.company_name ?? null,
       };

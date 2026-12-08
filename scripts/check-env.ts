@@ -47,4 +47,26 @@ if (
   );
 }
 
+// Same idea for chat: with the mock model, visitors get canned answers. Loud, not fatal.
+if (
+  (process.env.VERCEL_ENV ?? '') === 'production' &&
+  (process.env.CHAT_ENABLED ?? 'true').trim() !== 'false' &&
+  (!process.env.MODEL_CHAT?.trim() || process.env.MODEL_CHAT.trim() === 'mock')
+) {
+  console.warn(
+    '\n!! WARNING: VERCEL_ENV=production, CHAT_ENABLED is on, but MODEL_CHAT is "mock" or unset.\n' +
+      '!! Visitors will get canned chat replies and /api/health reports checks.chat: "degraded".\n' +
+      '!! Set MODEL_CHAT and MODEL_API_KEY, or set CHAT_ENABLED=false.\n',
+  );
+}
+
+// A short webhook secret is easy to brute-force. Warn only: a hard stop could block a
+// deploy of a live app whose secret we cannot see from here.
+const calSecret = process.env.CAL_WEBHOOK_SECRET?.trim();
+if (calSecret && calSecret.length < 24) {
+  console.warn(
+    '\n!! WARNING: CAL_WEBHOOK_SECRET is shorter than 24 characters. Use a long random value.\n',
+  );
+}
+
 console.log('Environment check passed.');
