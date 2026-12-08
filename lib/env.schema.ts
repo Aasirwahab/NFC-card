@@ -116,6 +116,32 @@ export const serverEnvSchema = z
         ),
     ),
 
+    /**
+     * Extra origins allowed to POST to the prospect-page routes (visit, remove), as a
+     * comma-separated list of https URLs. The app's own origin and its www/apex twin are
+     * always allowed; add a custom domain here. Optional.
+     */
+    ALLOWED_ORIGINS: blankAsUnset(
+      z
+        .string()
+        .default('')
+        .transform((v, ctx) => {
+          const origins: string[] = [];
+          for (const raw of v.split(',').map((e) => e.trim())) {
+            if (!raw) continue;
+            try {
+              const url = new URL(raw);
+              if (url.protocol !== 'https:') throw new Error('not https');
+              origins.push(url.origin);
+            } catch {
+              ctx.addIssue({ code: 'custom', message: `"${raw}" is not an https URL` });
+              return z.NEVER;
+            }
+          }
+          return origins;
+        }),
+    ),
+
     // Phase 5 — email and booking.
     RESEND_API_KEY: blankAsUnset(z.string().optional()),
     /** The sender, e.g. "INSIGNAR <alerts@taplead.app>". Required with a Resend key. */

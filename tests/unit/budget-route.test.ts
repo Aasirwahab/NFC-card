@@ -70,7 +70,7 @@ describe('POST /api/cards/batch budgets', () => {
     expect(response.status).toBe(201);
     expect(mocks.issueBatch).toHaveBeenCalled();
     const { spendDailyBudget } = await import('@/lib/security/budget');
-    const spend = await spendDailyBudget('u1', 'lookups');
+    const spend = await spendDailyBudget('u1', 'enrichment');
     expect(spend?.status).toBe(503);
   });
 });

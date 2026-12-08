@@ -81,16 +81,39 @@ describe('spendDailyBudget', () => {
 describe('spendDailyBudget when the limiter is down and denies', () => {
   it('answers 503 instead of letting paid work through, and alerts', async () => {
     mocks.check.mockResolvedValue({ allowed: false, degraded: true, remaining: 0, retryAfter: 30 });
-    const response = await spendDailyBudget('u9', 'lookups');
+    const response = await spendDailyBudget('u9', 'enrichment');
     expect(response?.status).toBe(503);
     expect(response?.headers.get('Retry-After')).toBe('60');
     expect(await response?.json()).toMatchObject({
       error: 'budget_unavailable',
-      budget: 'lookups',
+      budget: 'enrichment',
     });
     expect(mocks.alert).toHaveBeenCalledWith('budget_limiter_unavailable', {
-      budget: 'lookups',
+      budget: 'enrichment',
       failedOpen: false,
     });
+  });
+});
+
+describe('Redis outage', () => {
+  const closed = { allowed: false, degraded: true, remaining: 0, retryAfter: 30 };
+
+  it('lets a rep keep scanning on a quarter of the limit per instance, then 429s', async () => {
+    mocks.check.mockResolvedValue(closed);
+    const cap = Math.floor(DAILY_BUDGETS.playbookDraft.limit * 0.25);
+    for (let i = 0; i < cap; i++) {
+      expect(await spendDailyBudget('outage-rep', 'playbookDraft')).toBeNull();
+    }
+    const over = await spendDailyBudget('outage-rep', 'playbookDraft');
+    expect(over?.status).toBe(429);
+    // Another rep has their own allowance.
+    expect(await spendDailyBudget('other-rep', 'playbookDraft')).toBeNull();
+    expect(mocks.alert).toHaveBeenCalledWith('budget_limiter_unavailable', expect.anything());
+  });
+
+  it('stays fail-closed (503) for prospect chat answers and enrichment', async () => {
+    mocks.check.mockResolvedValue(closed);
+    expect((await spendDailyBudget('owner', 'chatAnswers'))?.status).toBe(503);
+    expect((await spendDailyBudget('owner', 'enrichment'))?.status).toBe(503);
   });
 });

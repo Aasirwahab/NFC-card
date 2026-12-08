@@ -50,8 +50,8 @@ export const LIMITS = {
   prospectAnswers: { tokens: 30, window: '1 m' },
   /** Contact or request submissions can send an alert. */
   prospectContact: { tokens: 5, window: '1 h' },
-  /** POST /api/landing/[code]/share: one visitor's submissions, spent only on a valid body. */
-  cardLeadIp: { tokens: 60, window: '1 h' },
+  /** POST /api/landing/[code]/share, per IP, spent only on a valid body. Generous: one booth Wi-Fi is one IP for a room (the per-card cap below bounds a card). */
+  cardLeadIp: { tokens: 300, window: '1 h' },
   /** The same route per card, spent only once the card is confirmed to show a portfolio. */
   cardLeadCard: { tokens: 30, window: '1 h' },
   /** Rep-side lookups (company site, LinkedIn candidates): each one is a paid search call. */
@@ -77,7 +77,7 @@ export const LIMITS = {
   /** The early access form on the home page. */
   earlyAccess: { tokens: 60, window: '1 h' },
   /** Sign-in and sign-up server actions, per IP. */
-  authSignIn: { tokens: 10, window: '1 m' },
+  authSignIn: { tokens: 30, window: '1 m' },
   authSignUp: { tokens: 10, window: '1 m' },
   /** The same actions per IP + email: slows guessing one account's password. */
   authSignInEmail: { tokens: 5, window: '15 m' },
