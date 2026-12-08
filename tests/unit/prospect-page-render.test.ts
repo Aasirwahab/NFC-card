@@ -198,13 +198,13 @@ describe('the full page', () => {
     const dated = html(
       createElement(ProspectView, { resolved: prospect({ eventDate: '2026-03-12' }) }),
     );
-    expect(dated).toContain('Build Expo · 12.03');
+    expect(dated).toContain('Build Expo · 12 Mar');
     const noEvent = html(
       createElement(ProspectView, {
         resolved: prospect({ eventName: null, eventDate: '2026-03-12' }),
       }),
     );
-    expect(noEvent).not.toContain('12.03');
+    expect(noEvent).not.toContain('12 Mar');
   });
 
   it('says booking is not set up when the pitch promises it but there is no link', () => {
