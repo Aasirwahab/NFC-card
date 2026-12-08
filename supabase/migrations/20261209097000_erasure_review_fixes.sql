@@ -19,7 +19,8 @@ set local lock_timeout = '5s';
 -- Also restored from their own files: delete_session, prospect_remove_session,
 -- restore_prospect_removal (20261209095000), release_card, void_session (20261209096000),
 -- register_card (20260921000600), complete_enrichment (20260922090000), record_chat_turn
--- (20260922093000), record_assistant_turn (20261114100000), save_followup_draft (20260928090000).
+-- (20260922093000), record_assistant_turn (20261114100000), save_followup_draft (20260928090000),
+-- restart_job, yield_job, fail_job, reap_jobs (20261208170000).
 --
 -- THE LOCK RULE. Every function that writes prospect data or changes a card or session takes,
 -- in this order and nothing before it:
