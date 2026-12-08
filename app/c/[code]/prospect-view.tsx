@@ -228,6 +228,8 @@ export function ProspectView({
               link={bookingLink}
               label={bookText}
               preview={preview}
+              first={first}
+              booked={resolved.booked}
             />
           ) : primaryCta === 'reply' ? (
             // No calendar: the rep replying personally is the one action, docked in thumb reach.
@@ -252,7 +254,7 @@ export function ProspectView({
                     repName={first}
                     preview={preview}
                     bookLabel={
-                      offerBookAfterSave({ hasBooking: Boolean(bookingLink) })
+                      offerBookAfterSave({ hasBooking: Boolean(bookingLink) }) && !resolved.booked
                         ? (bookText ?? undefined)
                         : undefined
                     }

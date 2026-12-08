@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { CalendarDays } from 'lucide-react';
 import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
+import { scheduleBookingRefresh } from '@/lib/booking/refresh';
 import { useCtaChain } from './cta-chain';
 import { StickyAction } from './sticky-action';
 
@@ -27,6 +28,8 @@ export function Booking({
   link,
   label,
   preview,
+  first,
+  booked,
 }: {
   code: string;
   sessionId: string;
@@ -35,6 +38,10 @@ export function Booking({
   /** The button text, e.g. "Book a 15-min call". */
   label: string;
   preview: boolean;
+  /** The rep's first name, for the confirmation. */
+  first: string;
+  /** The server shows a booking for this prospect: no way to book another. */
+  booked: boolean;
 }) {
   const [clicked, setClicked] = useState(false);
   // Opened by this button, or by the next step offered after saving the contact.
@@ -48,29 +55,48 @@ export function Booking({
   // Once Cal.com confirms a booking, re-read the page: the server now knows it is booked,
   // so "You're booked in" replaces the form instead of the stale calendar.
   const router = useRouter();
+  const bookedRef = useRef(booked);
   useEffect(() => {
-    if (!open || preview) return;
+    bookedRef.current = booked;
+  }, [booked]);
+  useEffect(() => {
+    if (!open || preview || booked) return;
     let live = true;
+    let cancel: (() => void) | undefined;
     void getCalApi()
       .then((cal) =>
         (cal as unknown as (...args: unknown[]) => void)('on', {
           action: 'bookingSuccessful',
           callback: () => {
-            if (live) router.refresh();
+            // The webhook can land after the embed's event: look a few times, then stop.
+            if (live && !cancel)
+              cancel = scheduleBookingRefresh(
+                () => router.refresh(),
+                () => bookedRef.current,
+              );
           },
         }),
       )
       .catch(() => undefined);
     return () => {
       live = false;
+      cancel?.();
     };
-  }, [open, preview, router]);
+  }, [open, preview, booked, router]);
 
   if (preview) {
     return (
       <p className="text-ink-3 mt-3 text-[13px]">
         Their booking calendar opens here. It is off in your preview, so you cannot book yourself by
         mistake.
+      </p>
+    );
+  }
+
+  if (booked) {
+    return (
+      <p className="bg-ok-bg text-ok mt-4 rounded-lg px-3 py-2.5 text-sm font-medium" role="status">
+        You&rsquo;re booked in with {first}.
       </p>
     );
   }
