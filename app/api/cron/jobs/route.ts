@@ -4,7 +4,7 @@ import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { claimOnce, readMarker, setMarker } from '@/lib/security/once';
+import { claimOnce, readMarker, releaseOnce, setMarker } from '@/lib/security/once';
 import { supabaseJobStore } from '@/lib/jobs/store';
 import { bearerMatches } from '@/lib/security/bearer';
 
@@ -31,6 +31,10 @@ import { bearerMatches } from '@/lib/security/bearer';
 const STALE_AFTER_SECONDS = 10 * 60;
 const PURGE_OK_KEY = 'retention-purge-ok';
 const PURGE_STALE_MS = 3 * 86_400_000;
+/** purge_expired_sessions deletes at most this many sessions per call (its `limit 500`). */
+const PURGE_BATCH = 500;
+/** Calls per run: a full batch means more may be due, up to 5,000 sessions a run. */
+const PURGE_MAX_CALLS = 10;
 
 export async function GET(request: Request) {
   if (!bearerMatches(request.headers.get('authorization'), env.CRON_SECRET)) {
@@ -77,15 +81,27 @@ export async function GET(request: Request) {
 
   // After the kick, so a slow Redis can never delay the queue. Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
   // back, rather than running a database delete on every minute's sweep.
-  if (
-    await claimOnce(`retention-purge:${new Date().toISOString().slice(0, 10)}`, 26 * 3600, {
-      failClosed: true,
-    })
-  ) {
-    const { data, error } = await serviceClient().rpc('purge_expired_sessions', {
-      p_months: env.RETENTION_MONTHS,
-    });
+  const purgeKey = `retention-purge:${new Date().toISOString().slice(0, 10)}`;
+  if (await claimOnce(purgeKey, 26 * 3600, { failClosed: true })) {
+    // Keep going while a call fills its batch, so a backlog past the cap is not left for a
+    // day. Each call is its own transaction; what one deleted stays deleted.
+    let error: { message: string } | null = null;
+    let total = 0;
+    for (let call = 0; call < PURGE_MAX_CALLS; call++) {
+      const result = await serviceClient().rpc('purge_expired_sessions', {
+        p_months: env.RETENTION_MONTHS,
+      });
+      if (result.error) {
+        error = result.error;
+        break;
+      }
+      total += result.data ?? 0;
+      if ((result.data ?? 0) < PURGE_BATCH) break;
+    }
     if (error) {
+      // Give the day back, so the next minute's sweep retries instead of waiting a day with
+      // pending erasures overdue. The purge is idempotent.
+      await releaseOnce(purgeKey);
       console.error(JSON.stringify({ event: 'retention_purge_failed', error: error.message }));
       // Failing for 3 days running (no success marker in that time) is worth an email.
       const lastOk = await readMarker(PURGE_OK_KEY);
@@ -93,7 +109,7 @@ export async function GET(request: Request) {
         alert('retention_purge_stale', { lastSuccess: lastOk, error: error.message });
       }
     } else {
-      purged = data ?? 0;
+      purged = total;
       // The function returns the sessions purged; card leads and pilot requests are deleted
       // in the same call but not counted by it.
       console.log(JSON.stringify({ event: 'retention_purge', sessions: purged }));
