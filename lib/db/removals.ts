@@ -6,6 +6,8 @@ export type ProspectRemoval = {
   removedAt: string;
   eventName: string | null;
   status: 'pending' | 'restored' | 'erased';
+  /** Still inside the seven-day window, so the rep may restore it. */
+  restorable: boolean;
 };
 
 const NOTICE_DAYS = 14;
@@ -29,5 +31,7 @@ export async function listProspectRemovals(userId: string): Promise<ProspectRemo
     removedAt: row.removed_at,
     eventName: row.events?.name ?? null,
     status: row.status as ProspectRemoval['status'],
+    restorable:
+      row.status === 'pending' && Date.now() - Date.parse(row.removed_at) < 7 * 86_400_000,
   }));
 }

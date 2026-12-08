@@ -11,7 +11,12 @@ import { CARD_LEAD_CONSENT_VERSION, type CardLead } from '@/lib/domain/card-lead
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { contactToken, contactTokenHash, prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
+import {
+  contactToken,
+  contactTokenHash,
+  prospectAnswerHash,
+  queueContactAlert,
+} from '@/lib/landing/contact';
 import { setProspectCookie } from '@/lib/landing/cookies';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 

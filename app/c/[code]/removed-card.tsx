@@ -9,7 +9,9 @@ export function RemovedCard() {
         <p className={styles.companyLine}>This card no longer shows the prospect page.</p>
       </main>
       <footer className={styles.footer}>
-        <Link href="/privacy" className="underline underline-offset-2">Privacy</Link>
+        <Link href="/privacy" className="underline underline-offset-2">
+          Privacy
+        </Link>
       </footer>
     </div>
   );

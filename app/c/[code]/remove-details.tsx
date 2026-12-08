@@ -17,11 +17,10 @@ export function RemoveDetails({ code }: { code: string }) {
   async function remove() {
     setStep('busy');
     try {
-      const result = await apiSend<{ removed?: boolean; scope?: 'session' | 'request' | 'pending' }>(
-        `/api/landing/${code}/remove`,
-        'POST',
-        {},
-      );
+      const result = await apiSend<{
+        removed?: boolean;
+        scope?: 'session' | 'request' | 'pending';
+      }>(`/api/landing/${code}/remove`, 'POST', {});
       if (!result?.removed) setStep('unproven');
       else if (result.scope === 'request') setStep('request_done');
       else setStep(result.scope === 'pending' ? 'pending' : 'done');

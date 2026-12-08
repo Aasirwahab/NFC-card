@@ -98,10 +98,12 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     }
     if (!data) return json({ ok: true, removed: false });
     // No personal data in the log: only that a prospect used the control, and how.
-    console.info(JSON.stringify({
-      event: pending ? 'prospect_erasure_requested' : 'prospect_removed_own_record',
-      proof: fullProof,
-    }));
+    console.info(
+      JSON.stringify({
+        event: pending ? 'prospect_erasure_requested' : 'prospect_removed_own_record',
+        proof: fullProof,
+      }),
+    );
     return json({ ok: true, removed: true, scope: pending ? 'pending' : 'session' });
   }
 

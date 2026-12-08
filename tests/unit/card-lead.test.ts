@@ -29,6 +29,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) =>
       name.startsWith('phone_card_ABCDEFGH_') ? { value: state.screenCookie } : undefined,
+    set: () => undefined,
   }),
 }));
 vi.mock('next/server', async (importOriginal) => ({
@@ -85,6 +86,7 @@ vi.mock('@/lib/db/service', () => ({
         state.filters.push([key, value]);
         return q;
       };
+      q.is = () => q;
       q.maybeSingle = async () => ({ data, error: null });
       q.insert = async (row: Row) => {
         state.writes.push({ table, op: 'insert', row });
@@ -189,6 +191,7 @@ describe('POST /api/landing/[code]/share on a written-but-unverified card', () =
       p_note: null,
       p_consent_version: expect.any(String),
       p_notify: true,
+      p_visitor_token_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     await Promise.all(state.afters.map((fn) => fn()));
     expect(state.kick).toHaveBeenCalledOnce();

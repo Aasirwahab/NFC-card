@@ -30,7 +30,9 @@ export function RestoreProspect({ id }: { id: string }) {
         {state === 'restoring' ? 'Restoring…' : state === 'restored' ? 'Restored' : 'Restore'}
       </button>
       {state === 'error' ? (
-        <p role="alert" className="text-crit">Couldn’t restore the page. The restore window may have ended.</p>
+        <p role="alert" className="text-crit">
+          Couldn’t restore the page. The restore window may have ended.
+        </p>
       ) : null}
     </>
   );

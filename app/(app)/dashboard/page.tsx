@@ -171,12 +171,14 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
                 {formatInZone(removal.removedAt, timezone)}
                 {removal.status === 'pending' ? (
                   <>
-                    {Date.now() - Date.parse(removal.removedAt) < 7 * 86_400_000 ? (
+                    {removal.restorable ? (
                       <>
                         {' · Permanently deleted after seven days.'}
                         <RestoreProspect id={removal.id} />
                       </>
-                    ) : ' · Awaiting permanent deletion.'}
+                    ) : (
+                      ' · Awaiting permanent deletion.'
+                    )}
                   </>
                 ) : null}
               </li>

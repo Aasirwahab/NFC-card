@@ -16,7 +16,7 @@ export type StaffTapOutcome = 'preview' | 'continue';
 
 export function decideStaffTap(
   tap: StaffTap,
-  audienceIfSignedIn: 'rep' | 'owner' | 'prospect' | 'missing' | 'unavailable',
+  audienceIfSignedIn: 'rep' | 'owner' | 'prospect' | 'missing' | 'unavailable' | 'removed',
 ): StaffTapOutcome {
   if (tap === 'not_applicable') return 'continue';
   if (tap === 'verified') return 'preview';

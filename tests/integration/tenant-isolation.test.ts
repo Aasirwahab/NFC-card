@@ -153,6 +153,11 @@ const SEEDS: Seed[] = [
       `insert into public.staff_audit_log (actor_email, action) values ('s@example.com', 'a${x.n}')`,
   },
   {
+    // Service-only tombstones (one-way UID hashes, no owner): nobody may read them.
+    table: 'erased_booking_uids',
+    sql: (x) => `insert into public.erased_booking_uids (uid_hash) values ('h${x.u}${x.n}')`,
+  },
+  {
     table: 'screen_card_codes',
     sql: (x) => `insert into public.screen_card_codes (code, issued_at) values ('SC${x.n}', now())`,
   },

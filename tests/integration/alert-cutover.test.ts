@@ -13,7 +13,10 @@ it('backfills old worker events by their occurrence, including an open request c
       const requestId = crypto.randomUUID();
       ids.push(requestId);
       await db.query("select public.register_card($1, $2, $3, $4, 'Rep', null)", [
-        sessionId, codes[index], eventId, userId,
+        sessionId,
+        codes[index],
+        eventId,
+        userId,
       ]);
       await db.query(
         `insert into public.prospect_requests
@@ -27,7 +30,9 @@ it('backfills old worker events by their occurrence, including an open request c
         [sessionId, occurredAt],
       );
     }
-    await db.exec(readFileSync('supabase/migrations/20261208140000_prospect_request_alert_sent.sql', 'utf8'));
+    await db.exec(
+      readFileSync('supabase/migrations/20261208140000_prospect_request_alert_sent.sql', 'utf8'),
+    );
     const { rows } = await db.query<{ id: string; alert_sent_at: Date | null }>(
       'select id, alert_sent_at from public.prospect_requests',
     );

@@ -40,6 +40,7 @@ describe('migrations', () => {
       'chat_messages',
       'chat_unanswered',
       'early_access_requests',
+      'erased_booking_uids',
       'event_digests',
       'events',
       'followup_drafts',

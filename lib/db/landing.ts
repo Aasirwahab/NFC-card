@@ -227,7 +227,9 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
 
   const { data: card, error: cardError } = await db
     .from('cards')
-    .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
+    .select(
+      'id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed',
+    )
     .eq('code', code)
     .maybeSingle();
 
@@ -390,7 +392,9 @@ async function readGate(code: string): Promise<PageGate> {
     'gate card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
+      .select(
+        'id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed',
+      )
       .eq('code', code)
       .maybeSingle(),
   );
@@ -650,7 +654,9 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     'contact card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
+      .select(
+        'id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed',
+      )
       .eq('code', code)
       .maybeSingle(),
   );

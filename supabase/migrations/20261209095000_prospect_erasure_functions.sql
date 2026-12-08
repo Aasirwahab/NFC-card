@@ -223,6 +223,7 @@ declare
   v_old_status      text;
   v_linked          uuid;
   v_missing_session boolean;
+  v_erased          boolean;
 begin
   -- An unseen UID has no booking row to lock yet.
   perform pg_advisory_xact_lock(hashtextextended('booking:' || p_uid, 0));
@@ -247,11 +248,14 @@ begin
 
   -- Check after the session and booking locks. An erasure might have committed
   -- while this delivery was waiting, including a cancellation with no session metadata.
-  if exists (
+  -- An erased UID may still be recorded (the rep keeps the slot), but never with PII.
+  v_erased := exists (
     select 1 from public.erased_booking_uids
      where uid_hash = encode(sha256(convert_to(p_uid, 'UTF8')), 'hex')
-  ) then
-    return 'unchanged';
+  );
+  if v_erased then
+    v_missing_session := true;
+    v_session := null;
   end if;
 
   insert into public.bookings
@@ -264,11 +268,11 @@ begin
   on conflict (provider, provider_event_id) do update
      set status         = excluded.status,
          starts_at      = coalesce(excluded.starts_at, bookings.starts_at),
-         prospect_email = case when v_missing_session and bookings.session_id is null then null
+         prospect_email = case when (v_missing_session and bookings.session_id is null) or v_erased then null
                                else coalesce(excluded.prospect_email, bookings.prospect_email) end,
-         prospect_name  = case when v_missing_session and bookings.session_id is null then null
+         prospect_name  = case when (v_missing_session and bookings.session_id is null) or v_erased then null
                                else coalesce(excluded.prospect_name, bookings.prospect_name) end,
-         session_id     = coalesce(bookings.session_id, excluded.session_id);
+         session_id     = case when v_erased then null else coalesce(bookings.session_id, excluded.session_id) end;
 
   -- The booking this one replaces keeps its row, marked rescheduled.
   if p_rescheduled_from is not null then
