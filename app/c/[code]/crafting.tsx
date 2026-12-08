@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { pollDelay } from '@/lib/browser/poll-delay';
 import { apiGet } from '@/lib/http/client';
 import { craftingStep } from '@/lib/domain/crafting-steps';
 
@@ -23,7 +24,12 @@ import { craftingStep } from '@/lib/domain/crafting-steps';
  * status-only route returns one string and no personal data (§16).
  */
 
-const POLL_INTERVAL_MS = 3_000;
+// Fast while the pitch is most likely about to land, slower as the wait drags on (3s, 5s, 8s).
+const POLL_STEPS = [
+  [0, 3_000],
+  [15_000, 5_000],
+  [45_000, 8_000],
+] as const;
 const GIVE_UP_MS = 90_000;
 
 export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch: string }) {
@@ -36,9 +42,15 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
     const startedAt = Date.now();
     const tick = setInterval(() => setElapsed(Date.now() - startedAt), 5_000);
 
-    const poll = setInterval(async () => {
+    let poll: ReturnType<typeof setTimeout>;
+    const next = () => {
+      if (cancelled) return;
+      poll = setTimeout(() => void check(), pollDelay(Date.now() - startedAt, POLL_STEPS));
+    };
+    const check = async () => {
       // A backgrounded tab does not need the answer yet; the next tick after it returns will.
-      if (cancelled || document.visibilityState === 'hidden') return;
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') return next();
 
       try {
         // Same-origin, status only: { status: "queued" | "completed" | ... }.
@@ -48,20 +60,22 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
         );
 
         if (status === 'completed' || status === 'failed' || status === 'held') {
-          clearInterval(poll);
           // Re-render on the server, which reads the freshly committed pitch.
           router.refresh();
+          return;
         }
       } catch {
         // Offline, or the poll was refused. Keep waiting; the give-up timer is
         // the backstop and the prospect sees no error either way.
       }
-    }, POLL_INTERVAL_MS);
+      next();
+    };
+    next();
 
     // The give-up timer owns the deadline on its own — no elapsed-time maths in
     // the poll, and nothing impure during render.
     const giveUp = setTimeout(() => {
-      clearInterval(poll);
+      clearTimeout(poll);
       clearInterval(tick);
       if (!cancelled) setGaveUp(true);
     }, GIVE_UP_MS);
@@ -69,7 +83,7 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
     return () => {
       cancelled = true;
       clearTimeout(giveUp);
-      clearInterval(poll);
+      clearTimeout(poll);
       clearInterval(tick);
     };
   }, [code, router]);
