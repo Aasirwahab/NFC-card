@@ -79,11 +79,42 @@ describe('rep reads', () => {
     },
   );
 
-  it('lets the dashboard error boundary handle a failed shared-details read', async () => {
+  /** Walks a React element tree: text nodes, and a `panel:<label>` for each PanelError. */
+  function collect(node: unknown, out: string[] = []): string[] {
+    if (typeof node === 'string') out.push(node);
+    else if (Array.isArray(node)) node.forEach((child) => collect(child, out));
+    else if (node && typeof node === 'object' && 'props' in node) {
+      const { type, props } = node as {
+        type: { name?: string } | string;
+        props: { label?: string; children?: unknown };
+      };
+      if (typeof type === 'function' && type.name === 'PanelError')
+        out.push(`panel:${props.label}`);
+      collect(props.children, out);
+    }
+    return out;
+  }
+
+  const renderDashboard = () =>
+    DashboardPage({ searchParams: Promise.resolve({}), params: Promise.resolve({}) });
+
+  it.each(['sessions', 'profiles', 'business_profiles', 'playbook_entries'])(
+    'lets the dashboard error boundary handle a failed core %s read',
+    async (table) => {
+      from.mockImplementation((name) => builder(name === table ? failed : empty));
+      await expect(renderDashboard()).rejects.toThrow('database unavailable');
+    },
+  );
+
+  it('degrades the dashboard, with a logged notice, when the shared-details panel fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     listCardLeads.mockRejectedValue(new Error('database unavailable'));
-    await expect(
-      DashboardPage({ searchParams: Promise.resolve({}), params: Promise.resolve({}) }),
-    ).rejects.toThrow('database unavailable');
+    const tree = await renderDashboard();
+    const found = collect(tree);
+    expect(found).toContain('panel:Shared details');
+    expect(found).not.toContain('All caught up.');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('dashboard_panel_failed'));
+    log.mockRestore();
   });
 
   it.each(['card_batches', 'cards'])(
