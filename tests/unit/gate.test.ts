@@ -271,14 +271,31 @@ describe("the rep's pitch voice", () => {
     expect(result.failures.map((f) => f.check)).toContain('avoided_phrase');
   });
 
-  it("treats the rep's own hook as supported content, and parses the avoid list", async () => {
+  it("does not treat the rep's own hook as evidence, and parses the avoid list", async () => {
     const { briefText, parseAvoid } = await import('@/lib/enrich/brief');
     const b = brief({
       voice: { tone: 'warm', hook: 'We install telematics in a day.', avoid: [] },
     });
-    expect(briefText(b)).toContain('telematics in a day');
+    expect(briefText(b)).not.toContain('telematics in a day');
     expect(parseAvoid('cheap, jargon\nsynergy; x')).toEqual(['cheap', 'jargon', 'synergy']);
     expect(parseAvoid(null)).toEqual([]);
+  });
+
+  it('rejects a credential mentioned only in the rep voice sample', () => {
+    const b = brief({
+      voice: { tone: 'warm', hook: 'We are an ISO 27001 certified team.', avoid: [] },
+    });
+    const body = GOOD.replace(
+      'Across seven depots,',
+      'As an ISO 27001 certified team, across seven depots,',
+    );
+    expect(checks(body, b)).toContain('unsupported_claim');
+    // The same credential in the business data is fine.
+    const supported = brief({
+      voice: b.voice,
+      business: { ...b.business, knowledge: 'about: We are an ISO 27001 certified team.' },
+    });
+    expect(checks(body, supported)).not.toContain('unsupported_claim');
   });
 
   it('puts tone, own line and never_say in the prompt, and keeps the private note out', async () => {
@@ -406,7 +423,9 @@ describe('5. never repeats the rep inputs word for word (T-062)', () => {
   it('ignores case, punctuation and curly apostrophes when comparing', () => {
     const body = `${GOOD}\n"Our Drivers lose two hours -- every day, waiting for depot paperwork!"`;
     expect(echoes(body, withProblem(PROBLEM))).toBe(true);
-    expect(echoes(`${GOOD}\nIt’s a driver’s day.`, withProblem("It's a driver's day."))).toBe(true);
+    expect(echoes(`${GOOD}\nIt’s a driver’s day.`, withGuidance("It's a driver's day."))).toBe(
+      true,
+    );
   });
 
   it('passes a paraphrase of what they said', () => {
@@ -419,18 +438,42 @@ describe('5. never repeats the rep inputs word for word (T-062)', () => {
     expect(echoes(body, withProblem(PROBLEM))).toBe(false);
   });
 
-  it('fails when a short problem (three words or more) is repeated whole', () => {
+  it('allows a short problem topic, which the pitch is meant to name', () => {
     expect(
       echoes(
         `${GOOD}\nBack to manual timesheet entry again.`,
         withProblem('manual timesheet entry'),
       ),
+    ).toBe(false);
+    expect(echoes(GOOD, withProblem('idle machine tracking'))).toBe(false);
+    expect(echoes(`${GOOD}\nDowntime costs add up.`, withProblem('downtime costs'))).toBe(false);
+    expect(echoes(`${GOOD}\nDowntime is the cost.`, withProblem('downtime'))).toBe(false);
+  });
+
+  it('allows a company name, even one typed into the problem or profile line', () => {
+    const company = 'BuildRite Plant Hire';
+    const body = `${GOOD}\nAt BuildRite Plant Hire the fleet is big.`;
+    expect(echoes(body, withProblem(company))).toBe(false);
+    expect(
+      echoes(
+        body,
+        brief({
+          prospect: { firstName: 'Tom', company },
+          voice: { tone: 'warm', hook: company, avoid: [] },
+        }),
+      ),
+    ).toBe(false);
+    // Eight or more words from a long problem still count, name or not.
+    expect(
+      echoes(
+        `${GOOD}\nAt BuildRite Plant Hire our drivers lose two hours every day waiting for paperwork.`,
+        withProblem(PROBLEM),
+      ),
     ).toBe(true);
   });
 
-  it('allows a one- or two-word topic, which the pitch is meant to name', () => {
-    expect(echoes(`${GOOD}\nDowntime costs add up.`, withProblem('downtime costs'))).toBe(false);
-    expect(echoes(`${GOOD}\nDowntime is the cost.`, withProblem('downtime'))).toBe(false);
+  it('allows a short hook to come back, but not an eight-word run of a long one', () => {
+    expect(echoes(`${GOOD}\nWe cut idle time.`, withHook('We cut idle time.'))).toBe(false);
   });
 
   it('fails when a tone instruction appears in the note', () => {
@@ -454,8 +497,7 @@ describe('5. never repeats the rep inputs word for word (T-062)', () => {
     ).toBe(true);
   });
 
-  it('fails when the rep profile line is copied, whole or in a long run', () => {
-    expect(echoes(`${GOOD}\nWe cut idle time.`, withHook('We cut idle time.'))).toBe(true);
+  it('fails when the rep profile line is copied in a long run', () => {
     const hook = 'We help plant hire firms see every machine, every hour, without chasing anyone';
     const body = `${GOOD}\nWe help plant hire firms see every machine, every hour, every day.`;
     expect(echoes(body, withHook(hook))).toBe(true);

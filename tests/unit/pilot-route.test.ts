@@ -9,7 +9,13 @@ const upsert = vi.hoisted(() =>
 );
 const sendEmail = vi.hoisted(() => vi.fn(async () => undefined));
 
-vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from: () => ({ upsert }) }) }));
+const isNull = vi.hoisted(() => vi.fn(async () => ({ error: null })));
+const eq = vi.hoisted(() => vi.fn(() => ({ is: isNull })));
+const update = vi.hoisted(() => vi.fn(() => ({ eq })));
+
+vi.mock('@/lib/db/service', () => ({
+  serviceClient: () => ({ from: () => ({ upsert, update }) }),
+}));
 vi.mock('@/lib/env', () => ({ env: { STAFF_EMAILS: ['staff@insignar.test'] } }));
 vi.mock('@/lib/email/mailer', () => ({ sendEmail, emailConfigured: () => true }));
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -28,6 +34,9 @@ const submit = () =>
 beforeEach(() => {
   upsert.mockClear();
   sendEmail.mockClear();
+  update.mockClear();
+  eq.mockClear();
+  isNull.mockClear();
 });
 
 it('ignores a repeat email instead of overwriting the earlier request, and sends no alert', async () => {
@@ -39,6 +48,20 @@ it('ignores a repeat email instead of overwriting the earlier request, and sends
     ignoreDuplicates: true,
   });
   expect(sendEmail).not.toHaveBeenCalled();
+});
+
+it('records activity on a repeat pending request without touching approval fields', async () => {
+  state.inserted = null;
+  await submit();
+  expect(update).toHaveBeenCalledWith({ updated_at: expect.any(String) });
+  expect(eq).toHaveBeenCalledWith('email', 'maya@calder.co');
+  expect(isNull).toHaveBeenCalledWith('approved_at', null);
+});
+
+it('does not touch updated_at for a brand-new request', async () => {
+  state.inserted = { id: 'r2' };
+  await submit();
+  expect(update).not.toHaveBeenCalled();
 });
 
 it('alerts staff only for a new request', async () => {

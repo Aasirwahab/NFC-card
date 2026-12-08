@@ -8,9 +8,19 @@
 
 drop policy pitch_ratings_owner on public.pitch_ratings;
 
+-- Ownership of the session is part of USING as well as WITH CHECK, so a historical row
+-- that already hangs off another rep's session (user_id of one rep, session of another)
+-- is invisible and immutable to both.
 create policy pitch_ratings_owner on public.pitch_ratings
   to authenticated
-  using (user_id = (select auth.uid()))
+  using (
+    user_id = (select auth.uid())
+    and exists (
+      select 1 from public.sessions s
+       where s.id = pitch_ratings.session_id
+         and s.user_id = (select auth.uid())
+    )
+  )
   with check (
     user_id = (select auth.uid())
     and exists (

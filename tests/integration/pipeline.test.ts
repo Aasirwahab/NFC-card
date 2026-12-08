@@ -478,6 +478,52 @@ describe('the quality gate in the loop (§14.2)', () => {
     expect(retryInstructions).toMatch(/private note/);
   });
 
+  it('accepts a retry that names a short topic and the company, in its own words', async () => {
+    const retry = [
+      'It was good to meet you at the Plant Hire Expo. You mentioned idle machine tracking at',
+      'BuildRite Plant Hire, and it is the problem we spend most of our week on.',
+      '',
+      'Across seven depots, the hours a machine sits unbooked are the hours nobody is looking at.',
+      'We built the reconciliation side of this for a hire firm with a similar spread, and the first',
+      'thing it surfaced was not idle time at all but double-booked transport.',
+      '',
+      'If it is useful, connect with me and we can have a short conversation about it.',
+      '— Zaid',
+    ].join('\n');
+    const pitchModel = scriptedPitchModel([BAD, retry]);
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const { sessionId } = await prospect({
+      prospect_company: 'BuildRite Plant Hire',
+      custom_problems: 'idle machine tracking',
+      problems: [],
+    });
+
+    await drain(runner(web), 5);
+
+    const s = await session(sessionId);
+    expect(s.enrichment_last_error ?? '').not.toMatch(/echoes_input|word for word/);
+    expect(s.enrichment_status).toBe('completed');
+    expect(s.generated_pitch).toContain('BuildRite Plant Hire');
+  });
+
+  it('never commits a draft checkpointed under an older prompt version as the current one', async () => {
+    const OLD = 'A cached draft written under pitch-v4. Zaid';
+    const pitchModel = scriptedPitchModel(['mock']);
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const { sessionId, jobId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });
+    await db.query(`update public.jobs set steps = $2::jsonb where id = $1`, [
+      jobId,
+      JSON.stringify({ pitch: OLD, pitch_strict: OLD }),
+    ]);
+
+    await drain(runner(web), 5);
+
+    const s = await session(sessionId);
+    expect(pitchModel.doGenerateCalls.length).toBe(1);
+    expect(s.generated_pitch).not.toContain('cached draft');
+    expect(s.enrichment_status).toBe('completed');
+  });
+
   it('falls back to the template after two rejections — and does not dead-letter', async () => {
     const web = deps({}, { pitchModel: { id: 'mock', model: scriptedPitchModel([BAD]) } });
     const { sessionId, jobId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });

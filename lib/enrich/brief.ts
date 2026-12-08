@@ -153,7 +153,11 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
   };
 }
 
-/** All the text the pitch may legitimately draw on — the "brief" of "not in the brief". */
+/**
+ * All the text the pitch may legitimately draw on — the "brief" of "not in the brief".
+ * The rep's voice sample (voice.hook) is deliberately absent: it shows how they talk and
+ * is no evidence for a claim, so a credential found only there is unsupported.
+ */
 export function briefText(brief: Brief): string {
   return [
     brief.prospect.company,
@@ -162,7 +166,6 @@ export function briefText(brief: Brief): string {
     brief.niche,
     brief.business.name,
     brief.business.tagline,
-    brief.voice.hook,
     brief.business.services.join(' '),
     brief.business.pricing,
     brief.business.knowledge,
