@@ -11,13 +11,6 @@ vi.mock('@calcom/embed-react', () => ({
     return null;
   },
 }));
-// The calendar is loaded with next/dynamic (client only); here it stands in as the mocked embed.
-vi.mock('next/dynamic', () => ({
-  default: () => (props: Record<string, unknown>) => {
-    calProps.push(props);
-    return null;
-  },
-}));
 let requests = 0;
 vi.mock('@/app/c/[code]/cta-chain', () => ({ useCtaChain: () => ({ bookRequests: requests }) }));
 
