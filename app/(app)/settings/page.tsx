@@ -13,22 +13,32 @@ export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
   const rep = await requireRep();
-  const [{ profile, business, sections }, stock] = await Promise.all([
-    loadPortfolio(rep.userId),
+  const physicalCards = () =>
     serviceClient()
       .from('cards')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', rep.userId)
-      .eq('status', 'available')
       .not('verified_at', 'is', null)
-      .is('screen_issued_at', null),
+      .is('screen_issued_at', null);
+  const [{ profile, business, sections }, stock, liveCards] = await Promise.all([
+    loadPortfolio(rep.userId),
+    physicalCards().eq('status', 'available'),
+    physicalCards().neq('status', 'voided').eq('prospect_details_removed', false),
   ]);
   readOne('rep card stock read', stock);
+  readOne('rep live card read', liveCards);
   const kept = sections.filter((section) => section.kept).length;
 
   return (
     <div className={styles.signalScreen}>
-      <h1 className={styles.screenTitle}>Setup</h1>
+      <header className={`${styles.rowBetween} flex-wrap`}>
+        <h1 className={styles.screenTitle}>Setup</h1>
+        {profile && liveCards.count ? (
+          <span className={styles.status} data-status="Live">
+            Card live
+          </span>
+        ) : null}
+      </header>
       <Appearance />
       <div className={styles.setupTiles}>
         <SetupTile href="/settings/portfolio" title="01 Portfolio">

@@ -70,7 +70,7 @@ export function NeedsYouLink({ id, count }: { id: string; count: number }) {
   if (!count) return null;
   return (
     <Link href={boardHref(id, 'to-fix')} className={styles.toFix}>
-      <strong>{count} need you</strong>
+      <span className={styles.checkBadge}>{count} to check</span>
       <ChevronRight size={18} aria-hidden="true" />
     </Link>
   );

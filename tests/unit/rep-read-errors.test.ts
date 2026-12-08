@@ -141,7 +141,7 @@ describe('rep reads', () => {
       expect(html).toContain(
         `class="${styles.toFix}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
       );
-      expect(html).toContain('1 need you');
+      expect(html).toContain('1 to check');
     }
   });
 
