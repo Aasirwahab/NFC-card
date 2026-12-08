@@ -89,7 +89,10 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     // a paid revision needs no write, so it cannot race an edit into a free revision.
     const { data: existing, error: existingError } = await db
       .from('jobs')
-      .select('payload_revision:payload->details_revision, sessions!inner(*)')
+      .select(
+        // Only what the identical-retry check compares, not the row (it carries the research blob).
+        'payload_revision:payload->details_revision, sessions!inner(id, details_completed_at, details_revision, prospect_name, prospect_company, prospect_email, prospect_phone, prospect_website, linkedin_url, niche, problems, custom_problems, memorable_info)',
+      )
       .eq('session_id', id)
       .eq('type', 'enrich')
       .in('status', ['queued', 'running'])
