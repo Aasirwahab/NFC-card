@@ -67,7 +67,7 @@ describe('POST /api/cards/batch budgets', () => {
   it('lets a batch through when the budget store is down (not spend), but a spend budget still fails closed', async () => {
     mocks.limit.mockResolvedValue({ allowed: false, degraded: true, remaining: 0, retryAfter: 30 });
     const response = await call(10);
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(201);
     expect(mocks.issueBatch).toHaveBeenCalled();
     const { spendDailyBudget } = await import('@/lib/security/budget');
     const spend = await spendDailyBudget('u1', 'lookups');

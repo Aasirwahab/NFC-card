@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   bookingUrl: null as string | null,
   responseCount: 0,
   failTable: null as string | null,
+  strikes: 0,
 }));
 vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
@@ -31,7 +32,7 @@ vi.mock('@/lib/db/service', () => ({
 }));
 vi.mock('@/lib/env', () => ({ env: { CHAT_ENABLED: true } }));
 vi.mock('@/lib/security/rate-limit', () => ({
-  readStrikes: async () => 0,
+  readStrikes: async () => mocks.strikes,
   addStrike: async () => 0,
   clientIp: () => '127.0.0.1',
   checkRateLimit: async () => ({ allowed: true }),
@@ -56,6 +57,7 @@ beforeEach(() => {
   mocks.bookingUrl = null;
   mocks.responseCount = 0;
   mocks.failTable = null;
+  mocks.strikes = 0;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.generateText.mockResolvedValue({
@@ -333,6 +335,28 @@ describe('chat model budget', () => {
     expect(await (await ask()).json()).toMatchObject({ remaining: 0 });
     expect(mocks.generateText).not.toHaveBeenCalled();
     expect(mocks.checkDailyBudget).not.toHaveBeenCalled();
+  });
+
+  it('answers a retryable 503 (not remaining 0) when the budget store is down, and releases the slot', async () => {
+    mocks.checkDailyBudget.mockResolvedValue({
+      allowed: false,
+      degraded: true,
+      remaining: 0,
+      retryAfter: 30,
+    });
+    const response = await ask();
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toBe('chat_unavailable');
+    expect(mocks.rpc).toHaveBeenCalledWith('release_chat_response', expect.anything());
+    expect(mocks.generateText).not.toHaveBeenCalled();
+  });
+
+  it('answers a retryable 503 when the strike store is down, not a lockout', async () => {
+    mocks.strikes = Number.POSITIVE_INFINITY;
+    const response = await ask();
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toBe('chat_unavailable');
+    expect(mocks.generateText).not.toHaveBeenCalled();
   });
 
   it('releases the page slot if the daily budget refuses generation', async () => {

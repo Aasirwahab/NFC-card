@@ -241,6 +241,8 @@ function explainCode(code: string, repFirstName: string): string {
       return `Questions are best answered by ${repFirstName} directly — get in touch using the options on this page.`;
     case 'rate_limited':
       return 'Give it a moment and try again.';
+    case 'chat_unavailable':
+      return 'The assistant is not available right now. Please try again shortly.';
     case 'owner_preview':
       return 'This is your own card, so the assistant is off here.';
     default:
