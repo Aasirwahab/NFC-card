@@ -18,6 +18,7 @@ export const EMAILED_EVENTS = [
   'queue_stalled',
   'daily_budget_exhausted',
   'redis_degraded',
+  'retention_purge_stale',
 ] as const;
 
 const THROTTLE_SECONDS = 3600;
