@@ -2,6 +2,7 @@ set local lock_timeout = '5s';
 
 -- Rollback:
 -- alter table public.sessions drop column prospect_visit_token_hash;
+-- alter table public.prospect_requests drop column alert_sent_at;
 --
 -- Proof for "Remove my details" from a prospect who never submitted anything: the first
 -- browser to open a physical card's page gets a private HttpOnly token (route

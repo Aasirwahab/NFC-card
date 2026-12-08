@@ -107,6 +107,25 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     return json({ ok: true, removed: true, scope: pending ? 'pending' : 'session' });
   }
 
+  // Details left through the card's share form with no session proof (for example a card the
+  // rep has not completed): the same cookie that saved them removes them.
+  if (card && hash) {
+    const { data: leads, error } = await db
+      .from('card_leads')
+      .delete()
+      .eq('card_id', card.id)
+      .eq('visitor_token_hash', hash)
+      .select('id');
+    if (error) {
+      console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+      return fail('internal_error', 500);
+    }
+    if (leads && leads.length > 0) {
+      console.info(JSON.stringify({ event: 'prospect_removed_own_record', proof: 'lead' }));
+      return json({ ok: true, removed: true, scope: 'session' });
+    }
+  }
+
   // Only a request cookie: this caller's own request(s), not the session.
   const requestHash = contactTokenHash(jar.get('prospect_requests')?.value);
   if (card && session && !card.screen_issued_at && requestHash) {

@@ -126,6 +126,7 @@ export async function listSessions(
     .select(SESSION_LIST_COLUMNS)
     .eq('user_id', userId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .order('registered_at', { ascending: false });
 
   if (filter.eventId) query = query.eq('event_id', filter.eventId);
@@ -150,6 +151,7 @@ export async function getSessionForRep(
     .select('*')
     .eq('user_id', userId)
     .eq('id', sessionId)
+    .is('erasure_requested_at', null)
     .maybeSingle();
 
   return readOne('rep session read', result);
@@ -198,6 +200,7 @@ export async function listFollowups(userId: string): Promise<FollowupItem[]> {
     )
     .eq('sessions.user_id', userId)
     .eq('sessions.status', 'active')
+    .is('sessions.erasure_requested_at', null)
     .is('sessions.first_viewed_at', null)
     .is('sent_at', null)
     .order('generated_at', { ascending: true });

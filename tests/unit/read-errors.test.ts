@@ -9,7 +9,7 @@ let userResult: { data: { user: { email: string } | null }; error: { message: st
 function builder(table: string) {
   const result = tables[table] ?? { data: null, error: null };
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'order']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'in', 'order', 'is']) b[m] = () => b;
   b.maybeSingle = () => Promise.resolve(result);
   b.then = (resolve: (r: Result) => unknown) => Promise.resolve(result).then(resolve);
   return b;

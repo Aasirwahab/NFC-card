@@ -18,12 +18,13 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
       const { data: session, error } = await db
         .from('sessions')
         .select(
-          'status, user_id, prospect_name, prospect_submitted_email, prospect_submitted_phone, prospect_form_answers, prospect_consent_at',
+          'status, erasure_requested_at, user_id, prospect_name, prospect_submitted_email, prospect_submitted_phone, prospect_form_answers, prospect_consent_at',
         )
         .eq('id', sessionId)
         .maybeSingle();
       if (error) throw new Error(`contact alert session load failed: ${error.code}`);
-      if (!session) return null;
+      // A pending removal: nothing about this prospect goes to anyone until it is restored.
+      if (!session || session.erasure_requested_at) return null;
 
       const [
         { data: profile, error: profileError },

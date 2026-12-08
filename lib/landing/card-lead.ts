@@ -70,7 +70,10 @@ export async function saveCardLead(
 ): Promise<'saved' | 'removed' | 'unavailable'> {
   const jar = await cookies();
   const existingToken = jar.get('prospect_answers')?.value;
-  const existingHash = contactTokenHash(existingToken);
+  // A browser that already holds the card's visit token is the same visitor: reuse it, so the
+  // lead and the session answer to one proof and are erased together.
+  const existingHash =
+    contactTokenHash(existingToken) ?? contactTokenHash(jar.get('prospect_visit')?.value);
   const newToken = existingHash ? null : contactToken();
   const notify = emailConfigured();
   const { data: inserted, error } = await serviceClient().rpc('save_card_lead', {

@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   session: {} as Record<string, unknown>,
   rpc: vi.fn(),
   deletedRequests: [] as { id: string }[],
+  deletedLeads: [] as { id: string }[],
+  leadFilters: [] as [string, string][],
   requestHashSeen: null as string | null,
   limitCalls: [] as Array<[string, string]>,
   deleteCookie: vi.fn(),
@@ -51,11 +53,17 @@ vi.mock('@/lib/db/service', () => ({
       let deleting = false;
       const query = {
         select: () =>
-          deleting ? Promise.resolve({ data: state.deletedRequests, error: null }) : query,
+          deleting
+            ? Promise.resolve({
+                data: table === 'card_leads' ? state.deletedLeads : state.deletedRequests,
+                error: null,
+              })
+            : query,
         delete: () => ((deleting = true), query),
         insert: async (row: unknown) => (state.events.push(row), { error: null }),
         eq: (col: string, value: string) => {
           if (col === 'requester_token_hash') state.requestHashSeen = value;
+          if (table === 'card_leads') state.leadFilters.push([col, value]);
           return query;
         },
         limit: () => query,
@@ -84,6 +92,8 @@ const hash = createHash('sha256').update(TOKEN).digest('hex');
 beforeEach(() => {
   state.jar = {};
   state.deletedRequests = [];
+  state.deletedLeads = [];
+  state.leadFilters = [];
   state.events = [];
   state.deleteCookie.mockReset();
   state.requestHashSeen = null;
@@ -225,4 +235,35 @@ it('rate-limits per card and IP (plus a per-card cap), not per IP alone, so a ve
     ['landingRemove', 'card:ABCDEFGH:ip:127.0.0.1'],
     ['landingRemoveCard', 'card:ABCDEFGH'],
   ]);
+});
+
+it('forwards the answers hash with a first-visit removal, so the visitor leads follow the session', async () => {
+  state.session = {
+    id: 's1',
+    user_id: 'u1',
+    prospect_answer_token_hash: null,
+    prospect_visit_token_hash: hash,
+  };
+  state.jar.prospect_visit = TOKEN;
+  state.jar.prospect_answers = 'c'.repeat(64);
+  await call();
+  expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
+    p_session_id: 's1',
+    p_user_id: 'u1',
+    p_proof: 'first_visit',
+    p_visitor_token_hash: createHash('sha256').update('c'.repeat(64)).digest('hex'),
+  });
+});
+
+it('removes the leads a browser left through the card form when it holds no session proof', async () => {
+  // The share form set the answers cookie, but the session never learned that hash.
+  state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
+  state.jar.prospect_answers = TOKEN;
+  state.deletedLeads = [{ id: 'l1' }];
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(state.leadFilters).toEqual([
+    ['card_id', 'c1'],
+    ['visitor_token_hash', hash],
+  ]);
+  expect(state.rpc).not.toHaveBeenCalled();
 });

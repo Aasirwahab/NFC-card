@@ -91,6 +91,10 @@ vi.mock('@/lib/db/service', () => ({
       q.maybeSingle = async () => ({ data, error: null });
       q.is = async () => ({ error: null });
       q.update = () => q;
+      // card_leads delete (the share form's leads): nothing to remove here.
+      q.delete = () => ({
+        eq: () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }),
+      });
       q.insert = async (row: unknown) => {
         state.inserts.push({ table, row });
         return { error: null };

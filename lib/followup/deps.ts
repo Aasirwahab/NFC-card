@@ -14,12 +14,13 @@ export function productionFollowupDeps(): FollowupDeps {
         await db
           .from('sessions')
           .select(
-            'status, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
+            'status, erasure_requested_at, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
           )
           .eq('id', sessionId)
           .maybeSingle(),
       );
-      if (!s) return null;
+      // A pending removal: no draft is written about this prospect.
+      if (!s || s.erasure_requested_at) return null;
 
       const [profileRes, businessRes, eventRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', s.user_id).maybeSingle(),

@@ -1,5 +1,14 @@
+set local lock_timeout = '5s';
+
 -- See RELEASE-v0.3.0 for the definitions to restore if DB behaviour is rolled back.
+-- Rollback of the additive parts: drop function public.restore_prospect_removal(uuid, uuid);
+-- drop function public.save_card_lead(uuid, uuid, text, text, text, text, text, boolean, text, boolean, text);
 -- Full erasure is shared by self-service removal, rep deletion and daily retention.
+
+-- Constraints added NOT VALID in 20261209094000; these scan under a weak lock.
+alter table public.card_leads validate constraint card_leads_session_id_fkey;
+alter table public.card_leads validate constraint card_leads_visitor_token_hash_check;
+alter table public.prospect_removals validate constraint prospect_removals_visitor_token_hash_check;
 
 create or replace function public.delete_session(p_session_id uuid, p_user_id uuid)
 returns boolean
@@ -17,6 +26,9 @@ begin
   update public.cards set status = 'voided' where id = v_session.card_id;
   select visitor_token_hash into v_visitor_hash
     from public.prospect_removals where session_id = p_session_id;
+  -- Leads left while this session was live go with it (also cascaded by the foreign key);
+  -- older ones are matched by the visitor's token hash.
+  delete from public.card_leads where session_id = p_session_id;
   delete from public.card_leads
    where card_id = v_session.card_id
      and visitor_token_hash in (
@@ -57,6 +69,12 @@ begin
   end if;
 
   update public.cards set prospect_details_removed = true where id = v_session.card_id;
+  -- The visitor's own leads follow the session from now on, even after a restore clears the hash.
+  if p_visitor_token_hash is not null then
+    update public.card_leads set session_id = p_session_id
+     where card_id = v_session.card_id and visitor_token_hash = p_visitor_token_hash
+       and session_id is null;
+  end if;
   if v_session.erasure_requested_at is null then
     insert into public.prospect_removals(user_id, event_id, proof, status, session_id, visitor_token_hash)
     values (p_user_id, v_session.event_id, p_proof, 'pending', p_session_id, p_visitor_token_hash);
@@ -84,7 +102,7 @@ begin
      and s.user_id = p_user_id
      for update of s;
   if not found or v_session.erasure_requested_at is null
-     or v_session.erasure_requested_at <= clock_timestamp() - interval '7 days' then
+     or v_session.erasure_requested_at <= clock_timestamp() - interval '168 hours' then
     return false;
   end if;
 
@@ -105,7 +123,9 @@ grant execute on function public.prospect_remove_session(uuid, uuid, text, text)
 revoke execute on function public.restore_prospect_removal(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.restore_prospect_removal(uuid, uuid) to service_role;
 
-drop function public.save_card_lead(uuid, uuid, text, text, text, text, text, boolean, text, boolean);
+-- The 10-argument form stays (below) so v0.2.2 keeps working until the legacy overload is
+-- dropped after the rollback window (a manual post-deploy statement in RELEASE-v0.3.0). This 11-argument form has no default
+-- on the last parameter, so a 10-argument call can only resolve to the legacy overload.
 create function public.save_card_lead(
   p_card_id uuid,
   p_expected_owner uuid,
@@ -117,7 +137,7 @@ create function public.save_card_lead(
   p_card_unverified boolean,
   p_consent_version text,
   p_notify boolean,
-  p_visitor_token_hash text default null
+  p_visitor_token_hash text
 ) returns boolean
 language plpgsql
 security invoker
@@ -126,6 +146,7 @@ as $fn$
 declare
   v_card public.cards;
   v_lead_id uuid;
+  v_session_id uuid;
 begin
   -- Serialize with ops_reassign_card before checking the owner resolved by the route.
   select * into v_card from public.cards where id = p_card_id for update;
@@ -137,11 +158,23 @@ begin
     raise exception 'card_removed' using errcode = 'P0002';
   end if;
 
+  -- Tie the lead to the card's live session when the visitor is that session's prospect: their
+  -- token is one the session holds, or nobody has claimed the session yet. Linked leads are
+  -- erased with the session on every path (see delete_session). Another visitor's lead is not.
+  select id into v_session_id from public.sessions
+   where card_id = p_card_id and status = 'active'
+     and (
+       (prospect_visit_token_hash is null and prospect_answer_token_hash is null)
+       or (p_visitor_token_hash is not null
+           and p_visitor_token_hash in (prospect_visit_token_hash, prospect_answer_token_hash))
+     );
+
   insert into public.card_leads (
-    user_id, card_id, name, email, phone, company, note, card_unverified, consent_version, visitor_token_hash
+    user_id, card_id, name, email, phone, company, note, card_unverified, consent_version,
+    visitor_token_hash, session_id
   ) values (
     v_card.user_id, p_card_id, p_name, p_email, p_phone, p_company, p_note, p_card_unverified,
-    p_consent_version, p_visitor_token_hash
+    p_consent_version, p_visitor_token_hash, v_session_id
   )
   on conflict (card_id, email) do nothing
   returning id into v_lead_id;
@@ -157,6 +190,28 @@ revoke execute on function public.save_card_lead(uuid, uuid, text, text, text, t
   from public, anon, authenticated;
 grant execute on function public.save_card_lead(uuid, uuid, text, text, text, text, text, boolean, text, boolean, text)
   to service_role;
+
+-- Legacy 10-argument form for v0.2.2 callers: same rules (removed card, linked session).
+create or replace function public.save_card_lead(
+  p_card_id uuid,
+  p_expected_owner uuid,
+  p_name text,
+  p_email text,
+  p_phone text,
+  p_company text,
+  p_note text,
+  p_card_unverified boolean,
+  p_consent_version text,
+  p_notify boolean
+) returns boolean
+language sql
+security invoker
+set search_path = public, pg_temp
+as $fn$
+  select public.save_card_lead(
+    p_card_id, p_expected_owner, p_name, p_email, p_phone, p_company, p_note,
+    p_card_unverified, p_consent_version, p_notify, null::text);
+$fn$;
 
 create or replace function public.replace_prospect_request(
   p_session_id uuid,
@@ -249,13 +304,24 @@ begin
   -- Check after the session and booking locks. An erasure might have committed
   -- while this delivery was waiting, including a cancellation with no session metadata.
   -- An erased UID may still be recorded (the rep keeps the slot), but never with PII.
+  -- A reschedule of an erased booking is erased too, and a delivery whose session is
+  -- already gone (with no booking row yet) is tombstoned, so a later update or
+  -- cancellation without session metadata cannot attach the attendee either.
   v_erased := exists (
     select 1 from public.erased_booking_uids
-     where uid_hash = encode(sha256(convert_to(p_uid, 'UTF8')), 'hex')
+     where uid_hash in (
+       encode(sha256(convert_to(p_uid, 'UTF8')), 'hex'),
+       encode(sha256(convert_to(coalesce(p_rescheduled_from, p_uid), 'UTF8')), 'hex')
+     )
   );
+  if v_missing_session and v_linked is null then v_erased := true; end if;
   if v_erased then
+    insert into public.erased_booking_uids(uid_hash)
+    values (encode(sha256(convert_to(p_uid, 'UTF8')), 'hex'))
+    on conflict do nothing;
     v_missing_session := true;
     v_session := null;
+    v_linked := null;
   end if;
 
   insert into public.bookings
@@ -326,7 +392,7 @@ begin
     from (
       select s.id
         from public.sessions s
-       where s.erasure_requested_at <= p_now - interval '7 days'
+       where s.erasure_requested_at <= p_now - interval '168 hours'
           or (
             s.erasure_requested_at is null
             and greatest(s.updated_at, s.registered_at, coalesce(s.first_viewed_at, s.registered_at))
@@ -362,4 +428,158 @@ begin
    where greatest(created_at, consent_at) < p_now - make_interval(months => p_months);
 
   return v_count;
+end $fn$;
+
+-- While a removal is pending nothing new may be done with the prospect's details: no
+-- follow-up drafts, no paid enrichment, no edits that queue it. Restore lifts all three.
+-- Restore the previous definitions from 20260928090000, 20261021090000 and 20261208170000.
+create or replace function public.queue_no_tap_followups(p_now timestamptz default now())
+returns int
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_count int;
+begin
+  insert into public.jobs(type, session_id, user_id)
+  select 'followup', s.id, s.user_id
+    from public.sessions s
+   where s.status = 'active'
+     and s.first_viewed_at is null
+     and s.details_completed_at is not null
+     and s.registered_at <  p_now - interval '24 hours'
+     -- Not for sessions from long before this feature existed.
+     and s.registered_at >= p_now - interval '30 days'
+     and s.erasure_requested_at is null
+     and not exists (select 1 from public.followup_drafts d where d.session_id = s.id)
+  on conflict do nothing;
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end $fn$;
+
+create or replace function public.enrichment_snapshot(p_session_id uuid)
+returns jsonb
+language sql
+stable
+set search_path = public, pg_temp
+as $fn$
+  select jsonb_build_object(
+    'session', jsonb_build_object(
+      'id',               s.id,
+      'user_id',          s.user_id,
+      'status',           s.status,
+      'details_revision', s.details_revision,
+      'prospect_name',    s.prospect_name,
+      'prospect_company', s.prospect_company,
+      'prospect_email',   s.prospect_email,
+      'prospect_website', s.prospect_website,
+      'niche',            s.niche,
+      'problems',         to_jsonb(s.problems),
+      'custom_problems',  s.custom_problems,
+      'memorable_info',   s.memorable_info,
+      'pitch_guidance',   s.pitch_guidance
+    ),
+    'rep', (select jsonb_build_object('full_name', p.full_name, 'title', p.title,
+                                      'language', p.language,
+                                      'pitch_tone', p.pitch_tone,
+                                      'pitch_hook', p.pitch_hook,
+                                      'pitch_avoid', p.pitch_avoid,
+                                      'booking_url', p.booking_url,
+                                      'linkedin_url', p.linkedin_url)
+              from public.profiles p where p.id = s.user_id),
+    'business', (select jsonb_build_object(
+                          'company_name', b.company_name,
+                          'tagline',      b.tagline,
+                          'website',      b.website,
+                          'services',     to_jsonb(b.services),
+                          'pricing',      b.pricing)
+                   from public.business_profiles b where b.user_id = s.user_id),
+    'knowledge', (select coalesce(jsonb_agg(jsonb_build_object('topic', k.topic, 'content', k.content)
+                                            order by k.topic, k.created_at), '[]'::jsonb)
+                    from public.knowledge_base k where k.user_id = s.user_id),
+    'event', (select jsonb_build_object('name', e.name) from public.events e where e.id = s.event_id)
+  )
+  from public.sessions s
+  where s.id = p_session_id and s.erasure_requested_at is null;
+$fn$;
+
+create or replace function public.save_session_details(
+  p_session_id uuid,
+  p_user_id    uuid,
+  p_details    jsonb,
+  p_enqueue    boolean default true
+) returns public.sessions
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_session public.sessions;
+begin
+  update public.sessions s
+     set prospect_name    = nullif(p_details->>'prospect_name', ''),
+         prospect_company = nullif(p_details->>'prospect_company', ''),
+         prospect_email   = nullif(p_details->>'prospect_email', ''),
+         prospect_phone   = nullif(p_details->>'prospect_phone', ''),
+         linkedin_url     = nullif(p_details->>'linkedin_url', ''),
+         niche            = nullif(p_details->>'niche', ''),
+         problems         = case
+                              when jsonb_array_length(coalesce(p_details->'problems', '[]'::jsonb)) > 0
+                                then array(select jsonb_array_elements_text(p_details->'problems'))
+                              when s.details_completed_at is null
+                                then coalesce(s.prospect_picked_problems, '{}')
+                              else '{}'::text[]
+                            end,
+         custom_problems  = nullif(p_details->>'custom_problems', ''),
+         memorable_info   = nullif(p_details->>'memorable_info', ''),
+         prospect_website = nullif(p_details->>'prospect_website', ''),
+         details_revision      = s.details_revision + 1,
+         details_completed_at  = now(),
+         -- Over budget: a pitch that already exists stays only while the name and company it
+         -- was written for are unchanged; otherwise it would describe the wrong person, so
+         -- the template shows.
+         enrichment_status     = case when p_enqueue then 'queued'
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then 'completed'
+                                      else 'failed' end,
+         enrichment_last_error = case when p_enqueue then null
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then s.enrichment_last_error
+                                      else 'daily_budget' end
+   where s.id = p_session_id
+     and s.user_id = p_user_id
+     and s.status = 'active'
+     and s.erasure_requested_at is null
+  returning * into v_session;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  insert into public.session_events(session_id, type)
+  values (p_session_id, 'details_saved');
+
+  if p_enqueue then
+    insert into public.jobs(type, session_id, user_id, payload)
+    values ('enrich', p_session_id, p_user_id,
+            jsonb_build_object('details_revision', v_session.details_revision))
+    on conflict (session_id, type) where status in ('queued', 'running') do update
+       set payload = jobs.payload || excluded.payload,
+           steps = '{}'::jsonb,
+           run_after = now(),
+           last_error = null
+     where jobs.status = 'queued';
+  else
+    update public.jobs
+       set status = 'dead', last_error = 'daily_budget'
+     where session_id = p_session_id and type = 'enrich' and status = 'queued';
+  end if;
+
+  return v_session;
 end $fn$;

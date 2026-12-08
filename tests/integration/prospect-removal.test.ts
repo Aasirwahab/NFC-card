@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, seedFixture, type TestDb } from './harness';
 
 let db: TestDb;
@@ -145,4 +146,189 @@ it('erases answers-cookie sessions immediately and only removes leads with match
   expect(
     (await db.query('select email from public.card_leads where card_id = $1', [cardId])).rows,
   ).toEqual([{ email: 'other@example.com' }]);
+});
+
+describe('late booking deliveries for erased sessions', () => {
+  const booking = async (uid: string, status: string, sessionId: string | null, from?: string) =>
+    db.query(
+      "select public.record_booking($1, $2, $3, now(), 'visitor@example.com', 'Visitor', $4)",
+      [uid, status, sessionId, from ?? null],
+    );
+  const stored = async (uid: string) =>
+    (
+      await db.query(
+        'select session_id, prospect_email, prospect_name from public.bookings where provider_event_id = $1',
+        [uid],
+      )
+    ).rows;
+  const events = async () =>
+    (await db.query("select 1 from public.session_events where type like 'booking_%'")).rows;
+
+  it('keeps no attendee when a reschedule of an erased booking arrives without session metadata', async () => {
+    const { sessionId, userId } = await register();
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    await booking(first, 'confirmed', sessionId);
+    await remove(sessionId, userId, 'answers');
+    await booking(second, 'confirmed', null, first);
+    expect(await stored(second)).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null },
+    ]);
+    // The new uid is now tombstoned too, so its own later cancellation stays clean.
+    await booking(second, 'cancelled', null);
+    expect(await stored(second)).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null },
+    ]);
+  });
+
+  it('tombstones a create that lost its session, so a later cancellation keeps no attendee', async () => {
+    const { sessionId, userId } = await register();
+    await remove(sessionId, userId, 'answers');
+    const uid = crypto.randomUUID();
+    await booking(uid, 'confirmed', sessionId);
+    await booking(uid, 'cancelled', null);
+    await booking(uid, 'confirmed', null);
+    expect(await stored(uid)).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null },
+    ]);
+    expect(
+      (
+        await db.query('select 1 from public.erased_booking_uids where uid_hash = $1', [
+          createHash('sha256').update(uid).digest('hex'),
+        ])
+      ).rows,
+    ).toHaveLength(1);
+  });
+
+  it('still links and records a normal booking, and writes no event for an erased one', async () => {
+    const live = await register();
+    const uid = crypto.randomUUID();
+    await booking(uid, 'confirmed', live.sessionId);
+    expect(await stored(uid)).toEqual([
+      {
+        session_id: live.sessionId,
+        prospect_email: 'visitor@example.com',
+        prospect_name: 'Visitor',
+      },
+    ]);
+    await db.query('delete from public.session_events');
+    const gone = await register();
+    await remove(gone.sessionId, gone.userId, 'answers');
+    await booking(crypto.randomUUID(), 'confirmed', gone.sessionId);
+    expect(await events()).toEqual([]);
+  });
+});
+
+describe('while a removal is pending', () => {
+  async function pending() {
+    const fx = await register();
+    await db.query(
+      `update public.sessions set details_completed_at = now(), prospect_name = 'Pat',
+         registered_at = now() - interval '2 days' where id = $1`,
+      [fx.sessionId],
+    );
+    await db.query(
+      `insert into public.prospect_requests
+         (session_id, kind, channel, contact_value, consent_version, requester_token_hash, created_at)
+       values ($1, 'call', 'call', '+447700900123', 'v1', repeat('a',64), now() - interval '1 hour')`,
+      [fx.sessionId],
+    );
+    await remove(fx.sessionId, fx.userId, 'first_visit');
+    return fx;
+  }
+  const jobs = async (sessionId: string) =>
+    (await db.query('select type from public.jobs where session_id = $1', [sessionId])).rows;
+
+  it('queues no alert, follow-up draft job, enrichment snapshot or details edit', async () => {
+    const fx = await pending();
+    await db.query('select public.queue_request_alerts()');
+    await db.query('select public.queue_no_tap_followups()');
+    expect(await jobs(fx.sessionId)).toEqual([]);
+    expect(
+      (await db.query('select public.enrichment_snapshot($1) as s', [fx.sessionId])).rows,
+    ).toEqual([{ s: null }]);
+    await expect(
+      db.query('select public.save_session_details($1, $2, \'{"prospect_name":"X"}\', true)', [
+        fx.sessionId,
+        fx.userId,
+      ]),
+    ).rejects.toThrow(/session_not_found/);
+
+    // Restore brings all of it back.
+    expect(await restore((await notice(fx.userId)).id, fx.userId)).toBe(true);
+    await db.query('select public.queue_request_alerts()');
+    await db.query('select public.queue_no_tap_followups()');
+    expect((await jobs(fx.sessionId)).map((j) => (j as { type: string }).type).sort()).toEqual([
+      'followup',
+      'notify_contact',
+    ]);
+    expect(
+      (await db.query('select public.enrichment_snapshot($1) is not null as s', [fx.sessionId]))
+        .rows,
+    ).toEqual([{ s: true }]);
+  });
+});
+
+describe('leads left through the card form', () => {
+  const lead = (cardId: string, userId: string, email: string, hash: string | null) =>
+    db.query(
+      "select public.save_card_lead($1, $2, 'Visitor', $3, null, null, null, false, 'v1', true, $4)",
+      [cardId, userId, email, hash],
+    );
+  const emails = async (cardId: string) =>
+    (
+      await db.query<{ email: string }>(
+        'select email from public.card_leads where card_id = $1 order by email',
+        [cardId],
+      )
+    ).rows.map((r) => r.email);
+
+  it('go with the prospect when the rep deletes the session, even from a never-proven visitor', async () => {
+    const { sessionId, userId, cardId } = await register();
+    await lead(cardId, userId, 'mine@example.com', 'c'.repeat(64));
+    await db.query('select public.delete_session($1, $2)', [sessionId, userId]);
+    expect(await emails(cardId)).toEqual([]);
+  });
+
+  it('survive a different visitor, and a restore does not orphan the prospect own lead', async () => {
+    const { sessionId, userId, cardId } = await register();
+    const [visit, answers, other] = ['d', 'e', 'f'].map((c) => c.repeat(64)) as [
+      string,
+      string,
+      string,
+    ];
+    await db.query(
+      'update public.sessions set prospect_visit_token_hash = $2, prospect_answer_token_hash = $3 where id = $1',
+      [sessionId, visit, answers],
+    );
+    await lead(cardId, userId, 'other@example.com', other);
+    await lead(cardId, userId, 'mine@example.com', answers);
+    // The prospect removes with the visit proof; the lead's own hash is passed along.
+    await remove(sessionId, userId, 'first_visit', answers);
+    expect(await restore((await notice(userId)).id, userId)).toBe(true);
+    await db.query('update public.sessions set prospect_answer_token_hash = null where id = $1', [
+      sessionId,
+    ]);
+    await db.query('select public.delete_session($1, $2)', [sessionId, userId]);
+    expect(await emails(cardId)).toEqual(['other@example.com']);
+  });
+
+  it('are erased with the session by the twelve-month purge', async () => {
+    const { sessionId, userId, cardId } = await register();
+    await lead(cardId, userId, 'mine@example.com', 'c'.repeat(64));
+    await remove(sessionId, userId, 'first_visit');
+    await db.exec("select public.purge_expired_sessions(12, now() + interval '8 days')");
+    expect(await emails(cardId)).toEqual([]);
+  });
+
+  it('are refused once the card is removed, and the legacy 10-argument call behaves the same', async () => {
+    const { sessionId, userId, cardId } = await register();
+    await remove(sessionId, userId, 'first_visit');
+    await expect(lead(cardId, userId, 'late@example.com', null)).rejects.toThrow(/card_removed/);
+    await expect(
+      db.query(
+        "select public.save_card_lead($1, $2, 'V', 'old@example.com', null, null, null, false, 'v1', true)",
+        [cardId, userId],
+      ),
+    ).rejects.toThrow(/card_removed/);
+  });
 });

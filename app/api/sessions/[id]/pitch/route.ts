@@ -44,6 +44,7 @@ export const PUT = withRep(async (rep, request, context: Context) => {
     .eq('id', id)
     .eq('user_id', rep.userId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .maybeSingle();
   if (!session) return fail('session_not_found', 404);
 
