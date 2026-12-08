@@ -303,6 +303,7 @@ describe('migrations', () => {
       'mark_followup_sent',
       'delete_session',
       'purge_expired_sessions',
+      'grandfather_pitch_approvals',
     ];
     const { rows } = await db.query<{ fn: string; ok: boolean }>(
       `select p.proname as fn, has_function_privilege('service_role', p.oid, 'execute') as ok

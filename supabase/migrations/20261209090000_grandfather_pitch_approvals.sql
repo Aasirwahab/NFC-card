@@ -24,4 +24,5 @@ begin
   return v_count;
 end $fn$;
 
+revoke all on function public.grandfather_pitch_approvals(uuid) from public, anon, authenticated;
 grant execute on function public.grandfather_pitch_approvals(uuid) to service_role;
