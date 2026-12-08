@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, seedFixture, type TestDb } from './harness';
 import { COLOUR_PALETTE, colourForSequence } from '@/lib/domain/colours';
@@ -113,6 +115,34 @@ describe('migrations', () => {
             or has_sequence_privilege('anon', c.oid, priv))`,
     );
     expect(sequences.rows).toEqual([]);
+  });
+
+  it('revokes showcase table privileges explicitly, even if a creator granted them (T-017)', async () => {
+    // A table made by supabase_admin gets Supabase's stock grants. The migration must
+    // take them away by name rather than rely on default privileges.
+    const tables = ['showcase_items', 'showcase_quote'];
+    for (const t of tables) {
+      await db.exec(`grant all on public.${t} to anon, authenticated`);
+    }
+    const sql = readFileSync(
+      join(process.cwd(), 'supabase/migrations/20261208090000_showcase_revoke_grants.sql'),
+      'utf8',
+    );
+    await db.exec(sql);
+    const { rows } = await db.query<{ t: string; p: string }>(
+      `select c.relname as t, priv as p
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace,
+              unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) priv
+        where n.nspname = 'public' and c.relname = any($1)
+          and (has_table_privilege('authenticated', c.oid, priv)
+            or has_table_privilege('anon', c.oid, priv))`,
+      [tables],
+    );
+    expect(rows).toEqual([]);
+    const svc = await db.query<{ ok: boolean }>(
+      `select has_table_privilege('service_role', 'public.showcase_items', 'INSERT') as ok`,
+    );
+    expect(svc.rows[0]!.ok).toBe(true);
   });
 
   it('refuses direct writes from a signed-in rep on the key tables (T-017)', async () => {

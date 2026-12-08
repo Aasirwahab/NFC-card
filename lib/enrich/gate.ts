@@ -24,6 +24,7 @@ export type GateCheck =
   | 'empty'
   | 'references_problem'
   | 'echoes_note'
+  | 'echoes_input'
   | 'placeholder_or_tell'
   | 'competitor_framing'
   | 'reveals_research'
@@ -325,6 +326,36 @@ export function claimFailures(
   return failures;
 }
 
+// ------------------------------------------------- verbatim echo of rep inputs
+
+/** Lower-case words with punctuation, apostrophes and dashes folded away. */
+function normWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[\u2019']/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+/**
+ * True when `body` repeats `source` word for word (after normalising case and
+ * punctuation): any run of `run` consecutive words, or the whole text when it is
+ * shorter than that. Texts under `minWords` words are never an echo: a one- or
+ * two-word topic ("downtime") is a term the pitch is meant to use.
+ */
+export function echoesVerbatim(body: string, source: string, run = 8, minWords = 3): boolean {
+  const src = normWords(source);
+  if (src.length < minWords) return false;
+  const n = Math.min(run, src.length);
+  const hay = ` ${normWords(body).join(' ')} `;
+  for (let i = 0; i + n <= src.length; i++) {
+    if (hay.includes(` ${src.slice(i, i + n).join(' ')} `)) return true;
+  }
+  return false;
+}
+
 // ----------------------------------------------------------------- the gate
 
 export function qualityGate(body: string, brief: Brief): GateResult {
@@ -370,6 +401,24 @@ export function qualityGate(body: string, brief: Brief): GateResult {
     const echoed = distinctive.filter((s) => bodyStems.has(s));
     if (echoed.length > 0) {
       fail('echoes_note', `repeats the private note (${echoed.join(', ')})`);
+    }
+  }
+
+  // 2b. Rep inputs are for meaning, tone and voice, never for quoting: the prospect's
+  //     typed problem, the rep's style request and the rep's own profile line must not
+  //     come back word for word. Guidance is checked from two words, since tone
+  //     instructions are short ("keep it formal").
+  const inputs: Array<[string, string | null, number]> = [
+    ['what they said in their own words', brief.customProblem, 3],
+    ['the salesperson style request', brief.guidance, 2],
+    ['the salesperson profile line', brief.voice.hook, 3],
+  ];
+  for (const [label, text, minWords] of inputs) {
+    if (text && echoesVerbatim(trimmed, text, 8, minWords)) {
+      fail(
+        'echoes_input',
+        `repeats ${label} word for word: use it for meaning and tone, and put it in different words`,
+      );
     }
   }
 
