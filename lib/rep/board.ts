@@ -16,6 +16,7 @@ export type LeadState = {
   enrichment: string;
   held: boolean;
   edited: boolean;
+  approved: boolean;
 };
 
 export function boardLeadState(session: BoardSession, reviewBeforeLive: boolean): LeadState {
@@ -28,6 +29,7 @@ export function boardLeadState(session: BoardSession, reviewBeforeLive: boolean)
     enrichment: session.enrichment_status,
     held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
     edited: session.has_rep_pitch,
+    approved: session.pitch_approved_revision === session.details_revision,
   };
 }
 
@@ -51,7 +53,8 @@ export function needsAttention(lead: LeadState): boolean {
   return (
     !lead.complete ||
     (!lead.edited &&
-      (lead.enrichment === 'failed' || (lead.held && lead.enrichment === 'completed')))
+      ((!lead.approved && lead.enrichment === 'failed') ||
+        (lead.held && lead.enrichment === 'completed')))
   );
 }
 
@@ -87,7 +90,9 @@ export function whatsappHref(phone: string | null): string | null {
 }
 
 export function relativeTime(iso: string, now: Date): string {
-  const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(iso)) / 60_000));
+  const elapsed = now.getTime() - Date.parse(iso);
+  if (!Number.isFinite(elapsed)) return 'Unknown time';
+  const minutes = Math.floor(elapsed / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;

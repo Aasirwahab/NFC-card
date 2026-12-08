@@ -33,29 +33,32 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event, filter } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
+  const [events, profile] = await Promise.all([listEvents(rep.userId), getProfile(rep.userId)]);
+  let timezone = profile?.timezone ?? 'UTC';
+  const now = new Date();
+  let today: string;
+  try {
+    today = boardDate(now, timezone);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    timezone = 'UTC';
+    today = boardDate(now, timezone);
+  }
+  const boardEventId =
+    event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
+
   // Core reads throw (the error boundary handles them). The four optional panels
   // degrade on their own: a failure shows a notice in that panel, not a 500.
-  const [
-    events,
-    sessions,
-    allFollowups,
-    progress,
-    requestsRead,
-    sharedRead,
-    bookingsRead,
-    removalsRead,
-    profile,
-  ] = await Promise.all([
-    listEvents(rep.userId),
-    listSessions(rep.userId, { eventId, board: true }),
-    listFollowups(rep.userId),
-    getSetupProgress(rep.userId),
-    panel('requests', () => listProspectRequests(rep.userId, undefined, eventId)),
-    panel('card_leads', () => listCardLeads(rep.userId)),
-    panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),
-    panel('removals', () => listProspectRemovals(rep.userId)),
-    getProfile(rep.userId),
-  ]);
+  const [sessions, allFollowups, progress, requestsRead, sharedRead, bookingsRead, removalsRead] =
+    await Promise.all([
+      listSessions(rep.userId, { eventId: boardEventId, board: true }),
+      listFollowups(rep.userId, boardEventId),
+      getSetupProgress(rep.userId),
+      panel('requests', () => listProspectRequests(rep.userId, undefined, boardEventId)),
+      panel('card_leads', () => listCardLeads(rep.userId)),
+      panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),
+      panel('removals', () => listProspectRemovals(rep.userId)),
+    ]);
   const requests = requestsRead.ok ? requestsRead.value : [];
   const sharedDetails = sharedRead.ok ? sharedRead.value : [];
   const bookings = bookingsRead.ok ? bookingsRead.value : [];
@@ -64,16 +67,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const anyPanelFailed = [requestsRead, sharedRead, bookingsRead, removalsRead].some(
     (read) => !read.ok,
   );
-  const timezone = profile?.timezone ?? 'UTC';
-  const now = new Date();
-  const today = boardDate(now, timezone);
-  const boardEventId =
-    event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
-  const boardSessions =
-    boardEventId && !eventId
-      ? sessions.filter(({ event_id }) => event_id === boardEventId)
-      : sessions;
-  const shown = new Set(boardSessions.map((s) => s.id));
+  const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
     (f) => shown.has(f.sessionId) && !requested.has(f.sessionId),
@@ -82,7 +76,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   return (
     <div>
       <Board
-        sessions={boardSessions}
+        sessions={sessions}
         events={events}
         eventId={boardEventId}
         filter={filter}
@@ -90,7 +84,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
       />
-      {boardSessions.length === 0 &&
+      {sessions.length === 0 &&
       requests.length === 0 &&
       sharedDetails.length === 0 &&
       !anyPanelFailed ? (
@@ -100,7 +94,11 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       <EmailAlertsNotice />
 
       {requestsRead.ok ? (
-        <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
+        <ProspectRequestInbox
+          key={boardEventId ?? 'all'}
+          initial={requests}
+          eventId={boardEventId}
+        />
       ) : (
         <PanelError label="Requests" />
       )}

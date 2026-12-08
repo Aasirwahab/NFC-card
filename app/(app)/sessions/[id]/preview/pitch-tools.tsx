@@ -2,11 +2,10 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
-import { Button, buttonStyles } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/field';
-import { apiSend, dailyLimitMessage } from '@/lib/http/client';
+import { ApiError, apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { cn } from '@/lib/cn';
 import signal from '../../../signal.module.css';
 
@@ -33,6 +32,7 @@ export function PitchTools({
   shownPitch,
   edited,
   safeNoteLive,
+  unapprovedSafeNoteRevision,
   canRate,
   rating: initialRating,
 }: {
@@ -40,6 +40,7 @@ export function PitchTools({
   shownPitch: string;
   edited: boolean;
   safeNoteLive: boolean;
+  unapprovedSafeNoteRevision: number | null;
   canRate: boolean;
   rating: Rating | null;
 }) {
@@ -65,6 +66,33 @@ export function PitchTools({
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : '';
       setError(BLOCKED_MESSAGES[code] ?? 'Could not save the pitch. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function keepSafeNote() {
+    if (unapprovedSafeNoteRevision === null) {
+      router.push('/dashboard');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await apiSend(`/api/sessions/${sessionId}/pitch/approve`, 'POST', {
+        approved: true,
+        seenRevision: unapprovedSafeNoteRevision,
+        seenStatus: 'failed',
+      });
+      router.push('/dashboard');
+      router.refresh();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.message === 'pitch_changed') {
+        setError('A newer version has been written. Read it before deciding.');
+        router.refresh();
+      } else {
+        setError('Could not keep the safe note. Try again.');
+      }
     } finally {
       setBusy(false);
     }
@@ -137,12 +165,9 @@ export function PitchTools({
       ) : (
         <div className={safeNoteLive ? signal.reviewActions : 'flex flex-wrap gap-2'}>
           {safeNoteLive ? (
-            <Link
-              href="/dashboard"
-              className={`${buttonStyles({ variant: 'secondary' })} ${signal.reviewPrimary}`}
-            >
-              Keep safe note
-            </Link>
+            <Button disabled={busy} onClick={keepSafeNote}>
+              {busy ? 'Saving…' : 'Keep safe note'}
+            </Button>
           ) : null}
           <Button
             variant="secondary"

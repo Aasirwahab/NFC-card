@@ -66,7 +66,7 @@ export function ApprovePitch({
             {busy
               ? 'Publishing…'
               : seenStatus === 'failed'
-                ? 'Publish safe note'
+                ? 'Keep safe note'
                 : 'Approve and publish'}
           </Button>
         )}

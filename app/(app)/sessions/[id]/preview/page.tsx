@@ -115,6 +115,13 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         shownPitch={pitchOnPage}
         edited={Boolean(session.rep_pitch)}
         safeNoteLive={safeNoteLive}
+        unapprovedSafeNoteRevision={
+          safeNoteLive &&
+          session.enrichment_status === 'failed' &&
+          session.pitch_approved_revision !== session.details_revision
+            ? session.details_revision
+            : null
+        }
         canRate={Boolean(session.generated_pitch)}
         rating={rating ? { rating: rating.rating, reason: rating.reason } : null}
       />

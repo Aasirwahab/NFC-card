@@ -41,7 +41,7 @@ export default async function SettingsPage() {
             </div>
           </div>
         </SetupTile>
-        <SetupTile href="/settings/card" title="02 Public card">
+        <SetupTile href="/settings/card" title="02 My profile">
           <CardPreview
             name={profile?.full_name ?? ''}
             title={profile?.title}
@@ -50,7 +50,7 @@ export default async function SettingsPage() {
             logoUrl={business?.logo_url}
           />
         </SetupTile>
-        <SetupTile href="/cards" title="03 Cards">
+        <SetupTile href="/cards" title="03 NFC cards">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className={`${styles.number} text-4xl`}>{stock.count ?? 0}</span>
             <span>in stock</span>

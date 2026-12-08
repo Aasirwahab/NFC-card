@@ -242,8 +242,8 @@ export type FollowupItem = {
  * sessions first and the drafts second, which is a second round trip to the
  * database on the Today page.
  */
-export async function listFollowups(userId: string): Promise<FollowupItem[]> {
-  const result = await serviceClient()
+export async function listFollowups(userId: string, eventId?: string): Promise<FollowupItem[]> {
+  const query = serviceClient()
     .from('followup_drafts')
     .select(
       'session_id, channel, draft_text, sessions!inner(prospect_name, prospect_company, linkedin_url, prospect_email, event_sequence_number, colour_tag)',
@@ -255,7 +255,8 @@ export async function listFollowups(userId: string): Promise<FollowupItem[]> {
     .is('sent_at', null)
     .order('generated_at', { ascending: true });
 
-  return readMany('rep follow-ups read', result).flatMap((d) => {
+  if (eventId) query.eq('sessions.event_id', eventId);
+  return readMany('rep follow-ups read', await query).flatMap((d) => {
     const s = d.sessions;
     if (!s) return [];
     return [

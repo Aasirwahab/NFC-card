@@ -1,5 +1,7 @@
 import Link from 'next/link';
-import { ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
+import { Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
+import { emailHref } from '@/lib/landing/contact-links';
+import { LeadList } from './lead-list';
 import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
@@ -46,7 +48,7 @@ export function Board({
 
   const leads = sessions.map((session) => {
     const registered = new Date(session.registered_at);
-    if (day.format(registered) === today) {
+    if (Number.isFinite(registered.getTime()) && day.format(registered) === today) {
       metToday++;
       const slot = Number(hour.format(registered));
       hourly[slot] = (hourly[slot] ?? 0) + 1;
@@ -56,10 +58,9 @@ export function Board({
   });
   const visible = leads.filter(({ state }) => boardMatches(selected, state));
   const toFix = leads.filter(({ state }) => boardMatches('to-fix', state)).length;
-  const missing = leads.filter(({ state }) => !state.complete).length;
   const showing =
     boardFilters.find(({ key }) => key === selected)?.label ??
-    (selected === 'to-fix' ? 'To fix' : 'All leads');
+    (selected === 'to-fix' ? 'To check' : 'All leads');
 
   return (
     <section className={styles.board} aria-label="Board">
@@ -101,13 +102,11 @@ export function Board({
       </div>
 
       <section className={`${styles.tile} ${styles.hero}`} aria-labelledby="people-met">
+        <p className={styles.number}>{metToday}</p>
         <h2 id="people-met" className={styles.label}>
-          01 Today · People met
+          01 Today <span className="block">People met</span>
         </h2>
-        <div className={styles.heroBody}>
-          <p className={styles.number}>{metToday}</p>
-          {metToday > 0 ? <HourlyDots hourly={hourly} /> : null}
-        </div>
+        {metToday > 0 ? <HourlyDots hourly={hourly} /> : null}
       </section>
 
       <nav className={styles.filters} aria-label="Lead filters">
@@ -129,43 +128,36 @@ export function Board({
         ))}
       </nav>
 
-      {toFix > 0 ? (
-        <Link
-          className={styles.toFix}
-          href={boardHref(eventId, selected === 'to-fix' ? 'all' : 'to-fix')}
-          aria-current={selected === 'to-fix' ? 'true' : undefined}
-        >
-          <strong className={styles.label}>{toFix} to fix</strong>
-          <span>
-            {[
-              missing ? `${missing} missing details` : '',
-              toFix > missing
-                ? `${toFix - missing} ${toFix - missing === 1 ? 'note' : 'notes'}`
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
-          <ArrowUpRight size={16} aria-hidden="true" />
-        </Link>
-      ) : null}
-
-      <div className={styles.showing}>
-        <h2 className={styles.label}>
-          Showing: {showing} · {visible.length}
-        </h2>
-        {selected !== 'all' ? <Link href={boardHref(eventId)}>Show all</Link> : null}
-      </div>
-      {visible.map(({ session, state }) => (
-        <LeadCard
-          key={session.id}
-          session={session}
-          state={state}
-          now={now}
-          event={eventNames.get(session.event_id)}
-        />
-      ))}
-      {visible.length === 0 && selected !== 'all' ? <p>No leads match this filter.</p> : null}
+      <LeadList
+        showing={showing}
+        filtered={selected !== 'all'}
+        controls={
+          <>
+            {selected !== 'all' ? <Link href={boardHref(eventId)}>Show all</Link> : null}
+            {toFix > 0 ? (
+              <Link
+                className={styles.toFix}
+                href={boardHref(eventId, selected === 'to-fix' ? 'all' : 'to-fix')}
+                aria-current={selected === 'to-fix' ? 'true' : undefined}
+              >
+                {toFix} to check
+              </Link>
+            ) : null}
+          </>
+        }
+        leads={visible.map(({ session, state }) => ({
+          id: session.id,
+          searchText: [session.prospect_name, session.prospect_company].join(' ').toLowerCase(),
+          card: (
+            <LeadCard
+              session={session}
+              state={state}
+              now={now}
+              event={eventNames.get(session.event_id)}
+            />
+          ),
+        }))}
+      />
     </section>
   );
 }
@@ -177,7 +169,7 @@ function HourlyDots({ hourly }: { hourly: number[] }) {
       <svg
         viewBox="0 0 144 34"
         width="144"
-        height="34"
+        height="26"
         role="img"
         aria-label={hourly
           .flatMap((count, hour) =>
@@ -223,8 +215,7 @@ function LeadCard({
       .toLocaleUpperCase() || '–';
   const phone = session.prospect_phone?.trim() || session.prospect_submitted_phone?.trim() || null;
   const whatsapp = whatsappHref(phone);
-  const email = session.prospect_email?.trim() || session.prospect_submitted_email?.trim();
-  const warm = boardMatches('follow-up', state);
+  const email = emailHref(session.prospect_email) ?? emailHref(session.prospect_submitted_email);
   const status = leadStatus(state);
   const open = `/sessions/${session.id}/${state.complete && boardMatches('to-fix', state) ? 'preview' : 'edit'}`;
 
@@ -235,7 +226,11 @@ function LeadCard({
           {initials}
         </span>
         <div className="min-w-0">
-          <h3 className="font-semibold wrap-anywhere">{name}</h3>
+          <h3 className="font-semibold wrap-anywhere">
+            <Link className={styles.openLead} href={open}>
+              {name}
+            </Link>
+          </h3>
           {session.prospect_company ? (
             <p className="wrap-anywhere">{session.prospect_company}</p>
           ) : null}
@@ -255,30 +250,28 @@ function LeadCard({
           ))}
         </ul>
       ) : null}
-      <div className={styles.leadActions}>
-        {whatsapp && warm ? (
-          <a
-            className={styles.call}
-            href={`tel:${phone?.startsWith('+') ? '+' : ''}${phone?.replace(/\D/g, '')}`}
-            aria-label={`Call ${name}`}
-          >
-            <Phone size={16} aria-hidden="true" /> Call
-          </a>
-        ) : null}
-        {whatsapp ? (
-          <a href={whatsapp} aria-label={`WhatsApp ${name}`}>
-            <MessageCircle size={16} aria-hidden="true" /> WhatsApp
-          </a>
-        ) : null}
-        {email ? (
-          <a href={`mailto:${encodeURIComponent(email)}`} aria-label={`Email ${name}`}>
-            <Mail size={16} aria-hidden="true" /> Email
-          </a>
-        ) : null}
-        <Link href={open} aria-label={`Open ${name}`}>
-          <ArrowUpRight size={16} aria-hidden="true" /> Open
-        </Link>
-      </div>
+      {whatsapp || email ? (
+        <div className={styles.leadActions}>
+          {whatsapp ? (
+            <>
+              <a className={styles.whatsapp} href={whatsapp} aria-label={`WhatsApp ${name}`}>
+                <MessageCircle size={16} aria-hidden="true" /> WhatsApp
+              </a>
+              <a
+                href={`tel:${phone?.startsWith('+') ? '+' : ''}${phone?.replace(/\D/g, '')}`}
+                aria-label={`Call ${name}`}
+              >
+                <Phone size={16} aria-hidden="true" /> Call
+              </a>
+            </>
+          ) : null}
+          {email ? (
+            <a href={email} aria-label={`Email ${name}`}>
+              <Mail size={16} aria-hidden="true" /> Email
+            </a>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 }

@@ -116,6 +116,17 @@ export function DetailsForm({
   const [email, setEmail] = useState(session.prospect_email ?? '');
   const [phone, setPhone] = useState(session.prospect_phone ?? '');
   const [linkedin, setLinkedin] = useState(session.linkedin_url ?? '');
+  const moreDetails = useRef<HTMLDetailsElement>(null);
+  const initiallyHasMoreDetails = Boolean(
+    session.prospect_email?.trim() ||
+    session.linkedin_url?.trim() ||
+    session.prospect_website?.trim(),
+  );
+  useEffect(() => {
+    if (moreDetails.current && (email.trim() || linkedin.trim() || website.trim())) {
+      moreDetails.current.open = true;
+    }
+  }, [email, linkedin, website]);
   // Several areas can be ticked: the chips below are everything raised under any of them.
   const [selectedNiches, setSelectedNiches] = useState(() => parseNicheList(session.niche, niches));
   const niche = joinNiches(selectedNiches);
@@ -791,47 +802,109 @@ export function DetailsForm({
             onChange={(e) => setPhone(e.target.value)}
           />
         </Field>
-
-        <Field label="Email" htmlFor="email">
-          <Input
-            id="email"
-            type="email"
-            inputMode="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-
-        <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
-          <Input
-            id="linkedin"
-            type="url"
-            inputMode="url"
-            value={linkedin}
-            onChange={(e) => setLinkedin(e.target.value)}
-            onPaste={(e) => {
-              // A pasted profile link on a lead with no name yet: read the name from it.
-              const pasted = classifyLink(e.clipboardData.getData('text'));
-              if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
-                void fillFromLinkedin(pasted.value);
-            }}
-            placeholder="https://linkedin.com/in/…"
-          />
-        </Field>
-        {connectHref ? (
-          <div className="flex flex-wrap gap-2">
-            <a
-              href={connectHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Connect now: open their LinkedIn profile to send a connection request"
-              className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
-            >
-              Connect now
-            </a>
-          </div>
-        ) : null}
       </div>
+
+      <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
+        <summary>
+          More details <ChevronDown size={16} aria-hidden="true" />
+        </summary>
+        <div className={signal.captureFields}>
+          <Field label="Email" htmlFor="email">
+            <Input
+              id="email"
+              type="email"
+              inputMode="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </Field>
+
+          <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
+            <Input
+              id="linkedin"
+              type="url"
+              inputMode="url"
+              value={linkedin}
+              onChange={(e) => setLinkedin(e.target.value)}
+              onPaste={(e) => {
+                // A pasted profile link on a lead with no name yet: read the name from it.
+                const pasted = classifyLink(e.clipboardData.getData('text'));
+                if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
+                  void fillFromLinkedin(pasted.value);
+              }}
+              placeholder="https://linkedin.com/in/…"
+            />
+          </Field>
+          {connectHref ? (
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={connectHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Connect now: open their LinkedIn profile to send a connection request"
+                className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
+              >
+                Connect now
+              </a>
+            </div>
+          ) : null}
+          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
+            <Input
+              id="website"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="e.g. theircompany.co.uk"
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+      </details>
+
+      <NoteBox
+        enabled={aiEnabled}
+        inputRef={publicNote}
+        value={customProblems}
+        setValue={setCustomProblems}
+        niches={noteNiches(niches, fallbackProblems)}
+        onFill={(fill): number => {
+          const fillIfEmpty = (value: string) => (current: string) =>
+            current.trim() ? current : value;
+          if (fill.name) setName(fillIfEmpty(fill.name));
+          if (fill.company) setCompany(fillIfEmpty(fill.company));
+          // Never swap a niche the rep already worked in.
+          const swap =
+            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
+          if (swap) setSelectedNiches([fill.niche!]);
+          // Only problems whose chip will be on screen may be ticked, five at most.
+          const visible = chipProblemsAllAreas(
+            niches,
+            swap ? [fill.niche!] : latest.current.selectedNiches,
+            fallbackProblems,
+          );
+          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
+          if (fill.problems.length > 0) setProblems(merged.problems);
+          return merged.added;
+        }}
+      />
+      <section className={`${signal.noteBox} ${signal.private}`}>
+        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
+          Private · Only you <Lock size={17} aria-hidden="true" />
+        </label>
+        <Textarea
+          id="memorable"
+          rows={1}
+          value={memorable}
+          onChange={(e) => setMemorable(e.target.value)}
+          maxLength={500}
+          aria-describedby="private-hint"
+        />
+        <p className={signal.noteHint} id="private-hint">
+          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
+          and personal circumstances.
+        </p>
+      </section>
 
       <div className="mt-4 flex flex-col gap-4">
         {niches.length > 1 ? (
@@ -934,7 +1007,7 @@ export function DetailsForm({
             ) : null}
             <button
               type="button"
-              className="border-field-line bg-surface text-ink-2 rounded-xl border px-3"
+              className="border-field-line bg-surface text-ink-2 rounded-full border px-3 py-1.5 text-left text-base font-medium"
               onClick={() => publicNote.current?.focus()}
             >
               Other
@@ -942,50 +1015,6 @@ export function DetailsForm({
           </div>
         </fieldset>
       </div>
-
-      <NoteBox
-        enabled={aiEnabled}
-        inputRef={publicNote}
-        value={customProblems}
-        setValue={setCustomProblems}
-        niches={noteNiches(niches, fallbackProblems)}
-        onFill={(fill): number => {
-          const fillIfEmpty = (value: string) => (current: string) =>
-            current.trim() ? current : value;
-          if (fill.name) setName(fillIfEmpty(fill.name));
-          if (fill.company) setCompany(fillIfEmpty(fill.company));
-          // Never swap a niche the rep already worked in.
-          const swap =
-            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
-          if (swap) setSelectedNiches([fill.niche!]);
-          // Only problems whose chip will be on screen may be ticked, five at most.
-          const visible = chipProblemsAllAreas(
-            niches,
-            swap ? [fill.niche!] : latest.current.selectedNiches,
-            fallbackProblems,
-          );
-          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
-          if (fill.problems.length > 0) setProblems(merged.problems);
-          return merged.added;
-        }}
-      />
-      <section className={`${signal.noteBox} ${signal.private}`}>
-        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
-          Private · Only you <Lock size={17} aria-hidden="true" />
-        </label>
-        <Textarea
-          id="memorable"
-          rows={1}
-          value={memorable}
-          onChange={(e) => setMemorable(e.target.value)}
-          maxLength={500}
-          aria-describedby="private-hint"
-        />
-        <p className={signal.noteHint} id="private-hint">
-          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
-          and personal circumstances.
-        </p>
-      </section>
 
       <div className="mt-4 flex flex-col gap-4">
         {liveConflicts.length > 0 ? (
@@ -1093,20 +1122,6 @@ export function DetailsForm({
             onReady={setSiteApi}
           />
         ) : null}
-
-        <div className={signal.captureFields}>
-          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
-            <Input
-              id="website"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="e.g. theircompany.co.uk"
-              inputMode="url"
-              autoCapitalize="none"
-              autoComplete="off"
-            />
-          </Field>
-        </div>
 
         <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
 
