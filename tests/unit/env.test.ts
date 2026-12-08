@@ -35,6 +35,25 @@ describe('server environment (§22.3)', () => {
     expect(serverEnvSchema.safeParse({ ...valid, CRON_SECRET: 'short' }).success).toBe(false);
   });
 
+  it('requires Upstash in production only, so limits cannot be silently off', () => {
+    const prod = { ...valid, VERCEL_ENV: 'production' };
+    const result = serverEnvSchema.safeParse(prod);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((i) => i.path[0])).toEqual([
+      'UPSTASH_REDIS_REST_URL',
+      'UPSTASH_REDIS_REST_TOKEN',
+    ]);
+    expect(
+      serverEnvSchema.safeParse({
+        ...prod,
+        UPSTASH_REDIS_REST_URL: 'https://redis.example.com',
+        UPSTASH_REDIS_REST_TOKEN: 'token',
+      }).success,
+    ).toBe(true);
+    expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: 'preview' }).success).toBe(true);
+    expect(serverEnvSchema.safeParse(valid).success).toBe(true);
+  });
+
   it('refuses a Resend key with no sender, rather than failing on the first alert', () => {
     expect(serverEnvSchema.safeParse({ ...valid, RESEND_API_KEY: 're_123' }).success).toBe(false);
     expect(

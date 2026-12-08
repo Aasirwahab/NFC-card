@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { alert } from '@/lib/alert';
 import { serviceClient } from '@/lib/db/service';
 import { handlers } from '@/lib/jobs/handlers';
 
@@ -9,11 +10,15 @@ import { handlers } from '@/lib/jobs/handlers';
  * never fails because of it: Redis fails open by design, so a Redis outage is a
  * degraded system, not a dead one (§24.3). A queue whose oldest due job has waited
  * longer than QUEUE_STALE_MINUTES is unhealthy: the kick and the cron sweep are both
- * failing, and no lead is being processed.
+ * failing, and no lead is being processed. Jobs that went dead in the last day (retries
+ * spent: a lead that will never be processed without a human) are unhealthy too.
+ * Every reason is listed in `reasons`; stalled or dead also raises an alert, which is
+ * emailed to staff at most once an hour per type (lib/alert-notify.ts).
  */
 export const dynamic = 'force-dynamic';
 
 const QUEUE_STALE_MINUTES = 10;
+const DEAD_JOB_WINDOW_HOURS = 24;
 
 // Anonymous callers share one answer for a few seconds, so health is not a cheap DB hammer.
 const CACHE_MS = 5_000;
@@ -26,41 +31,63 @@ export async function GET() {
       headers: { 'cache-control': 'no-store' },
     });
   }
-  const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale'> = {};
-  let reason: string | undefined;
+  const checks: Record<string, 'ok' | 'degraded' | 'down' | 'stale' | 'dead'> = {};
+  const reasons: string[] = [];
 
   try {
     // One query proves the connection, the schema and the queue: the oldest job that
     // is due to run (run_after, so a backed-off retry is not "stale").
-    const { data, error } = await serviceClient()
-      .from('jobs')
-      .select('run_after')
-      .eq('status', 'queued')
-      // A job type with no handler here is never run by this app, so it cannot be "stale".
-      .in('type', Object.keys(handlers))
-      .order('run_after', { ascending: true })
-      .limit(1);
+    const types = Object.keys(handlers);
+    const [{ data, error }, dead] = await Promise.all([
+      serviceClient()
+        .from('jobs')
+        .select('run_after')
+        .eq('status', 'queued')
+        // A job type with no handler here is never run by this app, so it cannot be "stale".
+        .in('type', types)
+        .order('run_after', { ascending: true })
+        .limit(1),
+      serviceClient()
+        .from('jobs')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'dead')
+        .in('type', types)
+        .gte('updated_at', new Date(Date.now() - DEAD_JOB_WINDOW_HOURS * 3_600_000).toISOString()),
+    ]);
     if (error) throw error;
+    if (dead.error) throw dead.error;
     checks.database = 'ok';
     const oldest = data?.[0]?.run_after;
     const ageMinutes = oldest ? (Date.now() - new Date(oldest).getTime()) / 60_000 : 0;
     checks.queue = ageMinutes > QUEUE_STALE_MINUTES ? 'stale' : 'ok';
     if (checks.queue === 'stale') {
-      reason = `oldest queued job is ${Math.floor(ageMinutes)} minutes old (limit ${QUEUE_STALE_MINUTES})`;
+      reasons.push(
+        `oldest queued job is ${Math.floor(ageMinutes)} minutes old (limit ${QUEUE_STALE_MINUTES})`,
+      );
+      alert('queue_stalled', { source: 'health', oldestQueuedMinutes: Math.floor(ageMinutes) });
+    }
+    const deadCount = dead.count ?? 0;
+    checks.deadJobs = deadCount > 0 ? 'dead' : 'ok';
+    if (deadCount > 0) {
+      reasons.push(`${deadCount} job(s) went dead in the last ${DEAD_JOB_WINDOW_HOURS} hours`);
+      alert('job_dead', { source: 'health', deadJobs: deadCount });
     }
   } catch {
     checks.database = 'down';
-    reason = 'database unreachable';
+    reasons.push('database unreachable');
   }
 
   checks.redis =
     process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
 
-  const healthy = checks.database === 'ok' && checks.queue === 'ok';
-  const body = { status: healthy ? 'ok' : 'unhealthy', checks, ...(reason ? { reason } : {}) };
+  const healthy = checks.database === 'ok' && checks.queue === 'ok' && checks.deadJobs === 'ok';
+  const body = {
+    status: healthy ? 'ok' : 'unhealthy',
+    checks,
+    ...(reasons.length > 0 ? { reason: reasons.join('; '), reasons } : {}),
+  };
   const status = healthy ? 200 : 503;
   cached = { at: Date.now(), body, status };
 
-  // TODO(T-020): alert channel
   return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }

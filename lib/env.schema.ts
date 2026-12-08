@@ -43,7 +43,9 @@ export const serverEnvSchema = z
     CRON_SECRET: required.min(24, 'use at least 24 characters'),
 
     // Rate limits, concurrency semaphore, research cache (§25.3).
-    // Optional: Redis fails open by design (§24.3), so the app still boots without it.
+    // Optional locally and in CI, where limits are simply not enforced. Required in
+    // production (superRefine below): rate limits, spend budgets and the once-a-day
+    // claim all depend on it, and booting without it would leave them off.
     UPSTASH_REDIS_REST_URL: blankAsUnset(z.string().url().optional()),
     UPSTASH_REDIS_REST_TOKEN: blankAsUnset(z.string().optional()),
 
@@ -170,6 +172,18 @@ export const serverEnvSchema = z
         path: ['SEARCH_FALLBACK_API_KEY'],
         message: 'required when SEARCH_FALLBACK_PROVIDER is set',
       });
+    }
+
+    if (vars.VERCEL_ENV === 'production') {
+      for (const key of ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'] as const) {
+        if (!vars[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'required in production: rate limits and spend budgets depend on Redis',
+          });
+        }
+      }
     }
 
     if (vars.RESEND_API_KEY && !vars.EMAIL_FROM) {

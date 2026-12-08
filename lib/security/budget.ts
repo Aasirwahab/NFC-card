@@ -50,9 +50,10 @@ const lastOutageAlert = new Map<BudgetName, number>();
  * Spends one unit of `name` for this user. Returns null when the work may go
  * ahead, or the 429 response to send back when the day's budget is used up.
  *
- * Fails open when Redis is unavailable (a real rep must not be locked out by an
- * outage) but raises an alert, at most once a minute per budget per instance.
- * `exempt` is for staff.
+ * Fails CLOSED when Redis is unavailable (503): these budgets are the only thing between
+ * a script account and an unbounded model or search bill. Alerts, at most once a minute
+ * per budget per instance. With no Redis configured at all (local, CI) the limiter
+ * reports degraded-but-allowed and the work goes ahead. `exempt` is for staff.
  */
 export async function spendDailyBudget(
   userId: string,
@@ -68,9 +69,17 @@ export async function spendDailyBudget(
     const now = Date.now();
     if (now - (lastOutageAlert.get(name) ?? 0) >= OUTAGE_ALERT_EVERY_MS) {
       lastOutageAlert.set(name, now);
-      alert('budget_limiter_unavailable', { budget: name, failedOpen: true });
+      alert('budget_limiter_unavailable', { budget: name, failedOpen: result.allowed });
     }
-    return null;
+    if (result.allowed) return null;
+    return NextResponse.json(
+      {
+        error: 'budget_unavailable',
+        budget: name,
+        message: 'This is temporarily unavailable. Please try again in a few minutes.',
+      },
+      { status: 503, headers: { 'Retry-After': '60' } },
+    );
   }
 
   if (result.allowed) return null;

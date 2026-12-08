@@ -4,9 +4,12 @@ const state = vi.hoisted(() => ({
   dbError: null as unknown,
   oldest: null as string | null,
   queries: 0,
+  dead: 0,
+  alert: vi.fn(),
   types: null as string[] | null,
 }));
 
+vi.mock('@/lib/alert', () => ({ alert: state.alert }));
 vi.mock('@/lib/jobs/handlers', () => ({ handlers: { enrich: () => {}, followup: () => {} } }));
 
 vi.mock('@/lib/db/service', () => ({
@@ -19,14 +22,29 @@ vi.mock('@/lib/db/service', () => ({
           : { data: null, error: state.dbError ?? { message: `unexpected table ${table}` } };
       };
       const chain: Record<string, unknown> = {};
-      chain.select = () => chain;
+      let head = false;
+      chain.select = (_columns: string, options?: { head?: boolean }) => {
+        head = Boolean(options?.head);
+        return chain;
+      };
       chain.eq = () => chain;
+      chain.gte = () => {
+        state.queries += 1;
+        return Promise.resolve(
+          state.dbError
+            ? { count: null, error: state.dbError }
+            : { count: state.dead, error: null },
+        );
+      };
       chain.in = (_column: string, values: string[]) => {
         state.types = values;
         return chain;
       };
       chain.order = () => chain;
-      chain.limit = () => Promise.resolve(result());
+      chain.limit = () => {
+        void head;
+        return Promise.resolve(result());
+      };
       return chain;
     },
   }),
@@ -44,6 +62,8 @@ describe('GET /api/health (T-020)', () => {
     state.dbError = null;
     state.oldest = null;
     state.queries = 0;
+    state.dead = 0;
+    state.alert.mockReset();
   });
 
   it('is ok with a fresh queue', async () => {
@@ -67,6 +87,32 @@ describe('GET /api/health (T-020)', () => {
     expect(body.reason).toMatch(/oldest queued job is 25 minutes old/);
   });
 
+  it('alerts when the queue is stalled', async () => {
+    state.oldest = minutesAgo(30);
+    await GET();
+    expect(state.alert).toHaveBeenCalledWith(
+      'queue_stalled',
+      expect.objectContaining({ source: 'health' }),
+    );
+  });
+
+  it('is 503 listing the reason when jobs went dead recently, and alerts', async () => {
+    state.dead = 2;
+    const response = await GET();
+    const body = await response.json();
+    expect(response.status).toBe(503);
+    expect(body.checks.deadJobs).toBe('dead');
+    expect(body.reasons).toEqual(['2 job(s) went dead in the last 24 hours']);
+    expect(state.alert).toHaveBeenCalledWith('job_dead', { source: 'health', deadJobs: 2 });
+  });
+
+  it('lists every reason at once', async () => {
+    state.oldest = minutesAgo(25);
+    state.dead = 1;
+    const body = await (await GET()).json();
+    expect(body.reasons).toHaveLength(2);
+  });
+
   it('is 503 with a reason when the database is unreachable', async () => {
     state.dbError = { message: 'down' };
     const response = await GET();
@@ -78,6 +124,7 @@ describe('GET /api/health (T-020)', () => {
   it('answers repeat callers from a 5-second cache with one query', async () => {
     await GET();
     await GET();
-    expect(state.queries).toBe(1);
+    // The queue query and the dead-jobs count, once for both callers.
+    expect(state.queries).toBe(2);
   });
 });

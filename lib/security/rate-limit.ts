@@ -1,6 +1,7 @@
 import 'server-only';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
+import { alert } from '@/lib/alert';
 import { env } from '@/lib/env';
 
 /**
@@ -10,11 +11,18 @@ import { env } from '@/lib/env';
  * details — hence the 8-character length AND these limits. The 404 limiter is the
  * one that matters: it is what makes walking the code space impractical.
  *
- * FAILS OPEN, DELIBERATELY (§24.3: "Redis down -> normal page; limits fail open,
- * logged"). The one page that must never fail is `/c/[code]`, and refusing to
- * render it because a cache is unreachable would trade a small abuse risk for the
- * exact failure this product cannot have — a prospect tapping a card and getting
- * an error.
+ * PUBLIC PAGES FAIL OPEN, DELIBERATELY (§24.3: "Redis down -> normal page"). The one
+ * page that must never fail is `/c/[code]`, and refusing to render it because a cache
+ * is unreachable would be the exact failure this product cannot have — a prospect
+ * tapping a card and getting an error. While Redis is unreachable those limits are
+ * still enforced per server instance, from memory (`memoryLimit`), which is weaker
+ * than a shared counter but not nothing.
+ *
+ * PAID WORK FAILS CLOSED. Anything that spends money (the chat model, the daily
+ * budgets) is refused when the limiter cannot run, because an outage must not turn
+ * into unlimited model calls. The exception is a local or CI run with no Redis
+ * configured at all, where there is nothing to be down; production cannot boot
+ * without Redis (lib/env.schema.ts).
  */
 
 const redis =
@@ -95,13 +103,88 @@ const ALLOWED_DEGRADED: RateLimitResult = {
   retryAfter: 0,
 };
 
+const DENIED_DEGRADED: RateLimitResult = {
+  allowed: false,
+  degraded: true,
+  remaining: 0,
+  retryAfter: 30,
+};
+
+/** Limits that guard paid work: refused, not waved through, when Redis is unusable. */
+const FAIL_CLOSED: ReadonlySet<LimitName> = new Set<LimitName>(['chat']);
+
+/**
+ * "Nothing to be down" only holds off production with no Redis configured. With Redis
+ * configured (an outage) or in production (a misconfiguration the env schema should
+ * have caught), an unusable limiter is a real incident.
+ */
+function redisExpected(): boolean {
+  return redis !== null || env.VERCEL_ENV === 'production';
+}
+
+const DEGRADED_LOG_EVERY_MS = 60_000;
+const lastDegradedLog = new Map<string, number>();
+
+/** Logs the outage and raises the `redis_degraded` alert, at most once a minute per limit. */
+function reportDegraded(name: string, reason: string, failedClosed: boolean): void {
+  if (!redisExpected()) return;
+  const now = Date.now();
+  if (now - (lastDegradedLog.get(name) ?? 0) < DEGRADED_LOG_EVERY_MS) return;
+  lastDegradedLog.set(name, now);
+  alert('redis_degraded', { limit: name, reason, failedClosed });
+}
+
+const memoryHits = new Map<string, number[]>();
+const MEMORY_MAX_KEYS = 5_000;
+
+/** Window length in ms for a `{ window: '10 m' }` style limit. */
+function windowMs(window: string): number {
+  const [amount, unit] = window.split(' ');
+  return Number(amount) * { s: 1_000, m: 60_000, h: 3_600_000 }[unit as 's' | 'm' | 'h'];
+}
+
+/**
+ * A per-instance sliding window, used only while Redis is unreachable. Each serverless
+ * instance counts on its own, so the real ceiling is limit x instances, but a script
+ * hammering one instance is still stopped.
+ */
+function memoryLimit(name: LimitName, key: string): RateLimitResult {
+  const { tokens, window } = LIMITS[name];
+  const span = windowMs(window);
+  const now = Date.now();
+  const id = `${name}:${key}`;
+  const hits = (memoryHits.get(id) ?? []).filter((t) => now - t < span);
+  if (hits.length >= tokens) {
+    memoryHits.set(id, hits);
+    return {
+      allowed: false,
+      degraded: true,
+      remaining: 0,
+      retryAfter: Math.max(1, Math.ceil((hits[0] + span - now) / 1000)),
+    };
+  }
+  hits.push(now);
+  if (memoryHits.size >= MEMORY_MAX_KEYS && !memoryHits.has(id)) memoryHits.clear();
+  memoryHits.set(id, hits);
+  return { allowed: true, degraded: true, remaining: tokens - hits.length, retryAfter: 0 };
+}
+
+/** What to answer when the shared limiter cannot run. */
+function degradedLimit(name: LimitName, key: string, reason: string): RateLimitResult {
+  if (FAIL_CLOSED.has(name) && redisExpected()) {
+    reportDegraded(name, reason, true);
+    return DENIED_DEGRADED;
+  }
+  // No Redis at all (local, CI): nothing to enforce, as before.
+  if (!redisExpected()) return ALLOWED_DEGRADED;
+  reportDegraded(name, reason, false);
+  return memoryLimit(name, key);
+}
+
 export async function checkRateLimit(name: LimitName, key: string): Promise<RateLimitResult> {
   const instance = limiter(name);
 
-  if (!instance) {
-    // No Redis configured. Expected locally and in CI; alertable in production.
-    return ALLOWED_DEGRADED;
-  }
+  if (!instance) return degradedLimit(name, key, 'redis_not_configured');
 
   try {
     const { success, remaining, reset } = await instance.limit(key);
@@ -120,7 +203,7 @@ export async function checkRateLimit(name: LimitName, key: string): Promise<Rate
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return ALLOWED_DEGRADED;
+    return degradedLimit(name, key, 'redis_error');
   }
 }
 
@@ -129,15 +212,20 @@ const dailyLimiters = new Map<string, Ratelimit>();
 /**
  * A per-key allowance that resets at midnight UTC (fixed one-day windows are
  * aligned to the Unix epoch). Used for the per-user paid-work budgets in
- * `budget.ts`. Fails open exactly like checkRateLimit; `degraded` tells the
- * caller so it can raise an alert.
+ * `budget.ts`. These guard spend, so they FAIL CLOSED when Redis is unusable
+ * (`allowed: false, degraded: true`); with no Redis configured at all (local, CI)
+ * they allow, as before.
  */
 export async function checkDailyBudget(
   name: string,
   key: string,
   tokens: number,
 ): Promise<RateLimitResult> {
-  if (!redis) return ALLOWED_DEGRADED;
+  if (!redis) {
+    if (!redisExpected()) return ALLOWED_DEGRADED;
+    reportDegraded(name, 'redis_not_configured', true);
+    return DENIED_DEGRADED;
+  }
 
   const id = `${name}:${tokens}`;
   let instance = dailyLimiters.get(id);
@@ -167,7 +255,8 @@ export async function checkDailyBudget(
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return ALLOWED_DEGRADED;
+    reportDegraded(name, 'redis_error', true);
+    return DENIED_DEGRADED;
   }
 }
 
@@ -187,8 +276,10 @@ export function clientIp(headers: Headers): string {
 /**
  * Chat strike counters (prompt-injection lockout). A strike is a pre-filter hit, a model
  * `injection` outcome or a prompt-leak replacement. Fixed counters with an expiry, kept
- * apart from the sliding-window limiters. Both fail open like the limiters: with Redis
- * down every count reads 0 and the other guardrail layers still apply.
+ * apart from the sliding-window limiters. With Redis unconfigured (local, CI) every count
+ * reads 0. With Redis configured but failing, `readStrikes` reads as locked: the chat is
+ * paid work and already refused by its rate limit in that state, so this is the same
+ * answer, not an extra one.
  */
 const STRIKE_PREFIX = 'taplead:chat:strike:';
 
@@ -203,7 +294,8 @@ export async function readStrikes(key: string): Promise<number> {
         error: error instanceof Error ? error.message : String(error),
       }),
     );
-    return 0;
+    reportDegraded('chat-strikes', 'redis_error', true);
+    return Number.POSITIVE_INFINITY;
   }
 }
 
