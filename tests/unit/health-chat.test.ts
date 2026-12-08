@@ -18,7 +18,7 @@ vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     from: () => {
       const chain: Record<string, unknown> = {};
-      for (const k of ['select', 'eq', 'in', 'order']) chain[k] = () => chain;
+      for (const k of ['select', 'eq', 'in', 'order', 'or']) chain[k] = () => chain;
       chain.gte = async () => ({ count: 0, data: [], error: null });
       chain.limit = async () => ({ data: [], error: null });
       return chain;
