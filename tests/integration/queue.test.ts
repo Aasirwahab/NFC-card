@@ -421,6 +421,35 @@ describe('keeping the session in step (§10.2, §16)', () => {
     expect((await session(sessionId)).enrichment_attempts).toBe(1);
   });
 
+  it('claims one ready job when the oldest candidate cannot lock its session', async () => {
+    const { jobId: oldest } = await sessionWithEnrichJob();
+    const [next, newest] = await enqueue(2, 'enrich');
+    await db.query(
+      `update public.jobs
+          set run_after = now() - make_interval(secs => array_position($1::uuid[], id))
+        where id = any($1::uuid[])`,
+      [[newest, next, oldest]],
+    );
+
+    // PGlite has one connection. Hide the session with RLS so the lateral
+    // lock query returns no row, as it would for a session held by another worker.
+    const { rows } = await db.transaction(async (tx) => {
+      await tx.exec(`
+        grant execute on function public.claim_jobs(text, int, text[]) to authenticated;
+        grant select, update on public.jobs, public.sessions to authenticated;
+        create policy test_visible_jobs on public.jobs for all to authenticated using (true);
+        set local role authenticated;
+      `);
+      return tx.query<{ id: string }>(
+        `select id from public.claim_jobs('worker', 1, array['enrich'])`,
+      );
+    });
+
+    expect(rows).toEqual([{ id: next }]);
+    expect(await jobRow(oldest)).toMatchObject({ status: 'queued', attempts: 0 });
+    expect(await jobRow(newest!)).toMatchObject({ status: 'queued', attempts: 0 });
+  });
+
   it('fails the session when its job dies, so the page never spins forever', async () => {
     // Without this, a dead job leaves the prospect on the crafting state for
     // good. With it they get the template pitch and cannot tell (§16).
@@ -546,16 +575,65 @@ describe('keeping the session in step (§10.2, §16)', () => {
     expect(await store.complete(jobId, 'worker')).toBe(true);
     expect(await jobRow(jobId)).toMatchObject({
       status: 'queued',
-      attempts: 1,
+      attempts: 0,
       steps: {},
       locked_by: null,
     });
     expect(await store.claim('next-worker', ['enrich'])).toMatchObject({
       id: jobId,
       payload: { details_revision: 2 },
-      attempts: 2,
+      attempts: 1,
     });
   });
+
+  it.each([false, true])(
+    'keeps spent attempts only for a same-revision restart (edited: %s)',
+    async (edited) => {
+      const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+      await store.claim('worker', ['enrich']);
+      await store.saveStep(jobId, 'worker', 'snapshot', { session: { details_revision: 1 } });
+      if (edited) await edit(sessionId, userId, true);
+
+      expect(await store.restart(jobId, 'worker')).toBe(true);
+      expect(await jobRow(jobId)).toMatchObject({
+        status: 'queued',
+        attempts: edited ? 0 : 1,
+        steps: {},
+      });
+      expect(await store.claim('next-worker', ['enrich'])).toMatchObject({
+        id: jobId,
+        payload: { details_revision: edited ? 2 : 1 },
+        attempts: edited ? 1 : 2,
+      });
+    },
+  );
+
+  it.each([false, true])(
+    'claims a failed job for the latest revision with clean checkpoints (legacy: %s)',
+    async (legacy) => {
+      const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+      await store.claim('worker', ['enrich']);
+      await store.saveStep(jobId, 'worker', 'snapshot', { session: { details_revision: 1 } });
+      await store.saveStep(jobId, 'worker', 'research', { source: 'old revision' });
+      if (legacy) {
+        await db.query(`update public.jobs set payload = '{}' where id = $1`, [jobId]);
+      }
+      await edit(sessionId, userId, true);
+      expect(await store.fail(jobId, 'worker', 'transient error', 0)).toBe('queued');
+
+      const retried = await store.claim('next-worker', ['enrich']);
+      expect(retried).toMatchObject({
+        id: jobId,
+        payload: { details_revision: 2 },
+        attempts: 1,
+      });
+      expect(retried?.steps).toEqual({});
+      expect(await session(sessionId)).toMatchObject({
+        enrichment_status: 'processing',
+        enrichment_attempts: 1,
+      });
+    },
+  );
 
   it.each(['restart', 'yield', 'fail', 'reap'] as const)(
     'does not let a running job %s into an unbudgeted revision',

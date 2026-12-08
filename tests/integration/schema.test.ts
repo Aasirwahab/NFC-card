@@ -990,14 +990,34 @@ describe('record_booking (§19.1)', () => {
     });
   });
 
-  it('keeps a booking whose session id names no real session, unlinked', async () => {
+  it('keeps a booking for a deleted session without its attendee details', async () => {
+    const sessionId = await session();
     const uid = `bk_${crypto.randomUUID()}`;
-    expect(await book(uid, 'confirmed', crypto.randomUUID())).toBe('created');
-    const { rows } = await db.query<{ session_id: string | null }>(
-      `select session_id from public.bookings where provider_event_id = $1`,
-      [uid],
-    );
-    expect(rows[0]!.session_id).toBeNull();
+    expect(await book(uid, 'confirmed', sessionId)).toBe('created');
+    await db.query(`select public.delete_session(id, user_id) from public.sessions where id = $1`, [
+      sessionId,
+    ]);
+
+    const booking = async () =>
+      (
+        await db.query(
+          `select session_id, prospect_email, prospect_name, status
+             from public.bookings where provider_event_id = $1`,
+          [uid],
+        )
+      ).rows;
+
+    expect(await book(uid, 'confirmed', sessionId)).toBe('created');
+    expect(await booking()).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null, status: 'confirmed' },
+    ]);
+
+    // An earlier delivery without session metadata may have added attendee details.
+    expect(await book(uid, 'confirmed', null)).toBe('unchanged');
+    expect(await book(uid, 'cancelled', sessionId)).toBe('updated');
+    expect(await booking()).toEqual([
+      { session_id: null, prospect_email: null, prospect_name: null, status: 'cancelled' },
+    ]);
   });
 });
 
