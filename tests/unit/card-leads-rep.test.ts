@@ -65,6 +65,25 @@ describe('the rep’s shared details', () => {
     expect(state.calls).toContain('card_leads.order(created_at,[object Object])');
   });
 
+  it('hides a lead whose session has a pending removal, and shows it again once restored', async () => {
+    const lead = (id: string, erasure: string | null) => ({
+      id,
+      name: 'Tom',
+      email: `${id}@x.co`,
+      phone: null,
+      company: null,
+      note: null,
+      card_unverified: false,
+      created_at: '2026-12-04T10:00:00Z',
+      cards: { code: 'ABCDEFGH' },
+      sessions: { erasure_requested_at: erasure },
+    });
+    state.rows = [lead('pending', '2026-12-08T10:00:00Z'), lead('live', null)];
+    expect((await listCardLeads('rep-1')).map((l) => l.id)).toEqual(['live']);
+    state.rows = [lead('restored', null), { ...lead('unlinked', null), sessions: null }];
+    expect((await listCardLeads('rep-1')).map((l) => l.id)).toEqual(['restored', 'unlinked']);
+  });
+
   it('deletes only inside the owner’s scope', async () => {
     state.deleted = [{ id: ID }];
     expect(await deleteCardLead('rep-1', ID)).toBe(true);

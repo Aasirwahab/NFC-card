@@ -1,15 +1,15 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiSend } from '@/lib/http/client';
+import { RemovedCard } from './removed-card';
 
 /**
  * "Remove my details": the prospect deleting the record made about them, without
  * emailing anyone. Ask for confirmation before hiding or deleting the record.
  */
 export function RemoveDetails({ code }: { code: string }) {
-  const router = useRouter();
   const [step, setStep] = useState<
     'idle' | 'confirm' | 'busy' | 'done' | 'pending' | 'request_done' | 'unproven' | 'error'
   >('idle');
@@ -24,26 +24,26 @@ export function RemoveDetails({ code }: { code: string }) {
       if (!result?.removed) setStep('unproven');
       else if (result.scope === 'request') setStep('request_done');
       else setStep(result.scope === 'pending' ? 'pending' : 'done');
-      // The open page still holds the name and pitch; re-render it without them.
-      if (result?.removed) router.refresh();
+      // The open page still holds the name and pitch, so the confirmation covers it. A reload
+      // is the ordinary not-found: the server does not tell anyone but the rep that a
+      // removal happened (lib/db/landing.ts).
     } catch {
       setStep('error');
     }
   }
 
-  if (step === 'pending') {
-    return (
-      <p role="status" className="text-ink mt-4 text-[13px]">
-        Your details are hidden. They are scheduled for deletion after seven days.
-      </p>
-    );
-  }
-
-  if (step === 'done') {
-    return (
-      <p role="status" className="text-ink mt-4 text-[13px]">
-        Done. Your details have been removed and this page no longer shows them.
-      </p>
+  if (step === 'pending' || step === 'done') {
+    return createPortal(
+      <div role="status" className="fixed inset-0 z-50 overflow-y-auto bg-white">
+        <RemovedCard
+          note={
+            step === 'pending'
+              ? 'Your details are hidden. They are scheduled for deletion after seven days.'
+              : 'Done. Your details have been removed and this page no longer shows them.'
+          }
+        />
+      </div>,
+      document.body,
     );
   }
 

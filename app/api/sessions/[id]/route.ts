@@ -72,6 +72,19 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
 
   let enqueue = false;
   if (!enrichmentDisabled()) {
+    // A session pending removal (or voided, or another rep's) is refused before the paid
+    // budget is spent; save_session_details refuses it again under the row lock.
+    const { data: live, error: liveError } = await db
+      .from('sessions')
+      .select('id')
+      .eq('id', id)
+      .eq('user_id', rep.userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .maybeSingle();
+    if (liveError) throw new Error(`session lookup failed: ${liveError.message}`);
+    if (!live) return fail('session_not_found', 404);
+
     // Read the job and the rep's session in one query. An identical retry of
     // a paid revision needs no write, so it cannot race an edit into a free revision.
     const { data: existing, error: existingError } = await db

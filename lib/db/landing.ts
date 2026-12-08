@@ -240,7 +240,16 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
     return { audience: 'unavailable' };
   }
 
-  if (card?.prospect_details_removed) return { audience: 'removed' };
+  // Only the card's owner learns from the code that the details were removed. Everyone else
+  // gets the ordinary not-found, so a stranger holding the code cannot tell a removal from a
+  // dead card or watch for a restore. The prospect's own confirmation is shown by the page
+  // that sent the removal (remove-details.tsx), because the landing cookies that prove it is
+  // theirs are scoped to /api/landing/<code> and never reach this page.
+  if (card?.prospect_details_removed) {
+    return decideAudience(card, repId) === 'rep'
+      ? { audience: 'removed' }
+      : { audience: 'missing' };
+  }
 
   // A sticker that has been written but not yet checked is still on the desk.
   // Whoever taps it sees the owner's portfolio (T-028), but must not claim the card
@@ -305,7 +314,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
       .maybeSingle<ProspectSession & Pick<Row<'sessions'>, 'erasure_requested_at'>>(),
   );
 
-  if (session?.erasure_requested_at) return { audience: 'removed' };
+  if (session?.erasure_requested_at) return { audience: 'missing' };
   if (!(await mayOpenCard(card, code, session))) {
     if (session) return { audience: 'missing', otherBrowser: true };
     // A Phone Card QR lasts five minutes and is then retired with no session. The
@@ -617,6 +626,8 @@ export async function previewForRep(
       .eq('id', sessionId)
       .eq('user_id', userId)
       .eq('status', 'active')
+      // A prospect who asked for removal is hidden from the rep until restored.
+      .is('erasure_requested_at', null)
       .maybeSingle<ProspectSession & { card_id: string }>(),
   );
 

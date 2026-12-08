@@ -6,7 +6,7 @@ export type ProspectRemoval = {
   removedAt: string;
   eventName: string | null;
   status: 'pending' | 'restored' | 'erased';
-  /** Still inside the seven-day window, so the rep may restore it. */
+  /** Pending, inside the seven-day window and still tied to its session, so the rep may restore it. */
   restorable: boolean;
 };
 
@@ -20,7 +20,7 @@ export async function listProspectRemovals(userId: string): Promise<ProspectRemo
   const since = new Date(Date.now() - NOTICE_DAYS * 86_400_000).toISOString();
   const { data } = await serviceClient()
     .from('prospect_removals')
-    .select('id, removed_at, status, events(name)')
+    .select('id, removed_at, status, session_id, events(name)')
     .eq('user_id', userId)
     .gte('removed_at', since)
     .order('removed_at', { ascending: false })
@@ -31,7 +31,10 @@ export async function listProspectRemovals(userId: string): Promise<ProspectRemo
     removedAt: row.removed_at,
     eventName: row.events?.name ?? null,
     status: row.status as ProspectRemoval['status'],
+    // restore_prospect_removal needs the session: a notice whose session is gone cannot be.
     restorable:
-      row.status === 'pending' && Date.now() - Date.parse(row.removed_at) < 7 * 86_400_000,
+      row.status === 'pending' &&
+      row.session_id !== null &&
+      Date.now() - Date.parse(row.removed_at) < 7 * 86_400_000,
   }));
 }
