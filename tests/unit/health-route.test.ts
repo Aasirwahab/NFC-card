@@ -7,7 +7,14 @@ const state = vi.hoisted(() => ({
   types: null as string[] | null,
 }));
 
-vi.mock('@/lib/jobs/handlers', () => ({ handlers: { enrich: () => {}, followup: () => {} } }));
+const handlerState = vi.hoisted(() => ({
+  handlers: { enrich: () => {}, followup: () => {} } as Record<string, () => void>,
+}));
+vi.mock('@/lib/jobs/handlers', () => ({
+  get handlers() {
+    return handlerState.handlers;
+  },
+}));
 
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
@@ -79,5 +86,21 @@ describe('GET /api/health (T-020)', () => {
     await GET();
     await GET();
     expect(state.queries).toBe(1);
+  });
+
+  it('reports enrichment ok when the enrich handler is registered', async () => {
+    const body = await (await GET()).json();
+    expect(body.checks.enrichment).toBe('ok');
+  });
+
+  it('reports enrichment degraded (still 200) when pitches are switched off', async () => {
+    handlerState.handlers = { followup: () => {} };
+    try {
+      const response = await GET();
+      expect(response.status).toBe(200);
+      expect((await response.json()).checks.enrichment).toBe('degraded');
+    } finally {
+      handlerState.handlers = { enrich: () => {}, followup: () => {} };
+    }
   });
 });

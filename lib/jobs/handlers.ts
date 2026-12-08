@@ -1,5 +1,5 @@
 import 'server-only';
-import { pitchUsesMock } from '@/lib/ai/models';
+import { enrichmentDisabled } from '@/lib/ai/models';
 import { productionEnrichDeps } from '@/lib/enrich/deps';
 import { createEnrichHandler } from '@/lib/enrich/pipeline';
 import { emailConfigured } from '@/lib/email/mailer';
@@ -28,7 +28,7 @@ import type { Handlers } from './types';
  * a production deploy with no provider configured, enrich jobs wait and the
  * landing page falls back to the template exactly as it did before Phase 4.
  */
-const enrichEnabled = !(env.VERCEL_ENV === 'production' && pitchUsesMock());
+const enrichEnabled = !enrichmentDisabled();
 
 if (!enrichEnabled) {
   console.warn(

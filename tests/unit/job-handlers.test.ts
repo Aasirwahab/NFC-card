@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({ email: false, ran: 0 }));
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/env', () => ({ env: { VERCEL_ENV: 'development' } }));
-vi.mock('@/lib/ai/models', () => ({ pitchUsesMock: () => false }));
+vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => false }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => state.email }));
 vi.mock('@/lib/enrich/deps', () => ({ productionEnrichDeps: () => ({}) }));
 vi.mock('@/lib/enrich/pipeline', () => ({ createEnrichHandler: () => async () => undefined }));

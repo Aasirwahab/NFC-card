@@ -9,7 +9,8 @@ import { handlers } from '@/lib/jobs/handlers';
  * never fails because of it: Redis fails open by design, so a Redis outage is a
  * degraded system, not a dead one (§24.3). A queue whose oldest due job has waited
  * longer than QUEUE_STALE_MINUTES is unhealthy: the kick and the cron sweep are both
- * failing, and no lead is being processed.
+ * failing, and no lead is being processed. `checks.enrichment` is degraded (still 200)
+ * when pitches are switched off, so a deploy with no pitch model is visible to monitoring.
  */
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,10 @@ export async function GET() {
 
   checks.redis =
     process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? 'ok' : 'degraded';
+
+  // No enrich handler means no pitch is ever written (production on the mock model): the
+  // app still works, with the template pitch, but that is a degraded product.
+  checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
 
   const healthy = checks.database === 'ok' && checks.queue === 'ok';
   const body = { status: healthy ? 'ok' : 'unhealthy', checks, ...(reason ? { reason } : {}) };

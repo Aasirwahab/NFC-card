@@ -33,4 +33,18 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
+// Not a failure: a hard stop would block unrelated hotfix deploys of a live app. But a
+// production deploy on the mock pitch model writes no pitches (enrich is switched off),
+// so every prospect gets the template page; say so where the build log cannot be missed.
+if (
+  (process.env.VERCEL_ENV ?? '') === 'production' &&
+  (!process.env.MODEL_PITCH?.trim() || process.env.MODEL_PITCH.trim() === 'mock')
+) {
+  console.warn(
+    '\n!! WARNING: VERCEL_ENV=production but MODEL_PITCH is "mock" or unset.\n' +
+      '!! No pitches will be written; prospects see the template page and /api/health\n' +
+      '!! reports checks.enrichment: "degraded". Set MODEL_PITCH and MODEL_API_KEY.\n',
+  );
+}
+
 console.log('Environment check passed.');
