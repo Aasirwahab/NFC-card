@@ -67,3 +67,29 @@ export function mergeNoteProblems(
   );
   return { problems, added: problems.filter((p) => !current.includes(p)).length };
 }
+
+export type SaveStatus = {
+  /** What the rep reads beside the Save button; null when there is nothing to say. */
+  label: string | null;
+  /** "Next card" is offered: the save is confirmed, or the work is safely held on this phone. */
+  canMoveOn: boolean;
+};
+
+/**
+ * The state of a save, in words. A lost connection (`offline`) is not a failure of the work:
+ * when the local draft was written the rep may move on to the next card, and the lead stays in
+ * "Needs details" on Today until it is sent. With no local copy the rep must stay. PURE.
+ */
+export function saveStatus(input: {
+  saving: boolean;
+  saved: boolean;
+  offline: boolean;
+  heldOnPhone: boolean;
+}): SaveStatus {
+  if (input.saving) return { label: 'Saving…', canMoveOn: false };
+  if (input.saved) return { label: 'Saved', canMoveOn: true };
+  if (input.offline && input.heldOnPhone)
+    return { label: 'Saved on this phone, not yet synced. We will retry.', canMoveOn: true };
+  if (input.offline) return { label: 'Not saved. We will retry.', canMoveOn: false };
+  return { label: null, canMoveOn: false };
+}

@@ -50,18 +50,27 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
-  const [events, sessions, allFollowups, progress, requests, sharedDetails, bookings, removals, profile] =
-    await Promise.all([
-      listEvents(rep.userId),
-      listSessions(rep.userId, { eventId }),
-      listFollowups(rep.userId),
-      getSetupProgress(rep.userId),
-      listProspectRequests(rep.userId, undefined, eventId),
-      listCardLeads(rep.userId),
-      getStaff().then((staff) => listUpcomingBookings(rep.userId, Boolean(staff))),
-      listProspectRemovals(rep.userId),
-      getProfile(rep.userId),
-    ]);
+  const [
+    events,
+    sessions,
+    allFollowups,
+    progress,
+    requests,
+    sharedDetails,
+    bookings,
+    removals,
+    profile,
+  ] = await Promise.all([
+    listEvents(rep.userId),
+    listSessions(rep.userId, { eventId }),
+    listFollowups(rep.userId),
+    getSetupProgress(rep.userId),
+    listProspectRequests(rep.userId, undefined, eventId),
+    listCardLeads(rep.userId),
+    getStaff().then((staff) => listUpcomingBookings(rep.userId, Boolean(staff))),
+    listProspectRemovals(rep.userId),
+    getProfile(rep.userId),
+  ]);
   const timezone = profile?.timezone ?? 'UTC';
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
