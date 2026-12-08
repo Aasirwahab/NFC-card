@@ -506,6 +506,24 @@ describe('the quality gate in the loop (§14.2)', () => {
     expect(s.generated_pitch).toContain('BuildRite Plant Hire');
   });
 
+  it('never commits a draft checkpointed under an older prompt version as the current one', async () => {
+    const OLD = 'A cached draft written under pitch-v4. Zaid';
+    const pitchModel = scriptedPitchModel(['mock']);
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const { sessionId, jobId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });
+    await db.query(`update public.jobs set steps = $2::jsonb where id = $1`, [
+      jobId,
+      JSON.stringify({ pitch: OLD, pitch_strict: OLD }),
+    ]);
+
+    await drain(runner(web), 5);
+
+    const s = await session(sessionId);
+    expect(pitchModel.doGenerateCalls.length).toBe(1);
+    expect(s.generated_pitch).not.toContain('cached draft');
+    expect(s.enrichment_status).toBe('completed');
+  });
+
   it('falls back to the template after two rejections — and does not dead-letter', async () => {
     const web = deps({}, { pitchModel: { id: 'mock', model: scriptedPitchModel([BAD]) } });
     const { sessionId, jobId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });

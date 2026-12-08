@@ -316,7 +316,10 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
 
     const brief = composeBrief(snapshot, found);
 
-    let pitch = await step('pitch', STEP_MS.pitch, () => writePitch(brief, [], deps, ctx));
+    // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
+    // never reused (and so never committed) as this version's output.
+    const pitchKey = `pitch@${PITCH_PROMPT_VERSION}`;
+    let pitch = await step(pitchKey, STEP_MS.pitch, () => writePitch(brief, [], deps, ctx));
     let verdict = qualityGate(pitch, brief);
     const firstFailures = verdict.failures;
 
@@ -326,7 +329,7 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
         sessionId,
         failures: verdict.failures.map((f) => f.check),
       });
-      pitch = await step('pitch_strict', STEP_MS.pitch, () =>
+      pitch = await step(`pitch_strict@${PITCH_PROMPT_VERSION}`, STEP_MS.pitch, () =>
         writePitch(brief, verdict.failures, deps, ctx),
       );
       verdict = qualityGate(pitch, brief);
