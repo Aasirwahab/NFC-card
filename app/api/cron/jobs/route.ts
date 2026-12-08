@@ -26,7 +26,7 @@ import { bearerMatches } from '@/lib/security/bearer';
  *      worker that died. Back to queued, or dead when its attempts are spent.
  *   2. SWEEP — kick workers for anything claimable.
  *   3. SCHEDULE — queue any morning-after event emails and no-tap follow-up
- *      drafts that have come due (both idempotent; see their migrations), and
+ *      drafts that have come due (every 15 minutes; callback alerts every minute) (both idempotent; see their migrations), and
  *      once a day run the retention purge (§23).
  *   4. WATCH — more than three jobs queued for over fifteen minutes means the
  *      kick and the sweep are both failing (§24.2). Alert.
@@ -37,6 +37,8 @@ import { bearerMatches } from '@/lib/security/bearer';
 
 /** Longer than any worker can legitimately hold a job: maxDuration is 300s. */
 const STALE_AFTER_SECONDS = 10 * 60;
+/** How often the date-driven schedulers (event digests, no-tap follow-ups) are asked. */
+const SCHEDULE_EVERY_MINUTES = 15;
 const PURGE_OK_KEY = 'retention-purge-ok';
 const PURGE_LEASE_KEY = 'retention-purge-running';
 const PURGE_COOLDOWN_KEY = 'retention-purge-cooldown';
@@ -65,39 +67,34 @@ export async function GET(request: Request) {
   }
 
   const startedAt = Date.now();
-  const reaped = await supabaseJobStore.reap(STALE_AFTER_SECONDS);
+  const db = serviceClient();
+  // Morning-after digests and day-long follow-up windows need no minute precision: those two
+  // run on the quarter hour. A missed tick delays them by one more quarter.
+  const schedulerTick = new Date(startedAt).getUTCMinutes() % SCHEDULE_EVERY_MINUTES === 0;
+  const queue = async (
+    name: 'queue_event_digests' | 'queue_no_tap_followups' | 'queue_request_alerts',
+  ) => {
+    const { data, error } = await db.rpc(name);
+    if (error) {
+      console.error(JSON.stringify({ event: `${name}_failed`, error: error.message }));
+      return null;
+    }
+    return data ?? 0;
+  };
+
+  // The reap and the queueing RPCs do not depend on each other: run them together, all
+  // before the sweep so a job queued now is picked up by this same kick. A callback request
+  // whose alert was never sent is queued again once it is two minutes old; skipped with email
+  // off, since the job could send nothing and would be queued every minute.
+  const [reaped, digests, followups, requestAlerts] = await Promise.all([
+    supabaseJobStore.reap(STALE_AFTER_SECONDS),
+    schedulerTick ? queue('queue_event_digests') : null,
+    schedulerTick ? queue('queue_no_tap_followups') : null,
+    emailConfigured() ? queue('queue_request_alerts') : null,
+  ]);
 
   for (const job of reaped.filter((j) => j.outcome === 'dead')) {
     alert('job_dead', { jobId: job.jobId, type: job.jobType, reason: 'reaped' });
-  }
-
-  // Before the sweep, so a digest queued now is picked up by this same kick.
-  const { data: digests, error: digestError } = await serviceClient().rpc('queue_event_digests');
-  if (digestError) {
-    console.error(
-      JSON.stringify({ event: 'queue_event_digests_failed', error: digestError.message }),
-    );
-  }
-
-  const { data: followups, error: followupError } =
-    await serviceClient().rpc('queue_no_tap_followups');
-  if (followupError) {
-    console.error(
-      JSON.stringify({ event: 'queue_no_tap_followups_failed', error: followupError.message }),
-    );
-  }
-
-  // A callback request whose alert was never sent (it landed after the notify job's last
-  // read, or past its pass cap) is queued again once it is two minutes old. Skipped with
-  // email off: the job could send nothing and would be queued every minute.
-  let requestAlerts: number | null = null;
-  if (emailConfigured()) {
-    const { data, error } = await serviceClient().rpc('queue_request_alerts');
-    if (error) {
-      console.error(JSON.stringify({ event: 'queue_request_alerts_failed', error: error.message }));
-    } else {
-      requestAlerts = data ?? 0;
-    }
   }
 
   let purged: number | null = null;
@@ -135,7 +132,7 @@ export async function GET(request: Request) {
           lost = true;
           break;
         }
-        const result = await serviceClient().rpc('purge_expired_sessions', {
+        const result = await db.rpc('purge_expired_sessions', {
           p_months: env.RETENTION_MONTHS,
           p_limit: PURGE_BATCH,
         });
@@ -148,7 +145,7 @@ export async function GET(request: Request) {
         total += result.data;
         if ((result.data ?? 0) < PURGE_BATCH) {
           // A short batch is not proof: a due session can be skipped while locked.
-          const due = await serviceClient().rpc('purge_backlog_exists', {
+          const due = await db.rpc('purge_backlog_exists', {
             p_months: env.RETENTION_MONTHS,
           });
           if (due.error) {
