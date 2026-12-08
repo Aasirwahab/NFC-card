@@ -47,7 +47,7 @@ describe('card lead phone', () => {
 import { looksLikeRequestContact } from '@/lib/domain/prospect-requests-view';
 
 describe('browser check for a call request', () => {
-  it('accepts landlines and international numbers for a call, UK mobiles only for a text', () => {
+  it('accepts landlines and international numbers for a call', () => {
     expect(looksLikeRequestContact('call', '020 7946 0958')).toBe(true);
     expect(looksLikeRequestContact('call', '+33 6 12 34 56 78')).toBe(true);
     expect(looksLikeRequestContact('call', '12345')).toBe(false);

@@ -42,12 +42,21 @@ describe('prospect_requests contact check', () => {
     },
   );
 
-  it('still refuses a landline for text and whatsapp', async () => {
+  it('accepts international E.164 and rejects malformed message numbers', async () => {
     for (const channel of ['text', 'whatsapp']) {
       const session = await sessionId();
-      await expect(insertRequest(session, channel, '+442071234567')).rejects.toThrow(
-        /prospect_requests_contact_format|check/,
-      );
+      await expect(insertRequest(session, channel, '+971501234567')).resolves.toBeDefined();
+      for (const invalid of [
+        '971501234567',
+        '+0123456789',
+        '+123456',
+        '+1234567890123456',
+        '+442071234567',
+      ]) {
+        await expect(insertRequest(await sessionId(), channel, invalid)).rejects.toThrow(
+          /prospect_requests_contact_format|check/,
+        );
+      }
     }
   });
 

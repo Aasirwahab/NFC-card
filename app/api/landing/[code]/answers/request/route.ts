@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { fail, json, readJson } from '@/lib/api';
 import {
-  normaliseRequestContact,
   prospectRequestSchema,
+  requestCountry,
   REQUEST_CONSENT_VERSION,
 } from '@/lib/domain/prospect-requests';
 import {
@@ -42,7 +42,8 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     return fail('invalid_request', 400);
 
   if (action === 'write') {
-    const parsed = prospectRequestSchema.safeParse(await readJson(request));
+    const country = requestCountry(request.headers.get('accept-language'), resolved.rep.timezone);
+    const parsed = prospectRequestSchema(country).safeParse(await readJson(request));
     if (!parsed.success) return fail('invalid_request', 400);
     // Charged only now: a post that fails validation never spends the card's quota.
     const limited = await spendContactBucket(code);
@@ -52,7 +53,7 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       p_session_id: session.id,
       p_kind: parsed.data.kind,
       p_channel: parsed.data.channel,
-      p_contact_value: normaliseRequestContact(parsed.data.channel, parsed.data.contact)!,
+      p_contact_value: parsed.data.contact,
       p_best_time: parsed.data.bestTime ?? null,
       p_consent_version: REQUEST_CONSENT_VERSION,
       p_requester_token_hash: tokenHash ?? contactTokenHash(token!)!,
