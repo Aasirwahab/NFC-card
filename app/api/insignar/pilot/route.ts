@@ -41,6 +41,19 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: 'save_failed' }, { status: 500 });
   }
 
+  // A repeat request is recent activity: keep the pending row alive for retention,
+  // never touching approval fields.
+  if (!inserted) {
+    const { error: touchError } = await serviceClient()
+      .from('early_access_requests')
+      .update({ updated_at: new Date().toISOString() })
+      .eq('email', row.email)
+      .is('approved_at', null);
+    if (touchError) {
+      console.error(JSON.stringify({ event: 'pilot_touch_failed', error: touchError.message }));
+    }
+  }
+
   // Only a new request is news; a repeat (ignored above) would email unsaved data.
   if (inserted) {
     await notifyStaff(row).catch((e) =>

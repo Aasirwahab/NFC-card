@@ -53,6 +53,29 @@ describe('early_access_requests retention', () => {
     ]);
   });
 
+  it('uses a fixed 12-month cutoff, not the session retention setting', async () => {
+    await db.query('delete from public.early_access_requests');
+    await add('seven-months@example.com', '2026-05-01', false);
+    await add('thirteen-months@example.com', '2025-11-01', false);
+    await db.query('select public.purge_expired_sessions(6, $1)', [NOW]);
+    expect(await emails()).toEqual(['seven-months@example.com']);
+  });
+
+  it('an activity touch (repeat submission) keeps a pending request, approval untouched', async () => {
+    await db.query('delete from public.early_access_requests');
+    await add('resubmitted@example.com', '2025-06-01', false);
+    await db.query(
+      `update public.early_access_requests set updated_at = '2026-12-01'
+        where email = 'resubmitted@example.com' and approved_at is null`,
+    );
+    await db.query('select public.purge_expired_sessions(12, $1)', [NOW]);
+    expect(await emails()).toEqual(['resubmitted@example.com']);
+    const { rows } = await db.query<{ approved_at: string | null }>(
+      "select approved_at from public.early_access_requests where email = 'resubmitted@example.com'",
+    );
+    expect(rows[0]!.approved_at).toBeNull();
+  });
+
   it('still returns the number of sessions purged', async () => {
     const { rows } = await db.query<{ purge_expired_sessions: number }>(
       'select public.purge_expired_sessions(12, $1)',
