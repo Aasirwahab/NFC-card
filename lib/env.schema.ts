@@ -210,24 +210,8 @@ export const serverEnvSchema = z
           });
         }
       }
-      // Real prospects never get canned mock text, and their details only go to models through
-      // OpenRouter with zero data retention (lib/ai/models.ts). Local, test and preview may mock.
-      for (const key of ['MODEL_PITCH', 'MODEL_CHAT'] as const) {
-        if (vars[key] === 'mock') {
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: 'must be a real model id in production, not "mock"',
-          });
-        }
-      }
-      if (vars.MODEL_PROVIDER !== 'openrouter') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['MODEL_PROVIDER'],
-          message: 'must be "openrouter" in production (zero data retention routing)',
-        });
-      }
+      // The model rules for production are a build gate (productionModelIssues), not part
+      // of this schema: a misconfigured runtime must still serve /api/health and /remove.
     }
 
     if (vars.RESEND_API_KEY && !vars.EMAIL_FROM) {
@@ -238,6 +222,32 @@ export const serverEnvSchema = z
       });
     }
   });
+
+/** The model settings a production deploy refuses, checked at build time (scripts/check-env.ts). */
+export const PRODUCTION_MOCK_MODELS = ['MODEL_PITCH', 'MODEL_CHAT', 'MODEL_RESEARCH'] as const;
+
+/**
+ * Why this environment must not be built for production, or [] when it may. Real prospects
+ * never get canned mock text, and their details only reach models through OpenRouter with
+ * zero data retention (lib/ai/models.ts). Local, test and preview may mock. Kept out of
+ * serverEnvSchema on purpose: there it would also run at runtime, and a misconfigured
+ * production would answer 500 on every route, /api/health and /remove included.
+ */
+export function productionModelIssues(vars: Record<string, string | undefined>): string[] {
+  if (vars.VERCEL_ENV?.trim() !== 'production') return [];
+  const issues: string[] = [];
+  for (const key of PRODUCTION_MOCK_MODELS) {
+    const value = vars[key]?.trim();
+    // MODEL_RESEARCH may be unset (it follows MODEL_CHAT); the others default to the mock.
+    if (value === 'mock' || (!value && key !== 'MODEL_RESEARCH')) {
+      issues.push(`${key}: must be a real model id in production, not "mock"`);
+    }
+  }
+  if (vars.MODEL_PROVIDER?.trim() !== 'openrouter') {
+    issues.push('MODEL_PROVIDER: must be "openrouter" in production (zero data retention routing)');
+  }
+  return issues;
+}
 
 /**
  * Client-visible configuration. Every value here is compiled into the browser bundle,

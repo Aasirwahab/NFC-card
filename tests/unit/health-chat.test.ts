@@ -4,6 +4,8 @@ const envState = vi.hoisted(() => ({
   CHAT_ENABLED: true,
   MODEL_CHAT: 'mock',
   MODEL_PITCH: 'some/model',
+  MODEL_RESEARCH: undefined as string | undefined,
+  SEARCH_PROVIDER: undefined as string | undefined,
 }));
 vi.mock('@/lib/env', () => ({ env: envState }));
 vi.mock('@/lib/security/once', () => ({
@@ -57,9 +59,17 @@ it('reports models degraded (still 200) whenever the pitch or chat model is the 
   let body = await res.json();
   expect(body.status).toBe('ok');
   expect(body.checks.models).toBe('degraded');
-  expect(body.reasons).toContain('MODEL_PITCH is "mock"');
+  expect(body.reasons).toContain('mock in use: MODEL_PITCH');
   vi.setSystemTime(new Date(Date.now() + 60_000));
   envState.MODEL_PITCH = 'some/model';
+  envState.MODEL_RESEARCH = 'mock';
+  envState.SEARCH_PROVIDER = 'mock';
+  body = await (await GET()).json();
+  expect(body.checks.models).toBe('degraded');
+  expect(body.reasons).toContain('mock in use: MODEL_RESEARCH, SEARCH_PROVIDER');
+  vi.setSystemTime(new Date(Date.now() + 60_000));
+  envState.MODEL_RESEARCH = undefined;
+  envState.SEARCH_PROVIDER = 'brave';
   res = await GET();
   body = await res.json();
   expect(body.checks.models).toBe('ok');

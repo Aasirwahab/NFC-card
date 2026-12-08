@@ -19,8 +19,8 @@ import { claimOnce, pingRedis } from '@/lib/security/once';
  * `deadJobs: 'degraded'` (still 200, alerted once per job); only an unreachable database
  * or a stalled queue is 503. `checks.redis` is a real ping with a 1s deadline.
  * `checks.enrichment` is degraded (still 200) when pitches are switched off, so a deploy
- * with no pitch model is visible to monitoring; `checks.models` likewise when MODEL_PITCH or
- * MODEL_CHAT is the offline mock.
+ * with no pitch model is visible to monitoring; `checks.models` likewise when MODEL_PITCH,
+ * MODEL_CHAT, MODEL_RESEARCH or SEARCH_PROVIDER is the offline mock.
  */
 export const dynamic = 'force-dynamic';
 
@@ -105,12 +105,17 @@ export async function GET() {
   // app still works, with the template pitch, but that is a degraded product.
   checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
 
-  // A mock pitch or chat model writes canned text: fine locally, never for real prospects
-  // (the env schema refuses it in production; this makes any other deploy visible).
-  const mocked = (['MODEL_PITCH', 'MODEL_CHAT'] as const).filter((key) => env[key] === 'mock');
+  // A mock model or search writes canned text: fine locally, never for real prospects. The
+  // production build refuses mock models (scripts/check-env.ts); this makes any deploy that
+  // still runs on one visible without taking the app down.
+  const mocked = [
+    ...(['MODEL_PITCH', 'MODEL_CHAT', 'MODEL_RESEARCH'] as const).filter(
+      (key) => env[key] === 'mock',
+    ),
+    ...(env.SEARCH_PROVIDER === 'mock' ? ['SEARCH_PROVIDER'] : []),
+  ];
   checks.models = mocked.length > 0 ? 'degraded' : 'ok';
-  if (mocked.length > 0)
-    reasons.push(`${mocked.join(' and ')} ${mocked.length > 1 ? 'are' : 'is'} "mock"`);
+  if (mocked.length > 0) reasons.push(`mock in use: ${mocked.join(', ')}`);
 
   // Chat on, but answered by the mock model: visitors would get canned replies.
   checks.chat = env.CHAT_ENABLED && env.MODEL_CHAT === 'mock' ? 'degraded' : 'ok';
