@@ -306,6 +306,19 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     const snapshot = parsed.data;
     if (snapshot.session.status !== 'active') throw new PermanentJobError('session was voided');
 
+    // A save can land between the claim and the first snapshot. Release the
+    // old claim before starting paid work with inputs from a different revision.
+    const payload = job.payload;
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      typeof payload.details_revision === 'number' &&
+      payload.details_revision !== snapshot.session.details_revision
+    ) {
+      throw new RestartJobError('the session was edited before its snapshot was read');
+    }
+
     const resolved = await step('resolve', STEP_MS.resolve, () => resolveDomain(snapshot, deps));
     const site = await step('site', STEP_MS.site, () => fetchSite(resolved.domain, deps));
     const found = (await step(

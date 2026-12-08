@@ -37,7 +37,7 @@ export interface JobStore {
    * wait, not failed. `delaySeconds` holds it back that long before it is due.
    */
   yield(jobId: string, worker: string, delaySeconds?: number): Promise<boolean>;
-  /** Wipe the checkpoints and re-queue from scratch, without counting an attempt. */
+  /** Wipe stale checkpoints. Enrichment keeps the attempt already used. */
   restart(jobId: string, worker: string): Promise<boolean>;
   /**
    * Retry after `retryInSeconds`, or dead-letter when attempts are spent. A null
@@ -98,8 +98,8 @@ export class PermanentJobError extends Error {
 /**
  * Throw from a handler when the job's INPUTS changed under it — the rep edited
  * the session mid-run. The checkpoints were computed from the old inputs, so
- * they are wiped and the job runs again from the start, without counting an
- * attempt.
+ * they are wiped and the job runs again from the start. Enrichment keeps the
+ * attempt already used because it may have called the model.
  */
 export class RestartJobError extends Error {
   constructor(message: string) {

@@ -280,6 +280,11 @@ describe('migrations', () => {
       'void_session',
       'record_prospect_view',
       'claim_jobs',
+      'complete_job',
+      'fail_job',
+      'reap_jobs',
+      'restart_job',
+      'yield_job',
       'complete_enrichment',
       'set_rep_pitch',
       'approve_pitch',
@@ -290,6 +295,7 @@ describe('migrations', () => {
       'answer_chat_question',
       'record_booking',
       'confirm_prospect_website',
+      'requeue_enrichment',
       'queue_event_digests',
       'release_card',
       'queue_no_tap_followups',
@@ -931,6 +937,24 @@ describe('record_booking (§19.1)', () => {
     );
     expect(rows[0]!.n).toBe(1);
     expect(await events(sessionId)).toEqual(['booking_created']);
+  });
+
+  it('holds a transaction lock keyed by booking UID', async () => {
+    const sessionId = await session();
+    const uid = `bk_${crypto.randomUUID()}`;
+    await db.transaction(async (tx) => {
+      await tx.query(`select public.record_booking($1, 'confirmed', $2, null, null, null, null)`, [
+        uid,
+        sessionId,
+      ]);
+      const { rows } = await tx.query(
+        `select granted from pg_locks
+          where locktype = 'advisory' and pid = pg_backend_pid() and objsubid = 1
+            and (classid::bigint << 32 | objid::bigint) = hashtextextended('booking:' || $1, 0)`,
+        [uid],
+      );
+      expect(rows).toEqual([{ granted: true }]);
+    });
   });
 
   it('updates status on a cancellation rather than deleting', async () => {
