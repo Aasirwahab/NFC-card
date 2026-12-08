@@ -109,6 +109,36 @@ export async function isHeld(
 const RENEW = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0`;
 const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
 
+const PUBLISH = `if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('set', KEYS[2], '1', 'EX', ARGV[2]) return 1 end return 0`;
+
+/**
+ * Sets the flag `flagKey` (read by isHeld) for `seconds`, but only while `token` still holds
+ * the lease on `leaseKey`: checked and written in one atomic Redis script, so a holder whose
+ * lease expired cannot publish "done" or a cooldown over its successor's run. Returns whether
+ * it was written. With no Redis there is nothing to publish and nobody to race: true.
+ */
+export async function publishIfLeased(
+  leaseKey: string,
+  token: string,
+  flagKey: string,
+  seconds: number,
+): Promise<boolean> {
+  if (!redis) return true;
+  try {
+    const written = await withDeadline(
+      redis.eval(
+        PUBLISH,
+        [`taplead:lease:${leaseKey}`, `taplead:once:${flagKey}`],
+        [token, String(seconds)],
+      ),
+      REDIS_DEADLINE_MS,
+    );
+    return Number(written) === 1;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Takes the lease on `key` for `seconds`. Returns its token, or null when someone holds it.
  * Fails closed like claimOnce({ failClosed }) when Redis is down or missing in production;

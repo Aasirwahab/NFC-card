@@ -117,6 +117,55 @@ describe('a reschedule that arrives before the booking it replaces', () => {
   });
 });
 
+describe('purge backstop for racing Cal.com deliveries', () => {
+  const insertUnlinked = (uid: string, from: string) =>
+    db.query(
+      `insert into public.bookings(provider_event_id, prospect_email, prospect_name, status, rescheduled_from_uid)
+       values ($1, 'visitor@example.com', 'Visitor', 'confirmed', $2)`,
+      [uid, from],
+    );
+
+  it('scrubs unlinked replacements that point at an erased booking, down the chain', async () => {
+    const { sessionId, userId } = await register();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const third = crypto.randomUUID();
+    await book(first, sessionId, null);
+    await erase(sessionId, userId);
+    await insertUnlinked(second, first);
+    await insertUnlinked(third, second);
+    await db.query('select public.purge_expired_sessions(12)');
+    for (const uid of [second, third]) {
+      expect(await bookings(uid)).toEqual([{ session_id: null, prospect_email: null }]);
+    }
+  });
+
+  it('links unlinked replacements whose predecessor is linked', async () => {
+    const { sessionId } = await register();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    await book(first, sessionId, null);
+    await insertUnlinked(second, first);
+    await db.query('select public.purge_expired_sessions(12)');
+    expect(await bookings(second)).toEqual([
+      { session_id: sessionId, prospect_email: 'visitor@example.com' },
+    ]);
+  });
+
+  it('keeps a session that has a confirmed booking even when it is old enough', async () => {
+    const { sessionId } = await register();
+    await book(crypto.randomUUID(), sessionId, null);
+    await db.query(
+      "update public.sessions set updated_at = now() - interval '2 years', registered_at = now() - interval '2 years' where id = $1",
+      [sessionId],
+    );
+    await db.query('select public.purge_expired_sessions(12)');
+    expect(
+      (await db.query('select 1 from public.sessions where id = $1', [sessionId])).rows,
+    ).toHaveLength(1);
+  });
+});
+
 describe('questions from a session pending removal', () => {
   async function question() {
     const fx = await register();
@@ -226,27 +275,46 @@ describe('write guards', () => {
     ).rejects.toThrow('session_not_found');
   });
 
-  it('every path that touches a card takes its advisory lock before any row lock', async () => {
-    const sigs = [
-      'save_card_lead(uuid,uuid,text,text,text,text,text,boolean,text,boolean,text)',
-      'delete_session(uuid,uuid)',
-      'prospect_remove_session(uuid,uuid,text,text)',
-      'restore_prospect_removal(uuid,uuid)',
-      'release_card(uuid,uuid)',
-      'void_session(uuid,uuid)',
-      'register_card(uuid,text,uuid,uuid,text,text)',
-      'purge_expired_sessions(int,timestamptz,int)',
-    ];
-    for (const sig of sigs) {
-      const { rows } = await db.query<{ def: string }>(
-        `select pg_get_functiondef('public.${sig}'::regprocedure) as def`,
+  it('every writer of prospect data takes the advisory locks before any row lock or write', async () => {
+    // Not subject to the rule, with the reason: delegates to a function that is; touches only
+    // user-level data; or runs inside a caller that holds the locks already.
+    const exempt = new Set([
+      'answer_assistant_question', // delegates to answer_chat_question, then updates its own row
+      'enable_review_before_live', // user-wide approval flags, no prospect data
+      'ops_card_stock', // read-only report
+      'set_updated_at',
+      'showcase_items_cap',
+      'cards_guard_programming', // trigger on card rows, no session or prospect data
+      'cards_guard_screen_issuance',
+      'cards_guard_single_use',
+      'cards_record_screen_issuance',
+      'jobs_sync_enrichment', // trigger: mirrors a job's status into enrichment_status, no prospect data
+      'queue_event_digests',
+      'queue_weekly_digests',
+      'queue_no_tap_followups',
+      'queue_request_alerts', // enqueue jobs only
+    ]);
+    const { rows } = await db.query<{ proname: string; def: string }>(
+      `select p.proname, pg_get_functiondef(p.oid) as def
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.prokind = 'f'
+          and p.proname !~ '^(try_)?lock_'
+          and (p.prorettype = 'trigger'::regtype
+               or pg_get_functiondef(p.oid) ~* '(insert into|update|delete from)\\s+public\\.(sessions|cards|bookings|chat_messages|followup_drafts|card_leads|chat_unanswered|prospect_requests|prospect_removals)\\y')`,
+    );
+    const checked: string[] = [];
+    for (const { proname, def } of rows) {
+      if (exempt.has(proname)) continue;
+      const body = def.slice(def.search(/\bbegin\b/i));
+      const lock = body.search(/lock_(card|session|session_tree|bookings)\(|try_lock_/);
+      const firstRowLockOrWrite = body.search(
+        /for (update|share)|(insert into|update|delete from)\s+public\./i,
       );
-      const def = rows[0]!.def;
-      const lock = def.indexOf('lock_card');
-      expect(lock, sig).toBeGreaterThan(-1);
-      const rowLock = def.search(/for (update|share)/);
-      expect(lock < rowLock || rowLock === -1, sig).toBe(true);
+      expect(lock, `${proname} takes no advisory lock`).toBeGreaterThan(-1);
+      expect(firstRowLockOrWrite === -1 || lock < firstRowLockOrWrite, proname).toBe(true);
+      checked.push(proname);
     }
+    expect(checked.length).toBeGreaterThan(25);
   });
 
   it('enrichment, chat turns and follow-up drafts are dropped for a session pending removal', async () => {

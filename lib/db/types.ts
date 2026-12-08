@@ -1586,6 +1586,10 @@ export type Database = {
         };
         Returns: undefined;
       };
+      record_chat_unanswered: {
+        Args: { p_session_id: string; p_question: string };
+        Returns: boolean;
+      };
       dismiss_chat_question: {
         Args: { p_id: number; p_user_id: string };
         Returns: boolean;

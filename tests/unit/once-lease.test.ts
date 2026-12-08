@@ -17,7 +17,13 @@ vi.mock('@upstash/redis', () => ({
   },
 }));
 
-import { acquireLease, isHeld, releaseLease, renewLease } from '@/lib/security/once';
+import {
+  acquireLease,
+  isHeld,
+  publishIfLeased,
+  releaseLease,
+  renewLease,
+} from '@/lib/security/once';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -69,5 +75,23 @@ describe('isHeld', () => {
     expect(await isHeld('k')).toBe(true);
     expect(await isHeld('k')).toBe(false);
     expect(await isHeld('k', { failClosed: true })).toBe(true);
+  });
+});
+
+describe('publishIfLeased', () => {
+  it('checks the lease token and writes the flag in one script', async () => {
+    r.eval.mockResolvedValue(1);
+    expect(await publishIfLeased('purge', 'tok', 'done:1', 93600)).toBe(true);
+    expect(r.eval).toHaveBeenCalledWith(
+      expect.stringMatching(/get', KEYS\[1\]\) == ARGV\[1\].*set', KEYS\[2\]/),
+      ['taplead:lease:purge', 'taplead:once:done:1'],
+      ['tok', '93600'],
+    );
+  });
+
+  it('writes nothing for a holder that lost the lease, or when Redis fails', async () => {
+    r.eval.mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('down'));
+    expect(await publishIfLeased('purge', 'old', 'done:1', 60)).toBe(false);
+    expect(await publishIfLeased('purge', 'old', 'done:1', 60)).toBe(false);
   });
 });

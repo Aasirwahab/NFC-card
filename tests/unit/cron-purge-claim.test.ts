@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
   set: vi.fn(),
   read: vi.fn(),
   releaseLease: vi.fn(),
-  hold: vi.fn(),
+  publish: vi.fn(),
   kick: vi.fn(),
 }));
 
@@ -30,7 +30,7 @@ vi.mock('@/lib/security/once', () => ({
   releaseLease: m.releaseLease,
   setMarker: m.set,
   readMarker: m.read,
-  holdOnce: m.hold,
+  publishIfLeased: m.publish,
 }));
 
 import { GET } from '@/app/api/cron/jobs/route';
@@ -52,6 +52,7 @@ beforeEach(() => {
   m.due = false;
   m.held.mockResolvedValue(false);
   m.renew.mockResolvedValue(true);
+  m.publish.mockResolvedValue(true);
   m.email = false;
   m.read.mockResolvedValue(null);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -115,7 +116,12 @@ describe('cron retention purge lease', () => {
     m.lease.mockResolvedValue('tok');
     batches([12]);
     await call();
-    expect(m.hold).toHaveBeenCalledWith(expect.stringMatching(doneKey), 93600);
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      93600,
+    );
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
     expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
   });
@@ -125,7 +131,7 @@ describe('cron retention purge lease', () => {
     m.due = true;
     batches([0]);
     await call();
-    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.publish).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
   });
@@ -135,7 +141,12 @@ describe('cron retention purge lease', () => {
     batches([100, 100, 37]);
     expect((await (await call()).json()).purged).toBe(237);
     expect(purges()).toHaveLength(3);
-    expect(m.hold).toHaveBeenCalledWith(expect.stringMatching(doneKey), 93600);
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      93600,
+    );
   });
 
   it('gives the lease back after the call cap, so the next minute carries on', async () => {
@@ -144,7 +155,7 @@ describe('cron retention purge lease', () => {
     expect((await (await call()).json()).purged).toBe(5000);
     expect(purges()).toHaveLength(50);
     expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
-    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.publish).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
   });
 
@@ -171,8 +182,18 @@ describe('cron retention purge lease', () => {
     batches([...sizes]);
     const body = await (await call()).json();
     expect(body.purged).toBeNull();
-    expect(m.hold).toHaveBeenCalledWith('retention-purge-cooldown', 300);
-    expect(m.hold).not.toHaveBeenCalledWith(expect.stringMatching(doneKey), expect.anything());
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      'retention-purge-cooldown',
+      300,
+    );
+    expect(m.publish).not.toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      expect.anything(),
+    );
     // The lease is kept (owner-checked) for the cooldown, not released into a second purge.
     expect(m.renew).toHaveBeenCalledWith('retention-purge-running', 'tok', 300);
     expect(m.releaseLease).not.toHaveBeenCalled();
@@ -184,20 +205,18 @@ describe('cron retention purge lease', () => {
     m.renew.mockResolvedValue(false);
     await call();
     expect(purges()).toHaveLength(0);
-    expect(m.hold).not.toHaveBeenCalled();
+    expect(m.publish).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
     expect(m.releaseLease).not.toHaveBeenCalled();
   });
 
-  it('writes no marker, cooldown or release when the lease is lost during the purge', async () => {
+  it('writes no success marker when the atomic publish finds the lease gone', async () => {
     m.lease.mockResolvedValue('tok');
-    m.renew.mockResolvedValueOnce(true).mockResolvedValue(false);
+    m.publish.mockResolvedValue(false);
     batches([12]);
     await call();
     expect(purges()).toHaveLength(1);
-    expect(m.hold).not.toHaveBeenCalled();
     expect(m.set).not.toHaveBeenCalled();
-    expect(m.releaseLease).not.toHaveBeenCalled();
   });
 
   it('checks the day marker and cooldown again once it holds the lease', async () => {

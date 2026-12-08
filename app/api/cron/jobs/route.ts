@@ -6,8 +6,8 @@ import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
 import {
   acquireLease,
-  holdOnce,
   isHeld,
+  publishIfLeased,
   readMarker,
   releaseLease,
   renewLease,
@@ -160,14 +160,16 @@ export async function GET(request: Request) {
     } catch (thrown) {
       error = thrown instanceof Error ? thrown.message : String(thrown);
     }
-    // Whatever was decided above is published only while the lease is still ours: a run that
-    // lost it (a stalled call outliving its lease) writes no marker, no cooldown, no release.
-    if (lost || !(await renewLease(PURGE_LEASE_KEY, lease, PURGE_COOLDOWN_SECONDS))) {
+    // Whatever was decided above is published only while the lease is still ours: the flag
+    // write checks the lease token in the same atomic Redis script, so a run that lost it
+    // (a stalled call outliving its lease) cannot publish a marker or a cooldown.
+    if (lost) {
       console.error(JSON.stringify({ event: 'retention_purge_lease_lost', sessions: total }));
     } else if (error) {
       // The database may still be finishing the call that timed out here: wait it out
       // rather than start a second purge beside it.
-      await holdOnce(PURGE_COOLDOWN_KEY, PURGE_COOLDOWN_SECONDS);
+      await publishIfLeased(PURGE_LEASE_KEY, lease, PURGE_COOLDOWN_KEY, PURGE_COOLDOWN_SECONDS);
+      await renewLease(PURGE_LEASE_KEY, lease, PURGE_COOLDOWN_SECONDS);
       console.error(JSON.stringify({ event: 'retention_purge_failed', error, sessions: total }));
       // Failing for 3 days running (no success marker in that time) is worth an email.
       const lastOk = await readMarker(PURGE_OK_KEY);
@@ -179,8 +181,7 @@ export async function GET(request: Request) {
       // The function returns the sessions purged; card leads and pilot requests are deleted
       // in the same call but not counted by it.
       console.log(JSON.stringify({ event: 'retention_purge', sessions: purged, drained }));
-      if (drained) {
-        await holdOnce(doneKey, 26 * 3600);
+      if (drained && (await publishIfLeased(PURGE_LEASE_KEY, lease, doneKey, 26 * 3600))) {
         await setMarker(PURGE_OK_KEY, 14 * 86_400);
       }
       await releaseLease(PURGE_LEASE_KEY, lease);

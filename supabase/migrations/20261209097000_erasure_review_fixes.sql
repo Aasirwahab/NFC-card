@@ -1,33 +1,83 @@
 set local lock_timeout = '5s';
 
--- Review fixes for the erasure work (20261209094000 to 20261209096000). All of it replaces
--- functions or policies; there is no schema change. To roll back, restore the definitions in
+-- Review fixes for the erasure work (20261209094000 to 20261209096000). It replaces
+-- functions, adds lock helpers, and adds one nullable column (bookings.rescheduled_from_uid). To roll back, restore the definitions in
 -- 20261209095000 (record_booking, save_card_lead, purge_expired_sessions), 20261209096000
 -- (rate_pitch, mark_followup_sent) and 20261021110000 (answer_chat_question),
 -- and: drop function public.dismiss_chat_question(bigint, uuid);
 -- drop function public.purge_backlog_exists(int, timestamptz);
--- drop function public.lock_card(uuid);
--- drop index public.bookings_rescheduled_from; alter table public.bookings drop column rescheduled_from_uid;
+-- drop function public.lock_card(uuid), public.lock_session(uuid), public.lock_bookings(), public.try_lock_card(uuid),
+--   public.try_lock_session(uuid), public.lock_session_tree(uuid); drop function public.record_chat_unanswered(uuid, text);
+-- drop index if exists public.bookings_rescheduled_from; alter table public.bookings drop column rescheduled_from_uid;
 -- (the 3-argument purge_expired_sessions is dropped and the 2-argument one restored from 20261209095000).
 -- Also restored from their own files: delete_session, prospect_remove_session,
 -- restore_prospect_removal (20261209095000), release_card, void_session (20261209096000),
 -- register_card (20260921000600), complete_enrichment (20260922090000), record_chat_turn
 -- (20260922093000), record_assistant_turn (20261114100000), save_followup_draft (20260928090000).
 --
--- Lock order everywhere: the card's advisory lock first (lock_card), then the session, then
--- the card row, then rows that belong to either. The advisory lock is the one serialization
--- point every path shares; row-lock order alone cannot cover a session that appears between
--- two lookups.
+-- THE LOCK RULE. Every function that writes prospect data or changes a card or session takes,
+-- in this order and nothing before it:
+--   (1) lock_card(card_id), the card's advisory lock, if a card is involved;
+--   (2) lock_session(session_id), the session's advisory lock;
+--   (2b) lock_bookings(), only for code that writes bookings rows (Cal.com deliveries, erasure,
+--        purge): one lock for all of them, so booking rows never form a cycle;
+-- and only then row locks (FOR UPDATE / FOR SHARE) and writes. Having the locks, it re-reads
+-- and rechecks erasure_requested_at and status. Where only a session id is known, the card id is
+-- read without a lock first (a session's card never changes), then locked, then the session.
+-- The advisory locks are transaction-scoped. Purge is the one exception to blocking: it holds
+-- other locks while it works, so it only ever TRIES the card and session locks and skips a
+-- busy candidate (retried at the next run). The rule is checked by a test that scans every
+-- writer's definition (tests/integration/erasure-review-fixes.test.ts).
 
 alter table public.bookings add column rescheduled_from_uid text;
-create index bookings_rescheduled_from on public.bookings(rescheduled_from_uid)
-  where rescheduled_from_uid is not null;
+-- The index on it is built separately, concurrently: 20261209097500_bookings_rescheduled_index.sql.
 
 create function public.lock_card(p_card_id uuid) returns void
-language sql set search_path = public, pg_temp
-as $fn$ select pg_advisory_xact_lock(hashtextextended('card:' || p_card_id::text, 0)); $fn$;
-revoke execute on function public.lock_card(uuid) from public, anon, authenticated;
-grant execute on function public.lock_card(uuid) to service_role;
+language plpgsql set search_path = public, pg_temp
+as $fn$ begin
+  if p_card_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended('card:' || p_card_id::text, 0));
+  end if;
+end $fn$;
+create function public.lock_session(p_session_id uuid) returns void
+language plpgsql set search_path = public, pg_temp
+as $fn$ begin
+  if p_session_id is not null then
+    perform pg_advisory_xact_lock(hashtextextended('session:' || p_session_id::text, 0));
+  end if;
+end $fn$;
+create function public.lock_bookings() returns void
+language plpgsql set search_path = public, pg_temp
+as $fn$ begin perform pg_advisory_xact_lock(hashtextextended('bookings', 0)); end $fn$;
+create function public.try_lock_card(p_card_id uuid) returns boolean
+language plpgsql set search_path = public, pg_temp
+as $fn$ begin
+  return p_card_id is null or pg_try_advisory_xact_lock(hashtextextended('card:' || p_card_id::text, 0));
+end $fn$;
+create function public.try_lock_session(p_session_id uuid) returns boolean
+language plpgsql set search_path = public, pg_temp
+as $fn$ begin
+  return p_session_id is null or pg_try_advisory_xact_lock(hashtextextended('session:' || p_session_id::text, 0));
+end $fn$;
+-- Steps (1) and (2) from a session id alone.
+create function public.lock_session_tree(p_session_id uuid) returns void
+language plpgsql set search_path = public, pg_temp
+as $fn$
+declare
+  v_card uuid;
+begin
+  select card_id into v_card from public.sessions where id = p_session_id;
+  if found then
+    perform public.lock_card(v_card);
+    perform public.lock_session(p_session_id);
+  end if;
+end $fn$;
+revoke execute on function public.lock_card(uuid), public.lock_session(uuid), public.lock_bookings(),
+  public.try_lock_card(uuid), public.try_lock_session(uuid), public.lock_session_tree(uuid)
+  from public, anon, authenticated;
+grant execute on function public.lock_card(uuid), public.lock_session(uuid), public.lock_bookings(),
+  public.try_lock_card(uuid), public.try_lock_session(uuid), public.lock_session_tree(uuid)
+  to service_role;
 
 -- 1. A reschedule inherits its predecessor's session link, under the predecessor's session
 --    lock, so an erasure that wins leaves nothing behind and one that loses deletes both rows.
@@ -52,33 +102,34 @@ declare
   v_missing_session boolean;
   v_erased          boolean;
   v_chain           text[];
+  v_rec             record;
 begin
-  -- An unseen UID has no booking row to lock yet.
-  perform pg_advisory_xact_lock(hashtextextended('booking:' || p_uid, 0));
+  -- Locks first (the rule): every session this delivery can touch, in (card, session) order:
+  -- the one it names, the one its UID is already linked to, and its predecessor's.
+  for v_rec in
+    select s.card_id, s.id from public.sessions s
+     where s.id in (
+       p_session_id,
+       (select session_id from public.bookings where provider = 'cal.com' and provider_event_id = p_uid),
+       (select session_id from public.bookings where provider = 'cal.com' and provider_event_id = p_rescheduled_from)
+     )
+     order by s.card_id, s.id
+  loop
+    perform public.lock_card(v_rec.card_id);
+    perform public.lock_session(v_rec.id);
+  end loop;
+  perform public.lock_bookings();
 
   select id into v_session from public.sessions where id = p_session_id for share;
   -- A late delivery can arrive after the session and its bookings were deleted.
   v_missing_session := p_session_id is not null and v_session is null;
 
-  -- A cancellation may omit the session metadata. Lock its stored session
-  -- before the booking row, in the same order as delete_session.
-  select session_id into v_linked
-    from public.bookings
-   where provider = 'cal.com' and provider_event_id = p_uid;
-  if v_linked is distinct from v_session then
-    perform 1 from public.sessions where id = v_linked for share;
-  end if;
-
   -- A reschedule arrives under a new UID and may carry no session metadata. The booking it
-  -- replaces knows the session: lock that session now (an erasure holds it for update, so
-  -- this waits for one in flight) and take it only if it is still there afterwards.
+  -- replaces knows the session, which is locked above.
   if p_rescheduled_from is not null then
-    select session_id into v_pred
-      from public.bookings
-     where provider = 'cal.com' and provider_event_id = p_rescheduled_from;
-    if v_pred is not null then
-      select id into v_pred from public.sessions where id = v_pred for share;
-    end if;
+    select s.id into v_pred
+      from public.bookings b join public.sessions s on s.id = b.session_id
+     where b.provider = 'cal.com' and b.provider_event_id = p_rescheduled_from;
   end if;
 
   select status, session_id into v_old_status, v_linked
@@ -210,14 +261,16 @@ begin
     raise exception 'invalid_topic';
   end if;
 
-  -- Serialize answers even when the rep's first entry for this topic does not exist.
-  perform pg_advisory_xact_lock(hashtextextended(p_user_id::text || ':' || p_topic, 0));
-
-  -- Session first, as removal does: a question from a session pending removal (or gone)
-  -- is not answerable, so nothing derived from it reaches the shared knowledge.
+  -- The lock rule first: the question's session, then the per-topic serialization. A question
+  -- from a session pending removal (or gone) is not answerable, so nothing derived from it
+  -- reaches the shared knowledge.
   select session_id into v_session_id from public.chat_unanswered
    where id = p_id and user_id = p_user_id and resolved_at is null;
   if not found then raise exception 'question_not_found'; end if;
+  perform public.lock_session_tree(v_session_id);
+
+  -- Serialize answers even when the rep's first entry for this topic does not exist.
+  perform pg_advisory_xact_lock(hashtextextended(p_user_id::text || ':' || p_topic, 0));
   perform 1 from public.sessions
    where id = v_session_id and user_id = p_user_id
      and status = 'active' and erasure_requested_at is null
@@ -257,6 +310,7 @@ begin
   select session_id into v_session_id from public.chat_unanswered
    where id = p_id and user_id = p_user_id and resolved_at is null;
   if not found then return false; end if;
+  perform public.lock_session_tree(v_session_id);
   perform 1 from public.sessions
    where id = v_session_id and user_id = p_user_id
      and status = 'active' and erasure_requested_at is null
@@ -286,6 +340,7 @@ declare
   v_cand record;
   v_session record;
   v_count int := 0;
+  v_n int;
 begin
   if p_months is null or p_months < 1 then
     raise exception 'retention must be at least one month';
@@ -299,6 +354,9 @@ begin
   if not pg_try_advisory_xact_lock(hashtextextended('purge_expired_sessions', 0)) then
     return 0;
   end if;
+  -- The bookings lock, taken while this transaction holds nothing else. After it, purge only
+  -- TRIES the card and session locks, so it never waits on an advisory lock while it holds rows.
+  perform public.lock_bookings();
 
   -- An approved pilot request is an active access grant.
   delete from public.early_access_requests
@@ -309,9 +367,46 @@ begin
    where session_id is null
      and coalesce(starts_at, created_at) < p_now - make_interval(months => 12);
 
-  -- Candidates are read without locks: the card's advisory lock must come before the session
-  -- row lock, as on every other path. Each is then locked (skipping one a worker holds) and
-  -- rechecked against the same predicate, with a fresh snapshot, before it is deleted.
+  -- Backstop for racing Cal.com deliveries: a replacement that was recorded unlinked while its
+  -- predecessor's session was being erased. Link the ones whose predecessor is linked; scrub
+  -- (and tombstone) the ones whose predecessor was erased, down the chain. Stated guarantee:
+  -- attendee data of a racing replacement is removed by the next purge run, within a day.
+  loop
+    update public.bookings r set session_id = p.session_id
+      from public.bookings p
+     where r.provider = 'cal.com' and p.provider = 'cal.com'
+       and r.session_id is null and p.session_id is not null
+       and r.rescheduled_from_uid = p.provider_event_id;
+    exit when not found;
+  end loop;
+  loop
+    with hit as (
+      select r.id from public.bookings r
+       where r.provider = 'cal.com' and r.session_id is null
+         and r.rescheduled_from_uid is not null
+         and encode(sha256(convert_to(r.rescheduled_from_uid, 'UTF8')), 'hex') in (
+               select uid_hash from public.erased_booking_uids)
+         and (r.prospect_email is not null or r.prospect_name is not null
+              or encode(sha256(convert_to(r.provider_event_id, 'UTF8')), 'hex') not in (
+                   select uid_hash from public.erased_booking_uids))
+    ), scrubbed as (
+      update public.bookings b set prospect_email = null, prospect_name = null
+        from hit where b.id = hit.id
+      returning b.provider_event_id
+    ), tomb as (
+      insert into public.erased_booking_uids(uid_hash)
+      select encode(sha256(convert_to(provider_event_id, 'UTF8')), 'hex') from scrubbed
+      on conflict do nothing
+      returning 1
+    )
+    select count(*) into v_n from scrubbed;
+    exit when v_n = 0;
+  end loop;
+
+  -- Candidates are read without locks. Each is then locked in the rule's order by TRYING the
+  -- card and session locks (a busy one is skipped, retried next run), then its row, and only
+  -- then rechecked, in a separate statement with a fresh snapshot, so a booking or an
+  -- activity that landed since the candidate list was read keeps the session.
   for v_cand in
     select s.id, s.card_id from public.sessions s
      where s.erasure_requested_at <= p_now - interval '168 hours'
@@ -327,7 +422,10 @@ begin
      order by s.erasure_requested_at asc nulls last, s.id
      limit p_limit
   loop
-    perform public.lock_card(v_cand.card_id);
+    continue when not public.try_lock_card(v_cand.card_id);
+    continue when not public.try_lock_session(v_cand.id);
+    perform 1 from public.sessions where id = v_cand.id for update skip locked;
+    continue when not found;
     select s.id, s.user_id into v_session from public.sessions s
      where s.id = v_cand.id
        and (s.erasure_requested_at <= p_now - interval '168 hours'
@@ -337,8 +435,7 @@ begin
              and not exists (
                select 1 from public.bookings b
                 where b.session_id = s.id and b.status in ('confirmed', 'rescheduled')
-             )))
-     for update skip locked;
+             )));
     if found and public.delete_session(v_session.id, v_session.user_id) then
       v_count := v_count + 1;
     end if;
@@ -405,6 +502,8 @@ begin
   -- The card's advisory lock first, as in removal, purge, release, void and registration:
   -- nothing below can then wait on a session that one of them already holds.
   perform public.lock_card(p_card_id);
+  perform public.lock_session(id) from public.sessions
+   where card_id = p_card_id and status = 'active' order by id;
   perform 1 from public.sessions where card_id = p_card_id and status = 'active' for share;
 
   -- Serialize with ops_reassign_card before checking the owner resolved by the route.
@@ -445,6 +544,22 @@ begin
   return v_lead_id is not null;
 end $fn$;
 
+-- The 10-argument form for v0.2.2 callers: the locks first, then the same rules.
+create or replace function public.save_card_lead(
+  p_card_id uuid, p_expected_owner uuid, p_name text, p_email text, p_phone text,
+  p_company text, p_note text, p_card_unverified boolean, p_consent_version text, p_notify boolean
+) returns boolean
+language plpgsql
+security invoker
+set search_path = public, pg_temp
+as $fn$
+begin
+  perform public.lock_card(p_card_id);
+  return public.save_card_lead(
+    p_card_id, p_expected_owner, p_name, p_email, p_phone, p_company, p_note,
+    p_card_unverified, p_consent_version, p_notify, null::text);
+end $fn$;
+
 -- 5. Writes that copy or stamp a session lock it first and check it is live.
 create or replace function public.rate_pitch(
   p_session_id uuid,
@@ -460,7 +575,7 @@ declare
   v_session public.sessions;
   v_row     public.pitch_ratings;
 begin
-  -- Shared with removal's update lock: a removal that commits first is seen here.
+  perform public.lock_session_tree(p_session_id);
   select * into v_session
     from public.sessions
    where id = p_session_id and user_id = p_user_id and status = 'active'
@@ -498,6 +613,7 @@ as $fn$
 declare
   v_updated int;
 begin
+  perform public.lock_session_tree(p_session_id);
   -- Lock first so the already-sent path is guarded like the first send.
   perform 1 from public.sessions
    where id = p_session_id and user_id = p_user_id
@@ -550,6 +666,8 @@ begin
    where id = p_session_id and user_id = p_user_id;
   if not found then return false; end if;
   perform public.lock_card(v_session.card_id);
+  perform public.lock_session(p_session_id);
+  perform public.lock_bookings();
   select * into v_session from public.sessions
    where id = p_session_id and user_id = p_user_id for update;
   if not found then return false; end if;
@@ -631,6 +749,7 @@ begin
    where id = p_session_id and user_id = p_user_id and status = 'active';
   if not found then return false; end if;
   perform public.lock_card(v_session.card_id);
+  perform public.lock_session(p_session_id);
   -- Only the card's live session: a voided or released one no longer owns the card, which may
   -- already carry another prospect's session.
   select * into v_session from public.sessions
@@ -676,12 +795,13 @@ as $fn$
 declare
   v_session public.sessions;
 begin
-  select s.card_id into v_session.card_id
+  select s.card_id, s.id into v_session.card_id, v_session.id
     from public.sessions s
     join public.prospect_removals r on r.session_id = s.id
    where r.id = p_removal_id and r.user_id = p_user_id;
   if not found then return false; end if;
   perform public.lock_card(v_session.card_id);
+  perform public.lock_session(v_session.id);
   select s.* into v_session
     from public.sessions s
     join public.prospect_removals r on r.session_id = s.id
@@ -719,7 +839,10 @@ declare
 begin
   select card_id into v_session.card_id from public.sessions
    where id = p_session_id and user_id = p_user_id;
-  if found then perform public.lock_card(v_session.card_id); end if;
+  if found then
+    perform public.lock_card(v_session.card_id);
+    perform public.lock_session(p_session_id);
+  end if;
 
   update public.sessions
      set status = 'voided'
@@ -763,7 +886,10 @@ declare
 begin
   select card_id into v_session.card_id from public.sessions
    where id = p_session_id and user_id = p_user_id;
-  if found then perform public.lock_card(v_session.card_id); end if;
+  if found then
+    perform public.lock_card(v_session.card_id);
+    perform public.lock_session(p_session_id);
+  end if;
 
   update public.sessions
      set status = 'voided'
@@ -816,8 +942,13 @@ begin
 
   -- 2. Claim the card: its advisory lock first (removal, lead saving and purge take it too),
   --    then the row lock.
-  select id into v_card.id from public.cards where code = p_code and user_id = p_user_id;
-  if found then perform public.lock_card(v_card.id); end if;
+  --    The card is found by code alone: filtering by owner here could miss a card an ops
+  --    reassignment is about to hand to this rep, and skip the lock.
+  select id into v_card.id from public.cards where code = p_code;
+  if found then
+    perform public.lock_card(v_card.id);
+    perform public.lock_session(p_session_id);
+  end if;
   select * into v_card
     from public.cards
    where code = p_code and user_id = p_user_id
@@ -870,6 +1001,7 @@ as $fn$
 declare
   v_session public.sessions;
 begin
+  perform public.lock_session_tree(p_session_id);
   select * into v_session from public.sessions where id = p_session_id for update;
 
   if not found then return 'missing'; end if;
@@ -907,6 +1039,7 @@ security definer
 set search_path = public, pg_temp
 as $fn$
 begin
+  perform public.lock_session_tree(p_session_id);
   perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
   if found then return; end if;
 
@@ -930,6 +1063,7 @@ language plpgsql
 set search_path = public, pg_temp
 as $fn$
 begin
+  perform public.lock_session_tree(p_session_id);
   perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
   if found then return; end if;
 
@@ -955,6 +1089,7 @@ as $fn$
 declare
   v_inserted int;
 begin
+  perform public.lock_session_tree(p_session_id);
   perform 1 from public.sessions where id = p_session_id and erasure_requested_at is not null for share;
   if found then return false; end if;
 
@@ -968,4 +1103,580 @@ begin
     values (p_session_id, 'followup_drafted', jsonb_build_object('channel', p_channel));
   end if;
   return v_inserted = 1;
+end $fn$;
+
+-- The chat route's unanswered-question insert: the same locks and the same check.
+create function public.record_chat_unanswered(p_session_id uuid, p_question text)
+returns boolean
+language plpgsql
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_user uuid;
+begin
+  perform public.lock_session_tree(p_session_id);
+  select user_id into v_user from public.sessions
+   where id = p_session_id and status = 'active' and erasure_requested_at is null for share;
+  if not found then return false; end if;
+  insert into public.chat_unanswered(session_id, user_id, question)
+  values (p_session_id, v_user, p_question);
+  return true;
+end $fn$;
+revoke all on function public.record_chat_unanswered(uuid, text) from public, anon, authenticated;
+grant execute on function public.record_chat_unanswered(uuid, text) to service_role;
+
+-- 8. The remaining writers take the rule's locks first (they are otherwise unchanged).
+
+CREATE OR REPLACE FUNCTION public.approve_pitch(p_session_id uuid, p_user_id uuid, p_approved boolean, p_seen_revision integer DEFAULT NULL::integer, p_seen_status text DEFAULT NULL::text)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions s
+     set pitch_approved_at       = case when p_approved then now() else null end,
+         pitch_approved_revision = case when p_approved then s.details_revision else null end
+   where s.id = p_session_id
+     and s.user_id = p_user_id
+     and s.status = 'active'
+     and s.erasure_requested_at is null
+     and (not p_approved or (s.enrichment_status in ('completed', 'failed')
+                             and s.enrichment_status = p_seen_status
+                             and s.details_revision = p_seen_revision))
+  returning * into v_session;
+
+  if not found then
+    if p_approved and exists (
+      select 1 from public.sessions s
+       where s.id = p_session_id and s.user_id = p_user_id and s.status = 'active'
+         and s.erasure_requested_at is null
+    ) then
+      raise exception 'pitch_changed' using errcode = 'P0001';
+    end if;
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  insert into public.session_events(session_id, type)
+  values (p_session_id, case when p_approved then 'pitch_approved' else 'pitch_unapproved' end);
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.confirm_prospect_website(p_session_id uuid, p_user_id uuid, p_website text)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions s
+     set prospect_website      = nullif(p_website, ''),
+         details_revision      = s.details_revision + 1,
+         enrichment_status     = 'queued',
+         enrichment_last_error = null
+   where s.id = p_session_id
+     and s.user_id = p_user_id
+     and s.status = 'active'
+     and s.erasure_requested_at is null
+  returning * into v_session;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  insert into public.session_events(session_id, type, meta)
+  values (p_session_id, 'website_confirmed', jsonb_build_object('website', p_website));
+
+  insert into public.jobs(type, session_id, user_id, payload)
+  values ('enrich', p_session_id, p_user_id,
+          jsonb_build_object('details_revision', v_session.details_revision))
+  on conflict (session_id, type) where status in ('queued', 'running') do update
+     set payload = jobs.payload || excluded.payload,
+         steps = '{}'::jsonb,
+         run_after = now(),
+         last_error = null
+   where jobs.status = 'queued';
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.mark_prospect_request_done(p_session_id uuid, p_request_id uuid, p_user_id uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  perform public.lock_session_tree(p_session_id);
+  perform 1 from public.sessions
+  where id = p_session_id and user_id = p_user_id and status = 'active'
+    and erasure_requested_at is null for update;
+  if not found then return false; end if;
+  update public.prospect_requests set status = 'done', done_at = now()
+  where id = p_request_id and session_id = p_session_id and status = 'open';
+  if found then
+    update public.sessions set followup_sent_at = now() where id = p_session_id;
+    return true;
+  end if;
+  return exists (select 1 from public.prospect_requests
+                 where id = p_request_id and session_id = p_session_id and status = 'done');
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.move_session_to_event(p_session_id uuid, p_event_id uuid, p_user_id uuid)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+  v_seq     int;
+begin
+  perform public.lock_session_tree(p_session_id);
+  select * into v_session
+    from public.sessions
+   where id = p_session_id and user_id = p_user_id and status = 'active'
+     and erasure_requested_at is null
+   for update;
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  if v_session.event_id = p_event_id then
+    return v_session;
+  end if;
+
+  update public.events
+     set next_card_sequence = next_card_sequence + 1
+   where id = p_event_id and user_id = p_user_id
+  returning next_card_sequence - 1 into v_seq;
+  if v_seq is null then
+    raise exception 'event_not_found' using errcode = 'P0002';
+  end if;
+
+  update public.sessions
+     set event_id = p_event_id,
+         event_sequence_number = v_seq,
+         colour_tag = public.colour_for_sequence(v_seq)
+   where id = p_session_id
+  returning * into v_session;
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.record_prospect_view(p_session_id uuid, p_source text DEFAULT 'nfc'::text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_was_first boolean;
+  v_user_id   uuid;
+  v_source    text := case when p_source = 'qr' then 'qr' else 'nfc' end;
+begin
+  perform public.lock_session_tree(p_session_id);
+  -- SET expressions read the row as it was before this update, so the source is
+  -- written exactly when first_viewed_at is. A view that lands after a removal, or after
+  -- the session was released or voided, records nothing and queues no tap alert.
+  update public.sessions
+     set view_count        = view_count + 1,
+         last_viewed_at    = now(),
+         first_view_source = case when first_viewed_at is null then v_source
+                                  else first_view_source end,
+         first_viewed_at   = coalesce(first_viewed_at, now())
+   where id = p_session_id
+     and status = 'active'
+     and erasure_requested_at is null
+  returning (view_count = 1), user_id into v_was_first, v_user_id;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_was_first then
+    insert into public.session_events(session_id, type, meta)
+    values (p_session_id, 'prospect_viewed', jsonb_build_object('source', v_source));
+
+    insert into public.jobs(type, session_id, user_id)
+    values ('notify_tap', p_session_id, v_user_id)
+    on conflict do nothing;
+  end if;
+
+  return v_was_first;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.reject_enrichment(p_session_id uuid, p_research jsonb, p_reason text, p_revision integer DEFAULT NULL::integer)
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+begin
+  perform public.lock_session_tree(p_session_id);
+  select * into v_session from public.sessions where id = p_session_id for update;
+
+  if not found then return 'missing'; end if;
+  if v_session.status <> 'active' then return 'inactive'; end if;
+  if p_revision is not null and v_session.details_revision <> p_revision then return 'stale'; end if;
+
+  update public.sessions
+     set enrichment_status     = 'failed',
+         research              = p_research,
+         generated_pitch       = null,
+         generated_pitch_model = null,
+         enrichment_last_error = left('quality_gate: ' || p_reason, 2000)
+   where id = p_session_id;
+
+  insert into public.session_events(session_id, type, meta)
+  values (p_session_id, 'quality_gate_rejected', jsonb_build_object('reason', left(p_reason, 500)));
+
+  return 'rejected';
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.replace_prospect_request(p_session_id uuid, p_kind text, p_channel text, p_contact_value text, p_best_time text, p_consent_version text, p_requester_token_hash text, p_answer_token_hash text)
+ RETURNS prospect_requests
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+  v_request public.prospect_requests;
+  v_answer_owner boolean;
+begin
+  perform public.lock_session_tree(p_session_id);
+  select * into v_session from public.sessions
+  where id = p_session_id and status = 'active' and erasure_requested_at is null for update;
+  if not found then raise exception 'request_not_ready' using errcode = 'P0002'; end if;
+  if v_session.followup_outcome in ('dropped', 'replied') or exists (
+    select 1 from public.bookings where session_id = p_session_id
+    and status in ('confirmed', 'rescheduled')
+  ) then raise exception 'request_closed' using errcode = 'P0001'; end if;
+  if v_session.details_completed_at is null and
+     (v_session.first_viewed_at is null or v_session.first_viewed_at <= now() - interval '24 hours') then
+    raise exception 'request_not_ready' using errcode = 'P0002';
+  end if;
+  v_answer_owner := coalesce(v_session.prospect_answer_token_hash = p_answer_token_hash, false);
+  if exists (select 1 from public.prospect_requests
+             where session_id = p_session_id and status = 'open'
+               and requester_token_hash <> p_requester_token_hash)
+     and not v_answer_owner then
+    raise exception 'request_given' using errcode = 'P0001';
+  end if;
+  update public.prospect_requests set status = 'withdrawn'
+  where session_id = p_session_id and status = 'open';
+  insert into public.prospect_requests
+    (session_id, kind, channel, contact_value, best_time, consent_version, requester_token_hash)
+  values
+    (p_session_id, p_kind, p_channel, p_contact_value, p_best_time, p_consent_version, p_requester_token_hash)
+  returning * into v_request;
+  -- A new explicit request counts as activity for the existing retention clock.
+  update public.sessions set updated_at = now() where id = p_session_id;
+  return v_request;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.requeue_enrichment(p_session_id uuid, p_user_id uuid, p_guidance text DEFAULT NULL::text)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+begin
+  perform public.lock_session_tree(p_session_id);
+  select * into v_session from public.sessions
+   where id = p_session_id and user_id = p_user_id and status = 'active'
+     and erasure_requested_at is null
+     for update;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+  if v_session.details_completed_at is null then
+    raise exception 'details_missing' using errcode = 'P0001';
+  end if;
+
+  update public.sessions
+     set details_revision      = details_revision + 1,
+         enrichment_status     = 'queued',
+         enrichment_last_error = null,
+         pitch_guidance        = nullif(left(btrim(coalesce(p_guidance, '')), 200), '')
+   where id = p_session_id
+  returning * into v_session;
+
+  insert into public.session_events(session_id, type)
+  values (p_session_id, 're_enrich_requested');
+
+  insert into public.jobs(type, session_id, user_id, payload)
+  values ('enrich', p_session_id, p_user_id,
+          jsonb_build_object('details_revision', v_session.details_revision))
+  on conflict (session_id, type) where status in ('queued', 'running') do update
+     set payload = jobs.payload || excluded.payload,
+         steps = '{}'::jsonb,
+         run_after = now(),
+         last_error = null
+   where jobs.status = 'queued';
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.save_session_details(p_session_id uuid, p_user_id uuid, p_details jsonb, p_enqueue boolean DEFAULT true)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions s
+     set prospect_name    = nullif(p_details->>'prospect_name', ''),
+         prospect_company = nullif(p_details->>'prospect_company', ''),
+         prospect_email   = nullif(p_details->>'prospect_email', ''),
+         prospect_phone   = nullif(p_details->>'prospect_phone', ''),
+         linkedin_url     = nullif(p_details->>'linkedin_url', ''),
+         niche            = nullif(p_details->>'niche', ''),
+         problems         = case
+                              when jsonb_array_length(coalesce(p_details->'problems', '[]'::jsonb)) > 0
+                                then array(select jsonb_array_elements_text(p_details->'problems'))
+                              when s.details_completed_at is null
+                                then coalesce(s.prospect_picked_problems, '{}')
+                              else '{}'::text[]
+                            end,
+         custom_problems  = nullif(p_details->>'custom_problems', ''),
+         memorable_info   = nullif(p_details->>'memorable_info', ''),
+         prospect_website = nullif(p_details->>'prospect_website', ''),
+         details_revision      = s.details_revision + 1,
+         details_completed_at  = now(),
+         -- Over budget: a pitch that already exists stays only while the name and company it
+         -- was written for are unchanged; otherwise it would describe the wrong person, so
+         -- the template shows.
+         enrichment_status     = case when p_enqueue then 'queued'
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then 'completed'
+                                      else 'failed' end,
+         enrichment_last_error = case when p_enqueue then null
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then s.enrichment_last_error
+                                      else 'daily_budget' end
+   where s.id = p_session_id
+     and s.user_id = p_user_id
+     and s.status = 'active'
+     and s.erasure_requested_at is null
+  returning * into v_session;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  insert into public.session_events(session_id, type)
+  values (p_session_id, 'details_saved');
+
+  if p_enqueue then
+    insert into public.jobs(type, session_id, user_id, payload)
+    values ('enrich', p_session_id, p_user_id,
+            jsonb_build_object('details_revision', v_session.details_revision))
+    on conflict (session_id, type) where status in ('queued', 'running') do update
+       set payload = jobs.payload || excluded.payload,
+           steps = '{}'::jsonb,
+           run_after = now(),
+           last_error = null
+     where jobs.status = 'queued';
+  else
+    update public.jobs
+       set status = 'dead', last_error = 'daily_budget'
+     where session_id = p_session_id and type = 'enrich' and status = 'queued';
+  end if;
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.set_rep_pitch(p_session_id uuid, p_user_id uuid, p_text text)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_session public.sessions;
+  v_text    text := nullif(btrim(p_text), '');
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions s
+     set rep_pitch           = v_text,
+         rep_pitch_edited_at = case when v_text is null then null else now() end
+   where s.id = p_session_id
+     and s.user_id = p_user_id
+     and s.status = 'active'
+     and s.erasure_requested_at is null
+  returning * into v_session;
+
+  if not found then
+    raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  insert into public.session_events(session_id, type)
+  values (p_session_id, case when v_text is null then 'pitch_reset' else 'pitch_edited' end);
+
+  return v_session;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.issue_screen_card(p_user_id uuid, p_code text)
+ RETURNS TABLE(code text, screen_issued_at timestamp with time zone)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+begin
+  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  perform pg_advisory_xact_lock(hashtextextended('screen_qr:' || p_user_id::text, 0));
+  if (select count(*) from public.screen_card_codes c where c.user_id = p_user_id
+      and c.issued_at >= clock_timestamp() - interval '1 hour') >= 30 then
+    return;
+  end if;
+
+  -- A scan that won the row lock already changed the status to assigned.
+  update public.cards as c set status = 'voided'
+    where c.user_id = p_user_id and c.screen_issued_at is not null and c.status = 'available';
+
+  return query insert into public.cards as c(user_id, code, screen_issued_at)
+    values (p_user_id, p_code, clock_timestamp()) returning c.code, c.screen_issued_at;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.mark_card_lost(p_code text, p_user_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_status text;
+begin
+  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  select status into v_status
+    from public.cards
+   where code = p_code and user_id = p_user_id
+   for update;
+  if not found then
+    raise exception 'card_not_found' using errcode = 'P0002';
+  end if;
+  if v_status <> 'available' then
+    raise exception 'card_in_use' using errcode = 'P0001';
+  end if;
+  update public.cards set status = 'voided' where code = p_code and user_id = p_user_id;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.ops_reassign_card(p_code text, p_new_user_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_card public.cards;
+begin
+  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  select * into v_card from public.cards where code = p_code for update;
+  if not found then
+    raise exception 'card_not_found' using errcode = 'P0002';
+  end if;
+  if v_card.status <> 'available'
+     or exists (select 1 from public.sessions where card_id = v_card.id)
+     or exists (select 1 from public.card_leads where card_id = v_card.id) then
+    raise exception 'card_in_use' using errcode = 'P0001';
+  end if;
+  if not exists (select 1 from auth.users where id = p_new_user_id) then
+    raise exception 'user_not_found' using errcode = 'P0002';
+  end if;
+  update public.cards set user_id = p_new_user_id, batch_id = null where id = v_card.id;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.tap_register_card(p_session_id uuid, p_code text, p_user_id uuid, p_registered_by text)
+ RETURNS sessions
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_event uuid;
+begin
+  perform public.lock_card((select c.id from public.cards c where c.code = p_code));
+  -- An idempotent replay must not create an "Unsorted" event as a side effect.
+  if exists (select 1 from public.sessions
+              where id = p_session_id and user_id = p_user_id) then
+    return public.register_card(p_session_id, p_code, null, p_user_id, p_registered_by, null);
+  end if;
+
+  v_event := public.pick_event(p_user_id);
+  return public.register_card(p_session_id, p_code, v_event, p_user_id, p_registered_by, null);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.sessions_guard_screen_qr()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare
+  v_issued_at timestamptz;
+begin
+  perform public.lock_card(new.card_id);
+  select screen_issued_at into v_issued_at from public.cards where id = new.card_id for update;
+  if v_issued_at is not null then
+    if v_issued_at + interval '5 minutes' <= clock_timestamp() then
+      raise exception 'screen_qr_expired' using errcode = 'P0001';
+    end if;
+    if current_user in ('anon', 'authenticated')
+       or new.registered_by is distinct from 'prospect_tap' then
+      raise exception 'screen_qr_not_scanned' using errcode = 'P0001';
+    end if;
+  end if;
+  return new;
+end $function$;
+
+
+create or replace function public.claim_chat_response(p_session_id uuid, p_cap int default 5)
+returns int
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+declare
+  v_count int;
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions
+     set chat_response_count = chat_response_count + 1
+   where id = p_session_id
+     and status = 'active'
+     and chat_response_count < p_cap
+  returning chat_response_count into v_count;
+  return v_count;
+end $fn$;
+
+create or replace function public.release_chat_response(p_session_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+begin
+  perform public.lock_session_tree(p_session_id);
+  update public.sessions
+     set chat_response_count = chat_response_count - 1
+   where id = p_session_id
+     and chat_response_count > 0;
 end $fn$;
