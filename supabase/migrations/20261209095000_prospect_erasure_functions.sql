@@ -9,6 +9,8 @@ set local lock_timeout = '5s';
 alter table public.card_leads validate constraint card_leads_session_id_fkey;
 alter table public.card_leads validate constraint card_leads_visitor_token_hash_check;
 alter table public.prospect_removals validate constraint prospect_removals_visitor_token_hash_check;
+alter table public.prospect_removals validate constraint prospect_removals_status_check;
+alter table public.prospect_removals validate constraint prospect_removals_session_id_fkey;
 
 create or replace function public.delete_session(p_session_id uuid, p_user_id uuid)
 returns boolean
@@ -23,7 +25,12 @@ begin
   if not found then return false; end if;
 
   -- Serialize with portfolio shares before removing any leads.
-  update public.cards set status = 'voided' where id = v_session.card_id;
+  perform 1 from public.cards where id = v_session.card_id for update;
+  -- Only a live session still holds its card. A voided session's card is already voided, and
+  -- a released one went back to stock and may now carry someone else's session: never void it.
+  if v_session.status = 'active' then
+    update public.cards set status = 'voided' where id = v_session.card_id;
+  end if;
   select visitor_token_hash into v_visitor_hash
     from public.prospect_removals where session_id = p_session_id;
   -- Leads left while this session was live go with it (also cascaded by the foreign key);
@@ -34,6 +41,16 @@ begin
      and visitor_token_hash in (
        v_session.prospect_visit_token_hash, v_session.prospect_answer_token_hash, v_visitor_hash
      );
+  -- Leads saved before v0.3.0 carry neither link. On this card, one left since this session
+  -- was registered under an email the prospect gave (the rep's record or their own answers)
+  -- is theirs; card_leads.email is stored lower-case. prospect_remove_session links these
+  -- first, so they are hidden during the grace period too.
+  delete from public.card_leads
+   where card_id = v_session.card_id
+     and session_id is null and visitor_token_hash is null
+     and created_at >= v_session.registered_at
+     and email in (lower(btrim(v_session.prospect_email)),
+                   lower(btrim(v_session.prospect_submitted_email)));
 
   -- Session locks serialize this with deliveries that know the session, directly or
   -- through a booking. Save the hashes before deleting their source rows.
@@ -60,8 +77,10 @@ as $fn$
 declare
   v_session public.sessions;
 begin
+  -- Only the card's live session: a voided or released one no longer owns the card, which may
+  -- already carry another prospect's session.
   select * into v_session from public.sessions
-   where id = p_session_id and user_id = p_user_id for update;
+   where id = p_session_id and user_id = p_user_id and status = 'active' for update;
   if not found then return false; end if;
 
   if p_proof = 'first_visit' and v_session.erasure_requested_at is not null then
@@ -75,6 +94,13 @@ begin
      where card_id = v_session.card_id and visitor_token_hash = p_visitor_token_hash
        and session_id is null;
   end if;
+  -- The same rule delete_session uses for leads from before v0.3.0, which carry no link.
+  update public.card_leads set session_id = p_session_id
+   where card_id = v_session.card_id
+     and session_id is null and visitor_token_hash is null
+     and created_at >= v_session.registered_at
+     and email in (lower(btrim(v_session.prospect_email)),
+                   lower(btrim(v_session.prospect_submitted_email)));
   if v_session.erasure_requested_at is null then
     insert into public.prospect_removals(user_id, event_id, proof, status, session_id, visitor_token_hash)
     values (p_user_id, v_session.event_id, p_proof, 'pending', p_session_id, p_visitor_token_hash);
@@ -99,7 +125,7 @@ begin
     from public.sessions s
     join public.prospect_removals r on r.session_id = s.id
    where r.id = p_removal_id and r.user_id = p_user_id and r.status = 'pending'
-     and s.user_id = p_user_id
+     and s.user_id = p_user_id and s.status = 'active'
      for update of s;
   if not found or v_session.erasure_requested_at is null
      or v_session.erasure_requested_at <= clock_timestamp() - interval '168 hours' then

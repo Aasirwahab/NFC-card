@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   email: false,
-  claim: vi.fn(),
+  lease: vi.fn(),
+  held: vi.fn(),
+  renew: vi.fn(),
+  due: false,
   rpc: vi.fn(),
   alert: vi.fn(),
   set: vi.fn(),
   read: vi.fn(),
+  releaseLease: vi.fn(),
+  publish: vi.fn(),
   kick: vi.fn(),
 }));
 
@@ -19,9 +24,13 @@ vi.mock('@/lib/jobs/kick', () => ({
 }));
 vi.mock('@/lib/jobs/store', () => ({ supabaseJobStore: { reap: async () => [] } }));
 vi.mock('@/lib/security/once', () => ({
-  claimOnce: m.claim,
+  acquireLease: m.lease,
+  isHeld: m.held,
+  renewLease: m.renew,
+  releaseLease: m.releaseLease,
   setMarker: m.set,
   readMarker: m.read,
+  publishIfLeased: m.publish,
 }));
 
 import { GET } from '@/app/api/cron/jobs/route';
@@ -34,49 +43,205 @@ const call = () =>
   );
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
-  m.rpc.mockResolvedValue({ data: 0, error: null });
+  m.rpc.mockImplementation(async (name: string) => ({
+    data: name === 'purge_backlog_exists' ? m.due : 0,
+    error: null,
+  }));
+  m.due = false;
+  m.held.mockResolvedValue(false);
+  m.renew.mockResolvedValue(true);
+  m.publish.mockResolvedValue(true);
   m.email = false;
   m.read.mockResolvedValue(null);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
-describe('cron retention purge claim', () => {
-  it('claims the day with failClosed, so a Redis outage cannot repeat the purge', async () => {
-    m.claim.mockResolvedValue(false);
-    const body = await (await call()).json();
-    expect(m.claim).toHaveBeenCalledWith(expect.stringMatching(/^retention-purge:\d{4}-/), 93600, {
-      failClosed: true,
+describe('cron retention purge lease', () => {
+  const purges = () => m.rpc.mock.calls.filter(([name]) => name === 'purge_expired_sessions');
+  const batches = (sizes: (number | Error | 'error')[]) =>
+    m.rpc.mockImplementation(async (name: string) => {
+      if (name === 'purge_backlog_exists') return { data: m.due, error: null };
+      if (name !== 'purge_expired_sessions') return { data: 0, error: null };
+      const next = sizes.shift() ?? 0;
+      if (next instanceof Error) throw next;
+      if (next === 'error') return { data: null, error: { message: 'lock timeout' } };
+      return { data: next, error: null };
     });
+  const doneKey = /^retention-purge-done:\d{4}-/;
+
+  it('checks the day marker and cooldown with failClosed, then takes one date-independent lease', async () => {
+    m.lease.mockResolvedValue(null);
+    const body = await (await call()).json();
+    expect(m.held).toHaveBeenCalledWith(expect.stringMatching(doneKey), { failClosed: true });
+    expect(m.held).toHaveBeenCalledWith('retention-purge-cooldown', { failClosed: true });
+    expect(m.lease).toHaveBeenCalledWith('retention-purge-running', 360);
     expect(m.rpc).not.toHaveBeenCalledWith('purge_expired_sessions', expect.anything());
     expect(body.purged).toBeNull();
   });
 
-  it('purges when it wins the claim', async () => {
-    m.claim.mockResolvedValue(true);
+  it('takes no lease while the day is done or a cooldown is up', async () => {
+    m.held.mockResolvedValue(true);
+    await call();
+    expect(m.lease).not.toHaveBeenCalled();
+    expect(purges()).toHaveLength(0);
+  });
+
+  it('purges when it wins the lease', async () => {
+    m.lease.mockResolvedValue('tok');
     expect((await (await call()).json()).purged).toBe(0);
-    expect(m.rpc).toHaveBeenCalledWith('purge_expired_sessions', { p_months: 12 });
+    expect(m.rpc).toHaveBeenCalledWith('purge_expired_sessions', { p_months: 12, p_limit: 100 });
   });
 
   it('kicks the workers before the purge, so a hanging Redis cannot delay the queue', async () => {
     const order: string[] = [];
     m.kick.mockImplementation(() => order.push('kick'));
-    m.claim.mockImplementation(async () => (order.push('claim'), true));
+    m.held.mockImplementation(async () => (order.push('held'), false));
+    m.lease.mockResolvedValue(null);
     await call();
-    expect(order).toEqual(['kick', 'claim']);
+    expect(order[0]).toBe('kick');
   });
 
   it('logs what was purged and records the success time', async () => {
-    m.claim.mockResolvedValue(true);
-    m.rpc.mockResolvedValue({ data: 4, error: null });
+    m.lease.mockResolvedValue('tok');
+    batches([4]);
     await call();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"sessions":4'));
     expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
   });
 
+  it('marks the day done for 26 hours only when a fresh check finds nothing due', async () => {
+    m.lease.mockResolvedValue('tok');
+    batches([12]);
+    await call();
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      93600,
+    );
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+    expect(m.set).toHaveBeenCalledWith('retention-purge-ok', expect.any(Number));
+  });
+
+  it('does not mark the day done after a short batch while due work remains (skip-locked rows)', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.due = true;
+    batches([0]);
+    await call();
+    expect(m.publish).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+  });
+
+  it('keeps purging past a full batch of 100, and stops at the first short one', async () => {
+    m.lease.mockResolvedValue('tok');
+    batches([100, 100, 37]);
+    expect((await (await call()).json()).purged).toBe(237);
+    expect(purges()).toHaveLength(3);
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      93600,
+    );
+  });
+
+  it('gives the lease back after the call cap, so the next minute carries on', async () => {
+    m.lease.mockResolvedValue('tok');
+    batches(Array(80).fill(100));
+    expect((await (await call()).json()).purged).toBe(5000);
+    expect(purges()).toHaveLength(50);
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+    expect(m.publish).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+  });
+
+  it('starts no purge call past the time reserve, and gives the lease back', async () => {
+    m.lease.mockResolvedValue('tok');
+    let now = Date.parse('2026-12-08T03:00:00Z');
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    m.rpc.mockImplementation(async (name: string) => {
+      if (name !== 'purge_expired_sessions') return { data: 0, error: null };
+      now += 100_000; // each full batch takes 100 seconds
+      return { data: 100, error: null };
+    });
+    await call();
+    expect(purges()).toHaveLength(2);
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+  });
+
+  it.each([
+    ['an error on the first call', ['error'] as const],
+    ['an error after a full batch', [100, 'error'] as const],
+    ['a thrown transport error', [100, new Error('fetch failed')] as const],
+  ])('cools down for five minutes after %s, never 26 hours', async (_name, sizes) => {
+    m.lease.mockResolvedValue('tok');
+    batches([...sizes]);
+    const body = await (await call()).json();
+    expect(body.purged).toBeNull();
+    expect(m.publish).toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      'retention-purge-cooldown',
+      300,
+    );
+    expect(m.publish).not.toHaveBeenCalledWith(
+      'retention-purge-running',
+      'tok',
+      expect.stringMatching(doneKey),
+      expect.anything(),
+    );
+    // The lease is kept (owner-checked) for the cooldown, not released into a second purge.
+    expect(m.renew).toHaveBeenCalledWith('retention-purge-running', 'tok', 300);
+    expect(m.releaseLease).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+  });
+
+  it('purges nothing and writes nothing when the lease is lost mid-run', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.renew.mockResolvedValue(false);
+    await call();
+    expect(purges()).toHaveLength(0);
+    expect(m.publish).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).not.toHaveBeenCalled();
+  });
+
+  it('writes no success marker when the atomic publish finds the lease gone', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.publish.mockResolvedValue(false);
+    batches([12]);
+    await call();
+    expect(purges()).toHaveLength(1);
+    expect(m.set).not.toHaveBeenCalled();
+  });
+
+  it('checks the day marker and cooldown again once it holds the lease', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.held.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await call();
+    expect(purges()).toHaveLength(0);
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+  });
+
+  it('stops without a backlog check or any marker when another purge holds the database lock', async () => {
+    m.lease.mockResolvedValue('tok');
+    m.rpc.mockImplementation(async (name: string) => ({
+      data: name === 'purge_expired_sessions' ? null : false,
+      error: null,
+    }));
+    await call();
+    expect(m.rpc).not.toHaveBeenCalledWith('purge_backlog_exists', expect.anything());
+    expect(m.publish).not.toHaveBeenCalled();
+    expect(m.set).not.toHaveBeenCalled();
+    expect(m.releaseLease).toHaveBeenCalledWith('retention-purge-running', 'tok');
+  });
+
   it('alerts when the purge fails and has not succeeded for 3 days', async () => {
-    m.claim.mockResolvedValue(true);
+    m.lease.mockResolvedValue('tok');
     m.rpc.mockImplementation(async (name: string) =>
       name === 'purge_expired_sessions'
         ? { data: null, error: { message: 'boom' } }
@@ -94,7 +259,7 @@ describe('cron retention purge claim', () => {
 
 describe('cron request-alert sweep', () => {
   it('re-queues unalerted callback requests when email is configured', async () => {
-    m.claim.mockResolvedValue(false);
+    m.lease.mockResolvedValue(null);
     m.email = true;
     m.rpc.mockImplementation(async (name: string) => ({
       data: name === 'queue_request_alerts' ? 2 : 0,
@@ -104,7 +269,7 @@ describe('cron request-alert sweep', () => {
   });
 
   it('does not sweep with email off: the job could send nothing and would loop', async () => {
-    m.claim.mockResolvedValue(false);
+    m.lease.mockResolvedValue(null);
     await call();
     expect(m.rpc).not.toHaveBeenCalledWith('queue_request_alerts');
   });

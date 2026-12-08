@@ -52,6 +52,9 @@ const FORBIDDEN_NAMES = [
   'SEARCH_FALLBACK_API_KEY',
   'UPSTASH_REDIS_REST_URL',
   'STAFF_EMAILS',
+  // Never read by the code, but a NEXT_PUBLIC_ name is inlined into the browser bundle by
+  // Next.js, so a secret key saved under it would ship to every visitor.
+  'NEXT_PUBLIC_SUPABASE_SECRET_KEY',
 ];
 
 /** Values, when this environment actually holds them. Values under 8 characters are skipped (too likely to match by chance). */

@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   website: null as string | null,
   screenCookie: undefined as string | undefined,
   answersCookie: undefined as string | undefined,
+  nullChecks: [] as string[],
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -89,7 +90,12 @@ vi.mock('@/lib/db/service', () => ({
         q.limit = async (count: number) => ({ data: bookings.slice(0, count), error: null });
       }
       q.maybeSingle = async () => ({ data, error: null });
-      q.is = async () => ({ error: null });
+      q.is = (column: string, value: unknown) => {
+        if (value === null) state.nullChecks.push(`${table}.${column}`);
+        return q;
+      };
+      q.then = (resolve: (value: unknown) => void) =>
+        resolve({ data: null, error: null, count: 0 });
       q.update = () => q;
       // card_leads delete (the share form's leads): nothing to remove here.
       q.delete = () => ({
@@ -422,6 +428,17 @@ describe('email me this page', () => {
     expect((await send()).status).toBe(code);
     expect(state.sendEmail).toHaveBeenCalledTimes(code === 200 ? 1 : 0);
   });
+  it('writes nothing back onto a session whose removal began while the email was sending', async () => {
+    set('ready');
+    state.nullChecks = [];
+    await email(
+      post('/x', { email: 'tom@example.com', linkedin: 'https://www.linkedin.com/in/tom' }),
+      params,
+    );
+    const guarded = state.nullChecks.filter((c) => c === 'sessions.erasure_requested_at');
+    // Both post-send updates (email and LinkedIn) carry the guard.
+    expect(guarded).toHaveLength(2);
+  });
 });
 
 describe('remove my details', () => {
@@ -535,7 +552,16 @@ it('returns portfolio status for a bound Phone Card while the rep adds details',
 it('closes the landing and public routes as soon as the prospect details are hidden', async () => {
   state.card = { ...baseCard, prospect_details_removed: true };
   state.session = baseSession;
-  expect(await resolveCode(CODE, null)).toEqual({ audience: 'removed' });
+  // A stranger with the code cannot tell a removal from a dead card; only the owner is told.
+  expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+  expect(await resolveCode(CODE, '99999999-9999-4999-8999-999999999999')).toEqual({
+    audience: 'missing',
+  });
+  expect(await resolveCode(CODE, baseCard.user_id)).toEqual({ audience: 'removed' });
+  state.card = baseCard;
+  state.session = { ...baseSession, erasure_requested_at: '2026-12-08T10:00:00Z' };
+  expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+  state.card = { ...baseCard, prospect_details_removed: true };
   expect(await pageGate(CODE)).toEqual({ kind: 'missing' });
   expect((await status(new Request('https://app.example'), params)).status).toBe(404);
   expect((await contact(new Request('https://app.example'), params)).status).toBe(404);

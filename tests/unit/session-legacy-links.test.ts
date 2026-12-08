@@ -16,6 +16,7 @@ vi.mock('@/lib/db/service', () => ({
         select: () => q,
         eq: (column: string, value: unknown) => (mocks.owner.push([table, column, value]), q),
         in: () => q,
+        is: () => q,
         limit: async () => ({ data: [], error: null }),
         maybeSingle: async () => ({ data: mocks.row, error: null }),
       };

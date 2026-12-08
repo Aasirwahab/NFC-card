@@ -1,5 +1,9 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { serverEnvSchema } from '@/lib/env.schema';
+import { productionModelIssues, serverEnvSchema } from '@/lib/env.schema';
 
 /** The smallest environment that should boot. */
 const valid = {
@@ -36,7 +40,14 @@ describe('server environment (§22.3)', () => {
   });
 
   it('requires Upstash in production only, so limits cannot be silently off', () => {
-    const prod = { ...valid, VERCEL_ENV: 'production' };
+    const prod = {
+      ...valid,
+      VERCEL_ENV: 'production',
+      MODEL_PROVIDER: 'openrouter',
+      MODEL_PITCH: 'anthropic/claude-x',
+      MODEL_CHAT: 'anthropic/claude-x',
+      MODEL_API_KEY: 'key',
+    };
     const result = serverEnvSchema.safeParse(prod);
     expect(result.success).toBe(false);
     expect(result.error?.issues.map((i) => i.path[0])).toEqual([
@@ -52,6 +63,48 @@ describe('server environment (§22.3)', () => {
     ).toBe(true);
     expect(serverEnvSchema.safeParse({ ...valid, VERCEL_ENV: 'preview' }).success).toBe(true);
     expect(serverEnvSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it('refuses mock models and non-ZDR routing in a production build only', () => {
+    const prod = {
+      VERCEL_ENV: 'production',
+      MODEL_PITCH: 'mock',
+      MODEL_CHAT: 'mock',
+      MODEL_RESEARCH: 'mock',
+    };
+    expect(productionModelIssues(prod).map((i) => i.split(':')[0])).toEqual([
+      'MODEL_PITCH',
+      'MODEL_CHAT',
+      'MODEL_RESEARCH',
+      'MODEL_PROVIDER',
+    ]);
+    // Unset pitch and chat models default to the mock.
+    expect(
+      productionModelIssues({ VERCEL_ENV: 'production', MODEL_PROVIDER: 'openrouter' }),
+    ).toHaveLength(2);
+    const real = {
+      VERCEL_ENV: 'production',
+      MODEL_PITCH: 'anthropic/claude-x',
+      MODEL_CHAT: 'anthropic/claude-x',
+    };
+    expect(productionModelIssues({ ...real, MODEL_PROVIDER: 'gateway' })).toHaveLength(1);
+    expect(productionModelIssues({ ...real, MODEL_PROVIDER: 'openrouter' })).toEqual([]);
+    // Local, test and preview keep the offline mock.
+    expect(productionModelIssues({ ...prod, VERCEL_ENV: 'preview' })).toEqual([]);
+    expect(productionModelIssues({ ...prod, VERCEL_ENV: undefined })).toEqual([]);
+  });
+
+  it('still boots a misconfigured production at runtime, so health and removal keep answering', () => {
+    expect(
+      serverEnvSchema.safeParse({
+        ...valid,
+        VERCEL_ENV: 'production',
+        UPSTASH_REDIS_REST_URL: 'https://redis.example.com',
+        UPSTASH_REDIS_REST_TOKEN: 'token',
+        MODEL_PITCH: 'mock',
+        MODEL_CHAT: 'mock',
+      }).success,
+    ).toBe(true);
   });
 
   it('refuses a Resend key with no sender, rather than failing on the first alert', () => {
@@ -95,4 +148,45 @@ describe('server environment (§22.3)', () => {
     expect(serverEnvSchema.parse({ ...valid, CHAT_ENABLED: 'false' }).CHAT_ENABLED).toBe(false);
     expect(serverEnvSchema.safeParse({ ...valid, CHAT_ENABLED: 'yes' }).success).toBe(false);
   });
+});
+
+describe('build gate (scripts/check-env.ts)', () => {
+  // Runs the real prebuild script in an empty folder, so it loads no local env file.
+  const build = (extra: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'check-env-'));
+    try {
+      return spawnSync(
+        join(process.cwd(), 'node_modules', '.bin', 'tsx'),
+        [join(process.cwd(), 'scripts', 'check-env.ts')],
+        {
+          cwd: dir,
+          env: { NODE_ENV: 'production', PATH: process.env.PATH, ...valid, ...extra },
+          encoding: 'utf8',
+        },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const prod = {
+    VERCEL_ENV: 'production',
+    UPSTASH_REDIS_REST_URL: 'https://redis.example.com',
+    UPSTASH_REDIS_REST_TOKEN: 'token',
+  };
+
+  it('fails a production build on the mock models, and passes a real one', () => {
+    const mocked = build(prod);
+    expect(mocked.status).toBe(1);
+    expect(mocked.stderr).toContain('MODEL_PITCH');
+    expect(
+      build({
+        ...prod,
+        MODEL_PROVIDER: 'openrouter',
+        MODEL_API_KEY: 'key',
+        MODEL_PITCH: 'anthropic/claude-x',
+        MODEL_CHAT: 'anthropic/claude-x',
+      }).status,
+    ).toBe(0);
+    expect(build({}).status).toBe(0);
+  }, 30_000);
 });

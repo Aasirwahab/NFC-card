@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
+import { liveRepSession } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
 import { kickWorkers } from '@/lib/jobs/kick';
 
@@ -29,6 +30,11 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
   // No pitch model in production: the enrich handler is not registered, so a queued job
   // would never run and the page would wait on it for good. Same guard as the save route.
   if (enrichmentDisabled()) return fail('enrichment_disabled', 409);
+
+  // A session pending removal (or voided, or not this rep's) spends no budget.
+  const live = await liveRepSession(rep.userId, id);
+  if (!live) return fail('session_not_found', 404);
+  if (!live.details_completed_at) return fail('details_missing', 409);
 
   const over = await spendDailyBudget(rep.userId, 'enrichment');
   if (over) return over;

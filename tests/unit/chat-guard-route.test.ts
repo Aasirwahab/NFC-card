@@ -99,7 +99,13 @@ beforeEach(() => {
           : { data: mocks.history, error: null },
     };
   });
-  mocks.rpc.mockImplementation(async (name: string) => {
+  mocks.rpc.mockImplementation(async (name: string, args?: Record<string, string>) => {
+    if (name === 'record_chat_unanswered')
+      return mocks.insert({
+        session_id: args?.p_session_id,
+        user_id: userId,
+        question: args?.p_question,
+      });
     if (name === 'claim_chat_response') return { data: mocks.used, error: null };
     if (name === 'enrichment_snapshot')
       return {

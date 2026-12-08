@@ -260,7 +260,7 @@ it('removes the leads a browser left through the card form when it holds no sess
   state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
   state.jar.prospect_answers = TOKEN;
   state.deletedLeads = [{ id: 'l1' }];
-  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'lead' }]);
   expect(state.leadFilters).toEqual([
     ['card_id', 'c1'],
     ['visitor_token_hash', hash],

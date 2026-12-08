@@ -45,6 +45,7 @@ import { productionEventDigestDeps } from '@/lib/notify/digest-deps';
 import { listFollowups, listSessions } from '@/lib/db/rep';
 import { listUpcomingBookings } from '@/lib/db/bookings';
 import { listProspectRequests } from '@/lib/db/requests';
+import { previewForRep } from '@/lib/db/landing';
 
 const pending = { status: 'active', user_id: 'u1', erasure_requested_at: '2026-12-08T10:00:00Z' };
 const hides = (table: string, column: string) =>
@@ -84,6 +85,7 @@ it('leaves pending sessions out of the digest and every rep list', async () => {
     [() => listProspectRequests('u1'), 'sessions', 'erasure_requested_at'],
     [() => listFollowups('u1'), 'followup_drafts', 'sessions.erasure_requested_at'],
     [() => listUpcomingBookings('u1'), 'bookings', 'sessions.erasure_requested_at'],
+    [() => previewForRep('u1', 's1'), 'sessions', 'erasure_requested_at'],
   ];
   for (const [read, table, column] of reads) {
     state.calls = [];

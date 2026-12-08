@@ -370,10 +370,10 @@ export async function POST(request: Request) {
   }
 
   if (!modelFailed && (checked.outcome === 'unknown' || checked.outcome === 'partial')) {
-    const { error } = await db.from('chat_unanswered').insert({
-      session_id: session.id,
-      user_id: session.user_id,
-      question: storedQuestion.trim().slice(0, MAX_QUESTION_CHARS),
+    // Through the RPC: it takes the session's locks and refuses one pending removal.
+    const { error } = await db.rpc('record_chat_unanswered', {
+      p_session_id: session.id,
+      p_question: storedQuestion.trim().slice(0, MAX_QUESTION_CHARS),
     });
     if (error) {
       console.error(JSON.stringify({ event: 'chat_unanswered_failed', sessionId: session.id }));

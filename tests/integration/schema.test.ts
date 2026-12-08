@@ -941,7 +941,7 @@ describe('record_booking (§19.1)', () => {
     expect(await events(sessionId)).toEqual(['booking_created']);
   });
 
-  it('holds a transaction lock keyed by booking UID', async () => {
+  it('holds the transaction-scoped bookings lock', async () => {
     const sessionId = await session();
     const uid = `bk_${crypto.randomUUID()}`;
     await db.transaction(async (tx) => {
@@ -952,8 +952,7 @@ describe('record_booking (§19.1)', () => {
       const { rows } = await tx.query(
         `select granted from pg_locks
           where locktype = 'advisory' and pid = pg_backend_pid() and objsubid = 1
-            and (classid::bigint << 32 | objid::bigint) = hashtextextended('booking:' || $1, 0)`,
-        [uid],
+            and (classid::bigint << 32 | objid::bigint) = hashtextextended('bookings', 0)`,
       );
       expect(rows).toEqual([{ granted: true }]);
     });

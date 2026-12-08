@@ -157,6 +157,28 @@ export async function getSessionForRep(
   return readOne('rep session read', result);
 }
 
+/**
+ * The rep's own live session, or null when it is not theirs, voided, or pending the
+ * prospect's removal. Paid routes check this before spending the daily budget; the RPC that
+ * follows refuses the same sessions again under the row lock.
+ */
+export async function liveRepSession(
+  userId: string,
+  sessionId: string,
+): Promise<Pick<Row<'sessions'>, 'id' | 'details_completed_at'> | null> {
+  return readOne(
+    'live session read',
+    await serviceClient()
+      .from('sessions')
+      .select('id, details_completed_at')
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .maybeSingle(),
+  );
+}
+
 export async function getProfile(userId: string): Promise<Row<'profiles'> | null> {
   const result = await serviceClient().from('profiles').select('*').eq('id', userId).maybeSingle();
   return readOne('rep profile read', result);

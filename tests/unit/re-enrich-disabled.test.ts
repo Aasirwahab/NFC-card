@@ -7,6 +7,9 @@ vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ rpc: m.rpc }) }));
 vi.mock('@/lib/security/budget', () => ({ spendDailyBudget: m.budget }));
+vi.mock('@/lib/db/rep', () => ({
+  liveRepSession: async () => ({ id: ID, details_completed_at: '2026-12-08T10:00:00Z' }),
+}));
 vi.mock('@/lib/jobs/kick', () => ({ kickWorkers: async () => undefined }));
 vi.mock('next/server', async (orig) => ({
   ...(await orig<typeof import('next/server')>()),

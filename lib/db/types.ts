@@ -14,6 +14,7 @@ export type Database = {
     Tables: {
       bookings: {
         Row: {
+          rescheduled_from_uid: string | null;
           id: string;
           session_id: string | null;
           provider: string;
@@ -25,6 +26,7 @@ export type Database = {
           created_at: string;
         };
         Insert: {
+          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -36,6 +38,7 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          rescheduled_from_uid?: string | null;
           id?: string;
           session_id?: string | null;
           provider?: string;
@@ -1425,9 +1428,13 @@ export type Database = {
         Args: { p_removal_id: string; p_user_id: string };
         Returns: boolean;
       };
-      purge_expired_sessions: {
+      purge_backlog_exists: {
         Args: { p_months: number; p_now?: string };
-        Returns: number;
+        Returns: boolean;
+      };
+      purge_expired_sessions: {
+        Args: { p_months: number; p_now?: string; p_limit?: number };
+        Returns: number | null;
       };
       pick_event: {
         Args: { p_user_id: string };
@@ -1578,6 +1585,14 @@ export type Database = {
           p_source_topics?: string[];
         };
         Returns: undefined;
+      };
+      record_chat_unanswered: {
+        Args: { p_session_id: string; p_question: string };
+        Returns: boolean;
+      };
+      dismiss_chat_question: {
+        Args: { p_id: number; p_user_id: string };
+        Returns: boolean;
       };
       answer_chat_question: {
         Args: {

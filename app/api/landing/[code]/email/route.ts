@@ -137,21 +137,25 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     return fail('email_unavailable', 503);
   }
 
-  // Only after a successful send. The rep gets the address only if they had none.
+  // Only after a successful send. The rep gets the address only if they had none, and
+  // never once the prospect has asked for removal: the send can outlast the check above.
+  // The event row carries no personal data and is erased with the session.
   const theirLinkedIn = parsed.data.linkedin ? profileUrl(parsed.data.linkedin) : null;
   await Promise.all([
     db
       .from('sessions')
       .update({ prospect_email: parsed.data.email })
       .eq('id', session.id)
-      .is('prospect_email', null),
+      .is('prospect_email', null)
+      .is('erasure_requested_at', null),
     ...(theirLinkedIn
       ? [
           db
             .from('sessions')
             .update({ linkedin_url: theirLinkedIn })
             .eq('id', session.id)
-            .is('linkedin_url', null),
+            .is('linkedin_url', null)
+            .is('erasure_requested_at', null),
         ]
       : []),
     db.from('session_events').insert({ session_id: session.id, type: 'page_emailed' }),

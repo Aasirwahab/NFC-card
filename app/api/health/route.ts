@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { alert } from '@/lib/alert';
 import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
+import { NOT_CANCELLED_FILTER } from '@/lib/jobs/cancel-reasons';
 import { handlers } from '@/lib/jobs/handlers';
 import { claimOnce, pingRedis } from '@/lib/security/once';
 
@@ -19,7 +20,8 @@ import { claimOnce, pingRedis } from '@/lib/security/once';
  * `deadJobs: 'degraded'` (still 200, alerted once per job); only an unreachable database
  * or a stalled queue is 503. `checks.redis` is a real ping with a 1s deadline.
  * `checks.enrichment` is degraded (still 200) when pitches are switched off, so a deploy
- * with no pitch model is visible to monitoring.
+ * with no pitch model is visible to monitoring; `checks.models` likewise when MODEL_PITCH,
+ * MODEL_CHAT, MODEL_RESEARCH or SEARCH_PROVIDER is the offline mock.
  */
 export const dynamic = 'force-dynamic';
 
@@ -58,6 +60,8 @@ export async function GET() {
         .from('jobs')
         .select('id', { count: 'exact' })
         .eq('status', 'dead')
+        // A job cancelled on purpose (a removal, a void, a release, the budget) is not a failure.
+        .or(NOT_CANCELLED_FILTER)
         .in('type', types)
         .gte('updated_at', new Date(Date.now() - DEAD_JOB_WINDOW_HOURS * 3_600_000).toISOString()),
     ]);
@@ -103,6 +107,18 @@ export async function GET() {
   // No enrich handler means no pitch is ever written (production on the mock model): the
   // app still works, with the template pitch, but that is a degraded product.
   checks.enrichment = 'enrich' in handlers ? 'ok' : 'degraded';
+
+  // A mock model or search writes canned text: fine locally, never for real prospects. The
+  // production build refuses mock models (scripts/check-env.ts); this makes any deploy that
+  // still runs on one visible without taking the app down.
+  const mocked = [
+    ...(['MODEL_PITCH', 'MODEL_CHAT', 'MODEL_RESEARCH'] as const).filter(
+      (key) => env[key] === 'mock',
+    ),
+    ...(env.SEARCH_PROVIDER === 'mock' ? ['SEARCH_PROVIDER'] : []),
+  ];
+  checks.models = mocked.length > 0 ? 'degraded' : 'ok';
+  if (mocked.length > 0) reasons.push(`mock in use: ${mocked.join(', ')}`);
 
   // Chat on, but answered by the mock model: visitors would get canned replies.
   checks.chat = env.CHAT_ENABLED && env.MODEL_CHAT === 'mock' ? 'degraded' : 'ok';

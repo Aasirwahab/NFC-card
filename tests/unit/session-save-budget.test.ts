@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   kick: vi.fn(),
   disabled: false,
+  session: { id: '11111111-1111-4111-8111-111111111111' } as { id: string } | null,
+  nullChecks: [] as [string, unknown][],
 }));
 vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => mocks.disabled }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
@@ -18,7 +20,9 @@ vi.mock('@/lib/db/service', () => ({
         select: () => q,
         eq: () => q,
         in: () => q,
+        is: (column: string, value: unknown) => (mocks.nullChecks.push([column, value]), q),
         limit: async () => ({ data: mocks.jobs, error: null }),
+        maybeSingle: async () => ({ data: mocks.session, error: null }),
       };
       return q;
     },
@@ -60,11 +64,21 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.jobs = [];
   mocks.disabled = false;
+  mocks.session = { id: ID };
+  mocks.nullChecks = [];
   mocks.rpc.mockResolvedValue({ data: { id: ID }, error: null });
   mocks.limit.mockResolvedValue({ allowed: true, degraded: false, remaining: 5, retryAfter: 0 });
 });
 
 describe('PATCH /api/sessions/[id] enrichment budget', () => {
+  it('spends no budget on a session pending removal (or not live, or not the rep’s)', async () => {
+    mocks.session = null;
+    expect((await save()).status).toBe(404);
+    expect(mocks.nullChecks).toContainEqual(['erasure_requested_at', null]);
+    expect(mocks.limit).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it('saves the 61st lead but queues no enrich job when over budget', async () => {
     mocks.limit.mockResolvedValue({
       allowed: false,

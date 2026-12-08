@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   dead: 0,
   alert: vi.fn(),
   types: null as string[] | null,
+  orFilter: null as string | null,
   deadIds: [] as string[],
   claim: vi.fn(),
   ping: vi.fn(),
@@ -40,6 +41,10 @@ vi.mock('@/lib/db/service', () => ({
         return chain;
       };
       chain.eq = () => chain;
+      chain.or = (filter: string) => {
+        state.orFilter = filter;
+        return chain;
+      };
       chain.gte = () => {
         state.queries += 1;
         return Promise.resolve(
@@ -86,6 +91,15 @@ describe('GET /api/health (T-020)', () => {
     state.deadIds = [];
     state.claim.mockReset().mockResolvedValue(true);
     state.ping.mockReset().mockResolvedValue({ status: 'ok' });
+  });
+
+  it('leaves out jobs cancelled on purpose, but keeps a null last_error', async () => {
+    state.dead = 0;
+    state.orFilter = null;
+    await GET();
+    expect(state.orFilter).toBe(
+      'last_error.is.null,last_error.not.in.(removal_requested,session_voided,card_released,daily_budget)',
+    );
   });
 
   it('is ok with a fresh queue', async () => {

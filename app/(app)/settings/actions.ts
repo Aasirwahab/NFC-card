@@ -247,14 +247,12 @@ export async function dismissUnansweredAction(
   const id = unansweredId.safeParse(formData.get('unanswered_id'));
   if (!id.success) return { error: 'Invalid question.' };
 
-  const { data, error } = await serviceClient()
-    .from('chat_unanswered')
-    .update({ resolved_at: new Date().toISOString() })
-    .eq('id', id.data)
-    .eq('user_id', rep.userId)
-    .is('resolved_at', null)
-    .select('id');
-  if (error || !data?.length) return { error: 'Could not dismiss that question. Try refreshing.' };
+  // Locks the parent session and refuses one that is pending removal or gone.
+  const { data, error } = await serviceClient().rpc('dismiss_chat_question', {
+    p_id: id.data,
+    p_user_id: rep.userId,
+  });
+  if (error || !data) return { error: 'Could not dismiss that question. Try refreshing.' };
 
   revalidatePath('/settings');
   return { saved: true };

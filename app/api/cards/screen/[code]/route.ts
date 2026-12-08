@@ -46,7 +46,10 @@ export const DELETE = withRep(
     const code = normaliseCode((await context.params).code);
     if (!isValidCode(code)) return fail('invalid_request', 400);
 
-    // Only an unassigned card is voided; `closed: false` tells the app a scan won the race.
+    // A direct write is safe here: it touches one card that is still `available`, which has no
+    // session or prospect data, takes only that row's lock and waits for nothing else, so it
+    // cannot join a cycle with the advisory-lock paths (registration flips the status under the
+    // same row lock). Only an unassigned card is voided; `closed: false` tells the app a scan won the race.
     const { data, error } = await serviceClient()
       .from('cards')
       .update({ status: 'voided' })

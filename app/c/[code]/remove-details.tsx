@@ -1,8 +1,62 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { apiSend } from '@/lib/http/client';
+import styles from '@/app/ui-slice.module.css';
+import { RemovedCard } from './removed-card';
+
+export type RemovalScope = 'session' | 'pending' | 'request' | 'lead';
+type Step =
+  | 'idle'
+  | 'confirm'
+  | 'busy'
+  | 'done'
+  | 'pending'
+  | 'request_done'
+  | 'lead_done'
+  | 'unproven'
+  | 'error';
+
+/**
+ * What the page shows after a removal. The prospect's page (session, pending) is covered by
+ * a modal confirmation: it still holds their name and pitch, and a reload is the ordinary
+ * not-found, because the server tells nobody but the rep that a removal happened
+ * (lib/db/landing.ts). A withdrawn request refreshes the page, which stays. The visitor's
+ * own shared details on the rep's portfolio (lead) get a line of text: the page stays.
+ */
+export function afterRemoval(
+  removed: boolean | undefined,
+  scope: RemovalScope | undefined,
+): { step: Step; refresh: boolean } {
+  if (!removed) return { step: 'unproven', refresh: false };
+  if (scope === 'request') return { step: 'request_done', refresh: true };
+  if (scope === 'lead') return { step: 'lead_done', refresh: false };
+  return { step: scope === 'pending' ? 'pending' : 'done', refresh: false };
+}
+
+/** A true modal: the page behind it is inert, and focus starts on the confirmation. */
+function RemovedModal({ note }: { note: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node || node.open) return;
+    node.showModal();
+    node.querySelector<HTMLElement>(`[id="${headingId}"]`)?.focus();
+  }, [headingId]);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby={headingId}
+      className={styles.removedModal}
+      // There is nothing to go back to: the details are gone.
+      onCancel={(event) => event.preventDefault()}
+    >
+      <RemovedCard note={note} headingId={headingId} />
+    </dialog>
+  );
+}
 
 /**
  * "Remove my details": the prospect deleting the record made about them, without
@@ -10,39 +64,40 @@ import { apiSend } from '@/lib/http/client';
  */
 export function RemoveDetails({ code }: { code: string }) {
   const router = useRouter();
-  const [step, setStep] = useState<
-    'idle' | 'confirm' | 'busy' | 'done' | 'pending' | 'request_done' | 'unproven' | 'error'
-  >('idle');
+  const [step, setStep] = useState<Step>('idle');
 
   async function remove() {
     setStep('busy');
     try {
-      const result = await apiSend<{
-        removed?: boolean;
-        scope?: 'session' | 'request' | 'pending';
-      }>(`/api/landing/${code}/remove`, 'POST', {});
-      if (!result?.removed) setStep('unproven');
-      else if (result.scope === 'request') setStep('request_done');
-      else setStep(result.scope === 'pending' ? 'pending' : 'done');
-      // The open page still holds the name and pitch; re-render it without them.
-      if (result?.removed) router.refresh();
+      const result = await apiSend<{ removed?: boolean; scope?: RemovalScope }>(
+        `/api/landing/${code}/remove`,
+        'POST',
+        {},
+      );
+      const next = afterRemoval(result?.removed, result?.scope);
+      setStep(next.step);
+      if (next.refresh) router.refresh();
     } catch {
       setStep('error');
     }
   }
 
-  if (step === 'pending') {
+  if (step === 'pending' || step === 'done') {
     return (
-      <p role="status" className="text-ink mt-4 text-[13px]">
-        Your details are hidden. They are scheduled for deletion after seven days.
-      </p>
+      <RemovedModal
+        note={
+          step === 'pending'
+            ? 'Your details are hidden. They are scheduled for deletion after seven days.'
+            : 'Done. Your details have been removed and this page no longer shows them.'
+        }
+      />
     );
   }
 
-  if (step === 'done') {
+  if (step === 'lead_done') {
     return (
       <p role="status" className="text-ink mt-4 text-[13px]">
-        Done. Your details have been removed and this page no longer shows them.
+        Done. The details you shared on this card have been removed.
       </p>
     );
   }
