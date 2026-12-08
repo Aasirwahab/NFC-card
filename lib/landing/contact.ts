@@ -43,7 +43,7 @@ export function prospectAnswerHash(
  * signed-in identity, and the card resolved for that identity. The caller decides which
  * audiences it serves.
  */
-async function cardGate(raw: string, submission: boolean) {
+async function cardGate(raw: string) {
   const code = normaliseCode(raw);
   const ip = clientIp(await headers());
   const miss = async () => {
@@ -57,8 +57,6 @@ async function cardGate(raw: string, submission: boolean) {
     checkRateLimit('prospectAnswers', `card:${code}`),
   ]);
   if (!ipLimit.allowed || !cardLimit.allowed) return fail('rate_limited', 429);
-  if (submission && !(await checkRateLimit('prospectContact', `card:${code}`)).allowed)
-    return fail('rate_limited', 429);
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
   const resolved = await resolveCode(code, rep?.userId ?? null);
@@ -67,8 +65,20 @@ async function cardGate(raw: string, submission: boolean) {
   return { code, rep, cookieStore, resolved, miss };
 }
 
-export async function prospectContactAccess(raw: string, submission: boolean) {
-  const gate = await cardGate(raw, submission);
+/**
+ * Spends the card's submission quota. Call it only once the body has passed the
+ * content-type and schema checks and the card is confirmed an unheld prospect page
+ * (prospectContactAccess): junk or invalid posts must never exhaust a card's quota and
+ * lock out the real prospect. Returns the 429 response, or null when allowed.
+ */
+export async function spendContactBucket(code: string): Promise<Response | null> {
+  return (await checkRateLimit('prospectContact', `card:${code}`)).allowed
+    ? null
+    : fail('rate_limited', 429);
+}
+
+export async function prospectContactAccess(raw: string) {
+  const gate = await cardGate(raw);
   if (gate instanceof Response) return gate;
   const { rep, cookieStore, resolved, miss } = gate;
   if (resolved.audience !== 'prospect') return miss();
@@ -89,7 +99,7 @@ export async function prospectContactAccess(raw: string, submission: boolean) {
  * `rep` is the signed-in identity, if any: the route never issues a token to one.
  */
 export async function prospectVisitAccess(raw: string) {
-  const gate = await cardGate(raw, false);
+  const gate = await cardGate(raw);
   if (gate instanceof Response) return gate;
   const { code, rep, cookieStore, resolved, miss } = gate;
   const target =

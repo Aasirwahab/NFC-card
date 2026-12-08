@@ -12,6 +12,7 @@ import {
   prospectAnswerHash,
   prospectContactAccess,
   queueContactAlert,
+  spendContactBucket,
 } from '@/lib/landing/contact';
 
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ export const POST = (request: Request, context: Context) => handle(request, cont
 export const DELETE = (request: Request, context: Context) => handle(request, context, 'cancel');
 
 async function handle(request: Request, context: Context, action: 'read' | 'write' | 'cancel') {
-  const access = await prospectContactAccess((await context.params).code, action === 'write');
+  const access = await prospectContactAccess((await context.params).code);
   if (access instanceof Response) return access;
   const { resolved, cookieStore, db } = access;
   const { session, code } = resolved;
@@ -42,6 +43,9 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
   if (action === 'write') {
     const parsed = prospectRequestSchema.safeParse(await readJson(request));
     if (!parsed.success) return fail('invalid_request', 400);
+    // Charged only now: a post that fails validation never spends the card's quota.
+    const limited = await spendContactBucket(code);
+    if (limited) return limited;
     const token = tokenHash ? null : contactToken();
     const { data: saved, error } = await db.rpc('replace_prospect_request', {
       p_session_id: session.id,

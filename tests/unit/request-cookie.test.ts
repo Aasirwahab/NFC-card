@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/landing/[code]/answers/request/route';
 
 const set = vi.hoisted(() => vi.fn());
+const spend = vi.hoisted(() => vi.fn(async () => null));
 
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/env', () => ({ env: {} }));
@@ -11,6 +12,7 @@ vi.mock('@/lib/landing/contact', () => ({
   noStore: {},
   prospectAnswerHash: () => null,
   queueContactAlert: async () => undefined,
+  spendContactBucket: spend,
   prospectContactAccess: async () => ({
     resolved: { session: { id: 's1', user_id: 'u1' }, code: 'ABCDEFGH', screenQr: false },
     cookieStore: { get: () => undefined, set },
@@ -23,7 +25,10 @@ vi.mock('@/lib/landing/contact', () => ({
   }),
 }));
 
-beforeEach(() => set.mockReset());
+beforeEach(() => {
+  set.mockReset();
+  spend.mockClear();
+});
 
 it('scopes the requester cookie to the card path so /remove receives it too', async () => {
   const res = await POST(
@@ -45,4 +50,30 @@ it('scopes the requester cookie to the card path so /remove receives it too', as
     expect.any(String),
     expect.objectContaining({ path: '/api/landing/ABCDEFGH', httpOnly: true }),
   );
+});
+
+const post = (body: unknown, contentType = 'application/json') =>
+  POST(
+    new Request('https://x/api/landing/ABCDEFGH/answers/request', {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: JSON.stringify(body),
+    }),
+    { params: Promise.resolve({ code: 'ABCDEFGH' }) },
+  );
+
+it('does not spend the card quota on a post that fails validation', async () => {
+  expect((await post({ kind: 'nonsense' })).status).toBe(400);
+  expect((await post({}, 'text/plain')).status).toBe(400);
+  expect(spend).not.toHaveBeenCalled();
+});
+
+it('spends it for a valid post, and answers 429 when the quota is gone', async () => {
+  const valid = { kind: 'details', channel: 'text', contact: '07712345678', consent: true };
+  expect((await post(valid)).status).toBe(200);
+  expect(spend).toHaveBeenCalledWith('ABCDEFGH');
+  spend.mockResolvedValueOnce(
+    new Response(JSON.stringify({ error: 'rate_limited' }), { status: 429 }) as never,
+  );
+  expect((await post(valid)).status).toBe(429);
 });

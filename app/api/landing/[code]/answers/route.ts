@@ -7,6 +7,7 @@ import {
   noStore,
   prospectAnswerHash,
   prospectContactAccess,
+  spendContactBucket,
   queueContactAlert,
 } from '@/lib/landing/contact';
 
@@ -19,7 +20,7 @@ export const POST = (request: Request, context: Context) => answers(request, con
 
 /** Only the original browser may update its submission. */
 async function answers(request: Request, context: Context, write: boolean) {
-  const access = await prospectContactAccess((await context.params).code, write);
+  const access = await prospectContactAccess((await context.params).code);
   if (access instanceof Response) return access;
   const { resolved, cookieStore, db } = access;
   const { session, rep, code } = resolved;
@@ -48,6 +49,10 @@ async function answers(request: Request, context: Context, write: boolean) {
   const first = rep.fullName.trim().split(/\s+/)[0] || rep.fullName;
   const validated = validateContactFormAnswers(rep.contactForm, parsed.data.answers, first);
   if (!validated.success) return fail('invalid_request', 400);
+
+  // Charged only now: a post that fails validation never spends the card's quota.
+  const limited = await spendContactBucket(code);
+  if (limited) return limited;
 
   const contact = normaliseProspectContact(parsed.data.contact)!;
   const token = owner || resolved.screenQr ? null : contactToken();
