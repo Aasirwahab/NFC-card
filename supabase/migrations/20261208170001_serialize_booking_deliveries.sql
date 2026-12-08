@@ -14,14 +14,17 @@ security definer
 set search_path = public, pg_temp
 as $fn$
 declare
-  v_session    uuid;
-  v_old_status text;
-  v_linked     uuid;
+  v_session         uuid;
+  v_old_status      text;
+  v_linked          uuid;
+  v_missing_session boolean;
 begin
   -- An unseen UID has no booking row to lock yet.
   perform pg_advisory_xact_lock(hashtextextended('booking:' || p_uid, 0));
 
   select id into v_session from public.sessions where id = p_session_id for share;
+  -- A late delivery can arrive after the session and its bookings were deleted.
+  v_missing_session := p_session_id is not null and v_session is null;
 
   -- A cancellation may omit the session metadata. Lock its stored session
   -- before the booking row, in the same order as delete_session.
@@ -40,12 +43,17 @@ begin
   insert into public.bookings
     (session_id, provider, provider_event_id, prospect_email, prospect_name, starts_at, status)
   values
-    (v_session, 'cal.com', p_uid, p_email, p_name, p_starts_at, p_status)
+    (v_session, 'cal.com', p_uid,
+     case when not v_missing_session then p_email end,
+     case when not v_missing_session then p_name end,
+     p_starts_at, p_status)
   on conflict (provider, provider_event_id) do update
      set status         = excluded.status,
          starts_at      = coalesce(excluded.starts_at, bookings.starts_at),
-         prospect_email = coalesce(excluded.prospect_email, bookings.prospect_email),
-         prospect_name  = coalesce(excluded.prospect_name, bookings.prospect_name),
+         prospect_email = case when v_missing_session and bookings.session_id is null then null
+                               else coalesce(excluded.prospect_email, bookings.prospect_email) end,
+         prospect_name  = case when v_missing_session and bookings.session_id is null then null
+                               else coalesce(excluded.prospect_name, bookings.prospect_name) end,
          session_id     = coalesce(bookings.session_id, excluded.session_id);
 
   -- The booking this one replaces keeps its row, marked rescheduled.
@@ -117,6 +125,7 @@ begin
          )
        order by s.id
        for update of s skip locked
+       limit 500
     ) candidate;
 
   -- A booking could have committed between the candidate snapshot and its

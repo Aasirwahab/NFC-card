@@ -43,7 +43,12 @@ begin
                                        and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
                                         then 'completed'
                                       else 'failed' end,
-         enrichment_last_error = case when p_enqueue then null else 'daily_budget' end
+         enrichment_last_error = case when p_enqueue then null
+                                      when s.enrichment_status = 'completed'
+                                       and s.prospect_name    is not distinct from nullif(p_details->>'prospect_name', '')
+                                       and s.prospect_company is not distinct from nullif(p_details->>'prospect_company', '')
+                                        then s.enrichment_last_error
+                                      else 'daily_budget' end
    where s.id = p_session_id
      and s.user_id = p_user_id
      and s.status = 'active'
@@ -172,16 +177,24 @@ language sql
 set search_path = public, pg_temp
 as $fn$
   with candidates as materialized (
-    select id, type, session_id
+    select id, type, session_id, run_after, payload, steps
       from public.jobs
      where status = 'queued'
        and run_after <= now()
        and (p_types is null or type = any(p_types))
      order by run_after
      for update skip locked
-     limit p_limit
+     -- Leave room for candidates whose sessions are busy.
+     limit p_limit::bigint * 5
   ), ready as materialized (
-    select c.id, s.details_revision, s.enrichment_last_error = 'daily_budget' as budget_denied
+    select c.id, s.details_revision,
+           coalesce(s.enrichment_last_error = 'daily_budget', false) as budget_denied,
+           -- Pre-migration jobs may have a snapshot but no revision in their payload.
+           case when s.details_revision is not null
+                 and s.enrichment_last_error is distinct from 'daily_budget'
+             then coalesce((c.payload->>'details_revision')::int,
+                           (c.steps #>> '{snapshot,session,details_revision}')::int)
+           end as job_revision
       from candidates c
       left join lateral (
         select details_revision, enrichment_last_error from public.sessions
@@ -189,22 +202,28 @@ as $fn$
          for no key update skip locked
       ) s on true
      where c.type <> 'enrich' or c.session_id is null or s.details_revision is not null
+     order by c.run_after
+     limit p_limit
   ), transitioned as (
     -- A budget refusal from before this migration could leave a queued job.
     update public.jobs j
        set status     = case when r.budget_denied then 'dead' else 'running' end,
            locked_at  = case when r.budget_denied then null else now() end,
            locked_by  = case when r.budget_denied then null else p_worker end,
-           attempts   = case when r.budget_denied then j.attempts else j.attempts + 1 end,
+           attempts   = case when r.budget_denied then j.attempts
+                             when r.job_revision < r.details_revision then 1
+                             else j.attempts + 1 end,
            updated_at = now(),
-           last_error = case when r.budget_denied then 'daily_budget' else j.last_error end,
-           -- Pre-migration jobs may have a snapshot but no revision in their payload.
+           last_error = case when r.budget_denied then 'daily_budget'
+                             when r.job_revision < r.details_revision then null
+                             else j.last_error end,
+           steps      = case when not r.budget_denied and r.job_revision < r.details_revision
+                             then '{}'::jsonb else j.steps end,
            payload    = case when r.details_revision is not null
-                               and not (j.payload ? 'details_revision')
+                               and not r.budget_denied
+                               and (j.payload->>'details_revision' is null or r.job_revision < r.details_revision)
                              then j.payload || jsonb_build_object(
-                               'details_revision',
-                               coalesce((j.steps #>> '{snapshot,session,details_revision}')::int,
-                                        r.details_revision))
+                               'details_revision', greatest(r.job_revision, r.details_revision))
                              else j.payload end
       from ready r
      where j.id = r.id
@@ -304,6 +323,7 @@ begin
        set status = 'queued',
            payload = j.payload || jsonb_build_object('details_revision', v_session.details_revision),
            steps = '{}'::jsonb,
+           attempts = 0,
            run_after = now(),
            locked_at = null,
            locked_by = null,
@@ -346,8 +366,13 @@ begin
                           then j.payload || jsonb_build_object('details_revision', v_session.details_revision)
                           else j.payload end,
          steps     = case when v_budget_denied then j.steps else '{}'::jsonb end,
-         -- A stale enrichment may already have used the model. Count its claim.
-         attempts  = case when j.type = 'enrich' then j.attempts else greatest(j.attempts - 1, 0) end,
+         -- A same-revision release keeps the attempts already spent on it.
+         attempts  = case when j.type <> 'enrich' then greatest(j.attempts - 1, 0)
+                          when not v_budget_denied
+                           and coalesce((j.payload->>'details_revision')::int,
+                                        (j.steps #>> '{snapshot,session,details_revision}')::int)
+                               <> v_session.details_revision then 0
+                          else j.attempts end,
          run_after = now(),
          locked_at = null,
          locked_by = null,

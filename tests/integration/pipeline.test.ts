@@ -636,7 +636,7 @@ describe('an edit mid-run (the stale-edit race from Phase 3)', () => {
       `select status, attempts from public.jobs where session_id = $1`,
       [sessionId],
     );
-    expect(rows).toEqual([{ status: 'succeeded', attempts: 2 }]);
+    expect(rows).toEqual([{ status: 'succeeded', attempts: 1 }]);
   });
 });
 
