@@ -19,7 +19,18 @@ export type LeadState = {
   approved: boolean;
 };
 
-export function boardLeadState(session: BoardSession, reviewBeforeLive: boolean): LeadState {
+export type LeadStateSession = Pick<
+  BoardSession,
+  | 'first_viewed_at'
+  | 'details_completed_at'
+  | 'enrichment_status'
+  | 'has_rep_pitch'
+  | 'details_revision'
+  | 'pitch_approved_revision'
+  | 'bookings'
+>;
+
+export function boardLeadState(session: LeadStateSession, reviewBeforeLive: boolean): LeadState {
   return {
     viewed: Boolean(session.first_viewed_at),
     booked: session.bookings.some(
@@ -41,12 +52,24 @@ export function boardHref(eventId?: string, filter?: BoardFilter): string {
 }
 
 export function boardDate(now: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
+  return boardDateContext(now, timeZone).today;
+}
+
+export function boardDateContext(now: Date, timezone: string) {
+  const options = {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    timeZone,
-  }).format(now);
+  } as const;
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: timezone });
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    timezone = 'UTC';
+    formatter = new Intl.DateTimeFormat('en-CA', { ...options, timeZone: timezone });
+  }
+  return { today: formatter.format(now), timezone };
 }
 
 export function needsAttention(lead: LeadState): boolean {

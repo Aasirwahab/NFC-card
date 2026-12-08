@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ChevronRight, Plus } from 'lucide-react';
 import { buttonStyles } from '@/components/ui/button';
-import { getProfile, listEvents, listSessions, type BoardSession } from '@/lib/db/rep';
+import { getProfile, listEventCountSessions, listEvents } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { activeBoardEvent, boardDate } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
@@ -15,12 +15,12 @@ export default async function EventsPage() {
   const { userId } = await requireRep();
   const [events, sessions, profile] = await Promise.all([
     listEvents(userId),
-    listSessions(userId, { board: true }),
+    listEventCountSessions(userId),
     getProfile(userId),
   ]);
   const today = boardDate(new Date(), profile?.timezone ?? 'UTC');
   const activeId = activeBoardEvent(events, today)?.id;
-  const grouped = new Map<string, BoardSession[]>();
+  const grouped = new Map<string, typeof sessions>();
   for (const session of sessions) {
     const group = grouped.get(session.event_id) ?? [];
     group.push(session);

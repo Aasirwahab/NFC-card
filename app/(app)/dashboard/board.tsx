@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
-import { emailHref } from '@/lib/landing/contact-links';
+import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 import { LeadList } from './lead-list';
 import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
@@ -129,6 +129,7 @@ export function Board({
       </nav>
 
       <LeadList
+        key={`${eventId ?? 'all'}:${selected}`}
         showing={showing}
         filtered={selected !== 'all'}
         controls={
@@ -145,18 +146,24 @@ export function Board({
             ) : null}
           </>
         }
-        leads={visible.map(({ session, state }) => ({
-          id: session.id,
-          searchText: [session.prospect_name, session.prospect_company].join(' ').toLowerCase(),
-          card: (
-            <LeadCard
-              session={session}
-              state={state}
-              now={now}
-              event={eventNames.get(session.event_id)}
-            />
-          ),
-        }))}
+        leads={visible.map(({ session, state }) => {
+          const name =
+            session.prospect_name?.trim() ||
+            `Card ${session.cards ? printedCode(session.cards.code) : session.event_sequence_number}`;
+          return {
+            id: session.id,
+            searchText: [name, session.prospect_company].join(' '),
+            card: (
+              <LeadCard
+                session={session}
+                name={name}
+                state={state}
+                now={now}
+                event={eventNames.get(session.event_id)}
+              />
+            ),
+          };
+        })}
       />
     </section>
   );
@@ -193,18 +200,17 @@ function HourlyDots({ hourly }: { hourly: number[] }) {
 
 function LeadCard({
   session,
+  name,
   state,
   event,
   now,
 }: {
   session: BoardSession;
+  name: string;
   state: LeadState;
   event?: string;
   now: Date;
 }) {
-  const name =
-    session.prospect_name?.trim() ||
-    `Card ${session.cards ? printedCode(session.cards.code) : session.event_sequence_number}`;
   const initials =
     session.prospect_name
       ?.trim()
@@ -215,6 +221,7 @@ function LeadCard({
       .toLocaleUpperCase() || '–';
   const phone = session.prospect_phone?.trim() || session.prospect_submitted_phone?.trim() || null;
   const whatsapp = whatsappHref(phone);
+  const call = phoneHref(session.prospect_phone) ?? phoneHref(session.prospect_submitted_phone);
   const email = emailHref(session.prospect_email) ?? emailHref(session.prospect_submitted_email);
   const status = leadStatus(state);
   const open = `/sessions/${session.id}/${state.complete && boardMatches('to-fix', state) ? 'preview' : 'edit'}`;
@@ -250,20 +257,17 @@ function LeadCard({
           ))}
         </ul>
       ) : null}
-      {whatsapp || email ? (
+      {whatsapp || call || email ? (
         <div className={styles.leadActions}>
           {whatsapp ? (
-            <>
-              <a className={styles.whatsapp} href={whatsapp} aria-label={`WhatsApp ${name}`}>
-                <MessageCircle size={16} aria-hidden="true" /> WhatsApp
-              </a>
-              <a
-                href={`tel:${phone?.startsWith('+') ? '+' : ''}${phone?.replace(/\D/g, '')}`}
-                aria-label={`Call ${name}`}
-              >
-                <Phone size={16} aria-hidden="true" /> Call
-              </a>
-            </>
+            <a className={styles.whatsapp} href={whatsapp} aria-label={`WhatsApp ${name}`}>
+              <MessageCircle size={16} aria-hidden="true" /> WhatsApp
+            </a>
+          ) : null}
+          {call ? (
+            <a href={call} aria-label={`Call ${name}`}>
+              <Phone size={16} aria-hidden="true" /> Call
+            </a>
           ) : null}
           {email ? (
             <a href={email} aria-label={`Email ${name}`}>

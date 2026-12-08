@@ -9,6 +9,7 @@ import { loadPortfolio } from '../portfolio-data';
 import { KnowledgeForm, PlaybookForm, UnansweredQuestions } from '../settings-forms';
 import { ShowcaseForm } from '../showcase-form';
 import { PortfolioRing, SetupHeading } from '../setup-elements';
+import { PortfolioFragments } from './portfolio-fragments';
 import styles from '../../signal.module.css';
 
 export const metadata = { title: 'Portfolio' };
@@ -78,7 +79,7 @@ export default async function PortfolioPage() {
   };
 
   return (
-    <div className={`${styles.signalScreen} ${styles.signalForms}`}>
+    <PortfolioFragments className={`${styles.signalScreen} ${styles.signalForms}`}>
       <SetupHeading>Portfolio</SetupHeading>
       <section className={`${styles.tile} ${styles.ringRow}`} aria-label="Portfolio completeness">
         <PortfolioRing kept={kept} total={sections.length} />
@@ -122,7 +123,7 @@ export default async function PortfolioPage() {
         questions={unanswered.data ?? []}
         loadError={Boolean(unanswered.error)}
       />
-    </div>
+    </PortfolioFragments>
   );
 }
 

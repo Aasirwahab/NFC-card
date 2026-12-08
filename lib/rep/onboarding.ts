@@ -1,6 +1,7 @@
 import type { SetupProgress } from '@/lib/db/rep';
 import type { Row } from '@/lib/db/types';
 import { linkedinHref } from '@/lib/domain/linkedin';
+import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 
 type PublicProfile = Pick<
   Row<'profiles'>,
@@ -10,8 +11,8 @@ type PublicProfile = Pick<
 export function firstLeadSteps(profile: PublicProfile | null, progress: SetupProgress) {
   const hasContact = Boolean(
     progress.booking ||
-    profile?.contact_email?.trim() ||
-    profile?.phone?.trim() ||
+    emailHref(profile?.contact_email) ||
+    phoneHref(profile?.phone) ||
     linkedinHref(profile?.linkedin_url ?? null),
   );
 

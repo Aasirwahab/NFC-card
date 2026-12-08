@@ -1,12 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeBoardEvent,
+  boardDate,
+  boardHref,
+  boardLeadState,
   boardMatches,
   leadStatus,
   needsAttention,
   relativeTime,
   whatsappHref,
 } from '@/lib/rep/board';
+import { filterLeads } from '@/app/(app)/dashboard/lead-list';
+
+const countSession = {
+  first_viewed_at: null,
+  details_completed_at: '2026-12-08T12:00:00Z',
+  enrichment_status: 'completed',
+  details_revision: 2,
+  pitch_approved_revision: null,
+  has_rep_pitch: false,
+  bookings: [],
+} satisfies Parameters<typeof boardLeadState>[0];
 
 const lead = {
   viewed: false,
@@ -19,6 +33,52 @@ const lead = {
 };
 
 describe('Signal board', () => {
+  it('uses UTC for an invalid time zone and keeps the local day for a valid zone', () => {
+    const now = new Date('2026-12-08T00:30:00Z');
+    expect(boardDate(now, 'Invalid/Zone')).toBe('2026-12-08');
+    expect(boardDate(now, 'America/Los_Angeles')).toBe('2026-12-07');
+  });
+
+  it('keeps the selected event and filter in board links', () => {
+    expect(boardHref('event-id', 'to-fix')).toBe('/dashboard?event=event-id&filter=to-fix');
+    expect(boardHref(undefined, 'all')).toBe('/dashboard?event=all');
+  });
+
+  it('derives lead state from the current revision, the rep edit and booking statuses', () => {
+    expect(
+      boardLeadState(
+        {
+          ...countSession,
+          first_viewed_at: '2026-12-08T12:01:00Z',
+          pitch_approved_revision: 1,
+          bookings: [{ status: 'rescheduled' }],
+        },
+        true,
+      ),
+    ).toEqual({ ...lead, viewed: true, booked: true, held: true });
+    expect(
+      boardLeadState({ ...countSession, bookings: [{ status: 'cancelled' }] }, true),
+    ).toMatchObject({ booked: false, held: true });
+    expect(boardLeadState({ ...countSession, has_rep_pitch: true }, true)).toMatchObject({
+      edited: true,
+      held: false,
+    });
+    expect(boardLeadState({ ...countSession, pitch_approved_revision: 2 }, true)).toMatchObject({
+      approved: true,
+      held: false,
+    });
+  });
+
+  it('searches names, companies and displayed card codes without case or outer whitespace', () => {
+    const named = { searchText: 'Maya Lane Northstar' };
+    const unnamed = { searchText: 'Card K7M3-PQ2X' };
+    const leads = [named, unnamed];
+    expect(filterLeads(leads, '  MAYA ')).toEqual([named]);
+    expect(filterLeads(leads, 'northstar')).toEqual([named]);
+    expect(filterLeads(leads, 'k7m3-pq2x')).toEqual([unnamed]);
+    expect(filterLeads(leads, 'missing')).toEqual([]);
+    expect(filterLeads(leads, '')).toEqual(leads);
+  });
   it('uses the same active event window as card registration', () => {
     const today = { name: 'Today', event_date: '2026-12-08' };
     const tomorrow = { name: 'Tomorrow', event_date: '2026-12-09' };

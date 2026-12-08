@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eventPhase, formatEventDate } from '@/lib/rep/events';
+import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
 import { portfolioSections } from '@/lib/rep/portfolio';
 
 describe('Portfolio completeness', () => {
@@ -54,5 +54,52 @@ describe('event phase', () => {
     expect(eventPhase(null, '2026-12-08')).toBeNull();
     expect(formatEventDate(null)).toBe('No date set');
     expect(formatEventDate('2026-12-08')).toBe('8 Dec 2026');
+  });
+
+  it('displays a fallback for an invalid event date', () => {
+    expect(formatEventDate('invalid-date')).toBe('No date set');
+  });
+});
+
+describe('event counts', () => {
+  it('counts held, edited, failed and approved notes according to the review setting', () => {
+    const completed = {
+      first_viewed_at: null,
+      details_completed_at: '2026-12-08T12:00:00Z',
+      enrichment_status: 'completed',
+      details_revision: 2,
+      pitch_approved_revision: null,
+      has_rep_pitch: false,
+      bookings: [],
+    } satisfies Parameters<typeof eventCounts>[0][number];
+    const sessions: Parameters<typeof eventCounts>[0] = [
+      { ...completed, details_completed_at: null, enrichment_status: 'pending' },
+      completed,
+      { ...completed, has_rep_pitch: true, enrichment_status: 'failed' },
+      { ...completed, enrichment_status: 'failed' },
+      { ...completed, enrichment_status: 'failed', pitch_approved_revision: 2 },
+      {
+        ...completed,
+        pitch_approved_revision: 2,
+        first_viewed_at: '2026-12-08T12:01:00Z',
+        bookings: [{ status: 'confirmed' }],
+      },
+      { ...completed, enrichment_status: 'processing' },
+    ];
+    expect(eventCounts(sessions, true)).toEqual({
+      met: 7,
+      live: 3,
+      viewed: 1,
+      booked: 1,
+      needsYou: 3,
+    });
+    expect(eventCounts(sessions, false)).toEqual({
+      met: 7,
+      live: 5,
+      viewed: 1,
+      booked: 1,
+      needsYou: 2,
+    });
+    expect(eventCounts([], true)).toEqual({ met: 0, live: 0, viewed: 0, booked: 0, needsYou: 0 });
   });
 });

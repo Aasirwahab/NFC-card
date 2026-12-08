@@ -47,3 +47,12 @@ it('requires a title and a contact option to complete the public profile', () =>
     )[0]?.done,
   ).toBe(true);
 });
+
+it('requires a usable public contact option', () => {
+  expect(
+    firstLeadSteps(
+      { ...profile, contact_email: 'invalid', phone: '1' },
+      { ...progress, photo: true },
+    )[0]?.done,
+  ).toBe(false);
+});

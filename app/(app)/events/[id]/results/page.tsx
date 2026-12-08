@@ -6,7 +6,7 @@ import { percent } from '@/lib/domain/event-results';
 import { BackLink } from '@/components/back-link';
 import { buttonStyles } from '@/components/ui/button';
 import { Download } from 'lucide-react';
-import { getProfile, listSessions } from '@/lib/db/rep';
+import { getProfile, listEventCountSessions } from '@/lib/db/rep';
 import { boardDate, boardHref } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
 import { EventCounts, EventPhaseBar, NeedsYouLink } from '../../event-summary';
@@ -33,7 +33,7 @@ export default async function EventResultsPage({ params }: PageProps<'/events/[i
   const { event, results: r } = loaded;
   const [profile, sessions] = await Promise.all([
     getProfile(rep.userId),
-    listSessions(rep.userId, { eventId: id, board: true }),
+    listEventCountSessions(rep.userId, id),
   ]);
   const counts = eventCounts(sessions, profile?.review_before_live ?? false);
   const phase = eventPhase(event.event_date, boardDate(new Date(), profile?.timezone ?? 'UTC'));

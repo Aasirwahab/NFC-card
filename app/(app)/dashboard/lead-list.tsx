@@ -3,6 +3,11 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import styles from '../signal.module.css';
 
+export function filterLeads<T extends { searchText: string }>(leads: T[], search: string): T[] {
+  const query = search.trim().toLowerCase();
+  return query ? leads.filter(({ searchText }) => searchText.toLowerCase().includes(query)) : leads;
+}
+
 export function LeadList({
   leads,
   showing,
@@ -15,8 +20,8 @@ export function LeadList({
   filtered: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const query = search.trim().toLowerCase();
-  const matches = leads.filter(({ searchText }) => searchText.includes(query));
+  const matches = filterLeads(leads, search);
+  const searching = search.trim() !== '';
 
   return (
     <>
@@ -26,7 +31,7 @@ export function LeadList({
         </h2>
         {controls}
       </div>
-      {leads.length > 0 ? (
+      {leads.length > 0 || search !== '' ? (
         <input
           type="search"
           className={styles.leadSearch}
@@ -39,8 +44,8 @@ export function LeadList({
       {matches.map(({ id, card }) => (
         <Fragment key={id}>{card}</Fragment>
       ))}
-      {matches.length === 0 && (query || filtered) ? (
-        <p>{query ? 'No leads match your search.' : 'No leads match this filter.'}</p>
+      {matches.length === 0 && (searching || filtered) ? (
+        <p>{searching ? 'No leads match your search.' : 'No leads match this filter.'}</p>
       ) : null}
     </>
   );

@@ -149,6 +149,7 @@ export function ShowcaseForm({
   return (
     <section
       id="showcase"
+      tabIndex={-1}
       className="border-line bg-surface shadow-card scroll-mt-24 rounded-xl border p-4"
       aria-labelledby="showcase-heading"
     >

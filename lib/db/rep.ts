@@ -165,6 +165,37 @@ export async function listSessions(
   return readMany('rep sessions read', await query.returns<SessionListItem[]>());
 }
 
+export async function listEventCountSessions(userId: string, eventId?: string) {
+  const db = serviceClient();
+  const pageSize = 500;
+  const readPage = async (after?: string) => {
+    let query = db
+      .from('sessions')
+      .select(
+        'id, event_id, first_viewed_at, details_completed_at, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
+      )
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .order('id')
+      .limit(pageSize);
+    if (eventId) query = query.eq('event_id', eventId);
+    if (after) query = query.gt('id', after);
+    return readMany('rep event count sessions read', await query);
+  };
+
+  let page = await readPage();
+  const sessions = [...page];
+  while (page.length === pageSize) {
+    page = await readPage(page.at(-1)?.id);
+    sessions.push(...page);
+  }
+  return sessions.map(({ rep_pitch, ...session }) => ({
+    ...session,
+    has_rep_pitch: Boolean(rep_pitch?.trim()),
+  }));
+}
+
 /**
  * One session, for the add-details form. This is the ONE read that includes
  * `memorable_info`: the rep wrote it and needs to edit it (§10.2). It never

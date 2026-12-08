@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 import DashboardPage from '@/app/(app)/dashboard/page';
 import CardsPage from '@/app/(app)/cards/page';
+import EventsPage from '@/app/(app)/events/page';
+import EventResultsPage from '@/app/(app)/events/[id]/results/page';
 import { verifyCardTap } from '@/lib/ops/verify';
 import {
   getBusinessProfile,
@@ -9,18 +12,23 @@ import {
   getSessionForRep,
   getSetupProgress,
   listEvents,
+  listEventCountSessions,
   listFollowups,
   listPlaybookProblems,
   listSessions,
 } from '@/lib/db/rep';
+import { eventResults } from '@/lib/domain/event-results';
+import styles from '@/app/(app)/signal.module.css';
 
 const from = vi.hoisted(() => vi.fn());
 const listCardLeads = vi.hoisted(() => vi.fn());
+const resultsForEvent = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from }) }));
 vi.mock('@/lib/db/server', () => ({ requireRep: async () => ({ userId: 'rep' }) }));
 vi.mock('@/lib/env', () => ({ env: {} }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => null }));
 vi.mock('@/lib/db/card-leads', () => ({ listCardLeads }));
+vi.mock('@/lib/db/results', () => ({ resultsForEvent }));
 vi.mock('@/lib/ops/audit', () => ({ audit: async () => undefined }));
 
 const failed = { data: null, error: { message: 'database unavailable' } };
@@ -63,6 +71,7 @@ describe('rep reads', () => {
     ['playbook problems', () => listPlaybookProblems('rep')],
     ['event', () => getEvent('rep', 'event')],
     ['sessions', () => listSessions('rep')],
+    ['event count sessions', () => listEventCountSessions('rep')],
     ['session', () => getSessionForRep('rep', 'session')],
     ['profile', () => getProfile('rep')],
     ['business profile', () => getBusinessProfile('rep')],
@@ -70,6 +79,66 @@ describe('rep reads', () => {
   ] as const)('throws when loading %s fails', async (_label, load) => {
     from.mockImplementation(() => builder(failed));
     await expect(load()).rejects.toThrow('database unavailable');
+  });
+
+  it('reads event count sessions beyond the first page with the same scope', async () => {
+    const fullPage = Array.from({ length: 500 }, (_, i) => ({
+      id: String(i + 1),
+      rep_pitch: ' ',
+    }));
+    const first = builder({ data: fullPage, error: null });
+    const second = builder({ data: [{ id: '501', rep_pitch: 'My note' }], error: null });
+    first.eq = vi.fn(() => first);
+    second.eq = vi.fn(() => second);
+    second.gt = vi.fn(() => second);
+    from.mockReturnValueOnce(first).mockReturnValueOnce(second);
+
+    const sessions = await listEventCountSessions('rep', 'event');
+    expect(sessions).toHaveLength(501);
+    expect(sessions[0]).toMatchObject({ id: '1', has_rep_pitch: false });
+    expect(sessions[500]).toMatchObject({ id: '501', has_rep_pitch: true });
+    expect(second.gt).toHaveBeenCalledWith('id', '500');
+    for (const query of [first, second]) {
+      expect(query.eq).toHaveBeenCalledWith('user_id', 'rep');
+      expect(query.eq).toHaveBeenCalledWith('event_id', 'event');
+      expect(query.eq).toHaveBeenCalledWith('status', 'active');
+    }
+  });
+
+  it('renders the styled Needs You link on both event routes with an invalid rep timezone', async () => {
+    const id = 'd0593ee1-abce-40b2-98df-5a789d1dc5d8';
+    const event = { id, name: 'Conference', event_date: '2026-12-08' };
+    const session = {
+      event_id: id,
+      details_completed_at: null,
+      enrichment_status: 'pending',
+      bookings: [],
+    };
+    from.mockImplementation((table) => {
+      const data =
+        table === 'events'
+          ? [event]
+          : table === 'profiles'
+            ? { timezone: 'Invalid/Zone' }
+            : [session];
+      return builder({ data, error: null });
+    });
+    resultsForEvent.mockResolvedValueOnce({
+      event,
+      results: eventResults({ sessions: [], events: [], bookings: [], ratings: [] }),
+    });
+
+    const pages = await Promise.all([
+      EventsPage(),
+      EventResultsPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }),
+    ]);
+    for (const page of pages) {
+      const html = renderToStaticMarkup(page);
+      expect(html).toContain(
+        `class="${styles.toFix}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
+      );
+      expect(html).toContain('1 need you');
+    }
   });
 
   it.each(['profiles', 'business_profiles', 'playbook_entries', 'sessions'])(

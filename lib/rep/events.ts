@@ -1,5 +1,4 @@
-import type { BoardSession } from '@/lib/db/rep';
-import { boardLeadState, needsAttention } from './board';
+import { boardLeadState, needsAttention, type LeadStateSession } from './board';
 
 export const eventPhases = ['Before', 'Live', 'Follow-up'] as const;
 
@@ -21,10 +20,11 @@ const eventDateFormatter = new Intl.DateTimeFormat('en-GB', {
 });
 
 export function formatEventDate(date: string | null) {
-  return date ? eventDateFormatter.format(new Date(date)) : 'No date set';
+  const timestamp = date ? Date.parse(date) : NaN;
+  return Number.isFinite(timestamp) ? eventDateFormatter.format(timestamp) : 'No date set';
 }
 
-export function eventCounts(sessions: BoardSession[], reviewBeforeLive: boolean) {
+export function eventCounts(sessions: LeadStateSession[], reviewBeforeLive: boolean) {
   const counts = { met: sessions.length, live: 0, viewed: 0, booked: 0, needsYou: 0 };
   for (const session of sessions) {
     const state = boardLeadState(session, reviewBeforeLive);

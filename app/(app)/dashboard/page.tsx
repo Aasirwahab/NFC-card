@@ -24,7 +24,7 @@ import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
-import { activeBoardEvent, boardDate } from '@/lib/rep/board';
+import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
 import { Board } from './board';
 
 export const metadata = { title: 'Board' };
@@ -36,16 +36,8 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const eventId = z.uuid().safeParse(event).data;
 
   const [events, profile] = await Promise.all([listEvents(rep.userId), getProfile(rep.userId)]);
-  let timezone = profile?.timezone ?? 'UTC';
   const now = new Date();
-  let today: string;
-  try {
-    today = boardDate(now, timezone);
-  } catch (error) {
-    if (!(error instanceof RangeError)) throw error;
-    timezone = 'UTC';
-    today = boardDate(now, timezone);
-  }
+  const { today, timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
   const boardEventId =
     event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
 
