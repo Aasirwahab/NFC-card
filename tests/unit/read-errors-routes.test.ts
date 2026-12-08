@@ -158,7 +158,7 @@ describe('jobs: a failed read means no email and a scheduled retry', () => {
 describe('the batch export fails loudly', () => {
   const call = () =>
     batchExport(new Request('https://x.test/api/cards/batch/b1/export'), {
-      params: Promise.resolve({ id: 'b1' }),
+      params: Promise.resolve({ id: '33333333-3333-4333-8333-333333333333' }),
     });
 
   it('500 when the batch read fails; 404 when there is no batch', async () => {
