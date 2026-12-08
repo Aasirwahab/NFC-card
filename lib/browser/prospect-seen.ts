@@ -7,5 +7,5 @@ import { prospectSeenName } from '@/lib/landing/cookies';
  */
 export function hasProspectProof(...names: string[]): boolean {
   const wanted = names.map(prospectSeenName);
-  return document.cookie.split('; ').some((c) => wanted.includes(c.split('=')[0] ?? ''));
+  return document.cookie.split(';').some((c) => wanted.includes(c.trim().split('=')[0] ?? ''));
 }

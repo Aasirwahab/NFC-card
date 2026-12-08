@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { after } from 'next/server';
 import { fail } from '@/lib/api';
 import { getStaff } from '@/lib/auth/staff';
-import { resolveGate, type Resolved } from '@/lib/db/landing';
+import { resolveGate, type GateResolved } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -20,8 +20,8 @@ import {
 import { setProspectCookie } from '@/lib/landing/cookies';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
-export type OwnerResolved = Extract<Resolved, { audience: 'owner' }>;
-type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
+export type OwnerResolved = Extract<GateResolved, { audience: 'owner' }>;
+type ProspectResolved = Extract<GateResolved, { audience: 'prospect' }>;
 
 /**
  * Who may leave details on a card's portfolio. The body has already been validated, so

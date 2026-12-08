@@ -52,3 +52,9 @@ it('polls 3s, then 5s, then 8s as the wait drags on', () => {
     3000, 3000, 5000, 5000, 8000, 8000,
   ]);
 });
+
+it('past the IP-wide cap, no per-card key is touched', async () => {
+  state.deny = 'landingStatusIp';
+  expect((await get('ABCDEFGH')).status).toBe(429);
+  expect(state.calls.map(([name]) => name)).toEqual(['landingStatusIp']);
+});

@@ -67,7 +67,7 @@ export const LIMITS = {
   /** GET /api/landing/[code]/status — polled every 3-8s by the crafting state, per IP and card. */
   landingStatus: { tokens: 60, window: '1 m' },
   /** The same route per IP across cards: an outer cap high enough for a room on one venue Wi-Fi. */
-  landingStatusIp: { tokens: 600, window: '1 m' },
+  landingStatusIp: { tokens: 200, window: '1 m' },
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
   /** The same route per card across all IPs: an outer cap, so one venue Wi-Fi is not one bucket. */

@@ -228,7 +228,22 @@ export async function resolveCode(code: string, repId: string | null): Promise<R
  * but reads only the card, the session and the rep's profile. The page-only fields
  * (business, showcase, event, playbook, bookings, `met`) come back empty: do not render from it.
  */
-export async function resolveGate(code: string, repId: string | null): Promise<Resolved> {
+export type GateResolved =
+  | Exclude<Resolved, { audience: 'owner' | 'prospect' }>
+  | Omit<Extract<Resolved, { audience: 'owner' }>, 'met' | 'business' | 'showcase'>
+  | Omit<
+      Extract<Resolved, { audience: 'prospect' }>,
+      | 'view'
+      | 'business'
+      | 'showcase'
+      | 'eventName'
+      | 'eventDate'
+      | 'playbook'
+      | 'repliesOpen'
+      | 'booked'
+    >;
+
+export async function resolveGate(code: string, repId: string | null): Promise<GateResolved> {
   try {
     return await lookupCode(code, repId, true);
   } catch (error) {

@@ -45,13 +45,13 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
   // Shares the page's miss counter (§22.2): its misses count, but never block a valid code.
   // Per IP and card, so prospects sharing one venue Wi-Fi do not spend each other's polls;
   // the IP-wide cap is the outer bound. A malformed code never mints a per-card key.
-  const [ipLimit, cardLimit] = await Promise.all([
-    checkRateLimit('landingStatusIp', ip),
-    isValidCode(code)
-      ? checkRateLimit('landingStatus', `ip:${ip}:card:${code}`)
-      : { allowed: true as const },
-  ]);
-  const limit = !ipLimit.allowed ? ipLimit : cardLimit;
+  // The IP cap goes first: past it, no per-card key is minted for a flood of random codes.
+  const ipLimit = await checkRateLimit('landingStatusIp', ip);
+  const limit = !ipLimit.allowed
+    ? ipLimit
+    : isValidCode(code)
+      ? await checkRateLimit('landingStatus', `ip:${ip}:card:${code}`)
+      : ipLimit;
 
   if (!limit.allowed) {
     return NextResponse.json(

@@ -143,6 +143,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     }
     if (data && data.length > 0) {
       jar.delete({ name: 'prospect_requests', path: `/api/landing/${code}` });
+      jar.delete({ name: 'prospect_requests_seen', path: `/c/${code}` });
       // A cookie issued before the path was widened lives at the old, narrower path.
       jar.delete({ name: 'prospect_requests', path: `/api/landing/${code}/answers/request` });
       // The lead stays, so the rep's own history for it says what happened.

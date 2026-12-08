@@ -60,3 +60,7 @@ begin
   get diagnostics v_count = row_count;
   return v_count;
 end $fn$;
+
+-- Restated so a manual drop and recreate cannot leave it callable by anyone else.
+revoke execute on function public.queue_event_digests(timestamptz) from public, anon, authenticated;
+grant  execute on function public.queue_event_digests(timestamptz) to service_role;

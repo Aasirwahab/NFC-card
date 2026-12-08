@@ -75,9 +75,12 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
     // The give-up timer owns the deadline on its own — no elapsed-time maths in
     // the poll, and nothing impure during render.
     const giveUp = setTimeout(() => {
+      // Also stops a read still in flight from scheduling another.
+      if (cancelled) return;
+      cancelled = true;
       clearTimeout(poll);
       clearInterval(tick);
-      if (!cancelled) setGaveUp(true);
+      setGaveUp(true);
     }, GIVE_UP_MS);
 
     return () => {

@@ -70,6 +70,7 @@ export async function GET(request: Request) {
   const db = serviceClient();
   // Morning-after digests and day-long follow-up windows need no minute precision: those two
   // run on the quarter hour. A missed tick delays them by one more quarter.
+  // Assumes the `* * * * *` schedule in vercel.json: a slower one could miss minute 0/15/30/45.
   const schedulerTick = new Date(startedAt).getUTCMinutes() % SCHEDULE_EVERY_MINUTES === 0;
   const queue = async (
     name: 'queue_event_digests' | 'queue_no_tap_followups' | 'queue_request_alerts',
