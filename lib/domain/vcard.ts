@@ -73,8 +73,8 @@ export function buildVCard(card: ContactCard): string {
   };
   // URIs are not text values: escaping a comma inside one would break the link.
   const uri = (key: string, value: string | null) => {
-    if (!value || ASCII_CONTROL.test(value)) return;
-    const trimmed = value.trim();
+    const trimmed = value?.trim();
+    if (!trimmed || ASCII_CONTROL.test(trimmed)) return;
     if (!/^https?:\/\//i.test(trimmed)) return;
     try {
       lines.push(`${key}:${new URL(trimmed).toString()}`);
