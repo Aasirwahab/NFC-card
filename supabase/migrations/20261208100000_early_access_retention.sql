@@ -1,7 +1,7 @@
 -- T-017 follow-up (privacy, P1): the privacy page promises pilot requests are kept for
 -- twelve months from last activity, but nothing deleted early_access_requests.
 -- purge_expired_sessions keeps its signature and return value (sessions purged); it now
--- also deletes pilot requests with no activity for p_months. Approved rows are never
+-- also deletes pilot requests with no activity for a fixed 12 months (independent of p_months). Approved rows are never
 -- purged: they are the rep access allow-list (20261204100000_rep_access_approval.sql).
 -- Last activity is the latest of created_at and updated_at (every staff action touches
 -- updated_at through the set_updated_at trigger).
@@ -22,10 +22,12 @@ begin
     raise exception 'retention must be at least one month';
   end if;
 
-  -- Pilot requests: unapproved only. An approved row is an access grant.
+  -- Pilot requests: unapproved only (an approved row is an access grant). The privacy
+  -- page promises twelve months, so the cutoff is fixed and does not follow p_months
+  -- (the session retention setting, which may be shorter).
   delete from public.early_access_requests
    where approved_at is null
-     and greatest(created_at, updated_at) < p_now - make_interval(months => p_months);
+     and greatest(created_at, updated_at) < p_now - make_interval(months => 12);
 
   -- The lead foreign key also removes queued and completed notification jobs.
   delete from public.card_leads
