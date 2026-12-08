@@ -1425,6 +1425,10 @@ export type Database = {
         Args: { p_removal_id: string; p_user_id: string };
         Returns: boolean;
       };
+      purge_backlog_exists: {
+        Args: { p_months: number; p_now?: string };
+        Returns: boolean;
+      };
       purge_expired_sessions: {
         Args: { p_months: number; p_now?: string };
         Returns: number;
@@ -1578,6 +1582,10 @@ export type Database = {
           p_source_topics?: string[];
         };
         Returns: undefined;
+      };
+      dismiss_chat_question: {
+        Args: { p_id: number; p_user_id: string };
+        Returns: boolean;
       };
       answer_chat_question: {
         Args: {

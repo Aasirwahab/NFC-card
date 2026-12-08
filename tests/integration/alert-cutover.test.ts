@@ -136,3 +136,44 @@ it('never lets a late tagged event for an older request stamp a newer one on the
     await db.close();
   }
 });
+
+it('treats an untagged event as not sent when the session has several requests', async () => {
+  const db = await createTestDb('20261209094500');
+  try {
+    const { userId, eventId, codes } = await seedFixture(db, { cards: 1 });
+    const sessionId = crypto.randomUUID();
+    await db.query("select public.register_card($1, $2, $3, $4, 'Rep', null)", [
+      sessionId,
+      codes[0],
+      eventId,
+      userId,
+    ]);
+    for (const [status, at] of [
+      ['withdrawn', new Date(Date.now() - 2 * 3600e3).toISOString()],
+      ['open', new Date(Date.now() - 3600e3).toISOString()],
+    ] as const) {
+      await db.query(
+        `insert into public.prospect_requests
+          (session_id, kind, channel, contact_value, consent_version, requester_token_hash, status, created_at, consent_at)
+         values ($1, 'call', 'call', '+447700900123', 'v1', repeat('a',64), $2, $3, $3)`,
+        [sessionId, status, at],
+      );
+    }
+    // An old worker's late alert for the first request, recorded after the second was made.
+    await db.query(
+      `insert into public.session_events(session_id, type, occurred_at, meta)
+       values ($1, 'request_alert_sent', now() - interval '59 minutes', '{"channel":"call"}')`,
+      [sessionId],
+    );
+    await db.exec(
+      readFileSync('supabase/migrations/20261209094500_prospect_request_alert_sent.sql', 'utf8'),
+    );
+    const { rows } = await db.query<{ status: string; alert_sent_at: Date | null }>(
+      'select status, alert_sent_at from public.prospect_requests order by status',
+    );
+    expect(rows.find((r) => r.status === 'open')!.alert_sent_at).toBeNull();
+    expect((await db.query('select public.queue_request_alerts() as n')).rows[0]).toEqual({ n: 1 });
+  } finally {
+    await db.close();
+  }
+});

@@ -75,15 +75,87 @@ export async function releaseOnce(key: string): Promise<void> {
 }
 
 /**
- * Re-holds a claim already won for a new length of time (best effort), e.g. to turn a short
- * "running" claim into "done for today", or into a cooldown after a failure.
+ * Holds `key` for `seconds` regardless of who holds it now (best effort): a flag such as
+ * "done for today" or a cooldown, not a lease. A lease that must not be taken over uses
+ * acquireLease and its token.
  */
 export async function holdOnce(key: string, seconds: number): Promise<void> {
   if (!redis) return;
   try {
     await withDeadline(redis.set(`taplead:once:${key}`, '1', { ex: seconds }), REDIS_DEADLINE_MS);
   } catch {
-    // The running claim expires on its own, and the next run retries.
+    // The next run retries.
+  }
+}
+
+/**
+ * Whether a flag set by holdOnce or claimOnce is up. With `failClosed`, no Redis in
+ * production or an unreachable one counts as up ("someone has it"), so the caller skips.
+ */
+export async function isHeld(
+  key: string,
+  options: { failClosed?: boolean } = {},
+): Promise<boolean> {
+  if (!redis) return Boolean(options.failClosed && env.VERCEL_ENV === 'production');
+  try {
+    return (await withDeadline(redis.exists(`taplead:once:${key}`), REDIS_DEADLINE_MS)) > 0;
+  } catch {
+    return Boolean(options.failClosed);
+  }
+}
+
+// A lease belongs to whoever holds its token. Renew and release compare the token inside
+// Redis, so a delayed command from an expired holder cannot touch its successor's lease.
+const RENEW = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0`;
+const RELEASE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0`;
+
+/**
+ * Takes the lease on `key` for `seconds`. Returns its token, or null when someone holds it.
+ * Fails closed like claimOnce({ failClosed }) when Redis is down or missing in production;
+ * with no Redis outside production the caller gets a token that renews and releases as no-ops.
+ */
+export async function acquireLease(key: string, seconds: number): Promise<string | null> {
+  const token = crypto.randomUUID();
+  if (!redis) return env.VERCEL_ENV === 'production' ? null : token;
+  try {
+    const result = await withDeadline(
+      redis.set(`taplead:lease:${key}`, token, { nx: true, ex: seconds }),
+      REDIS_DEADLINE_MS,
+    );
+    return result === 'OK' ? token : null;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'lease_unavailable',
+        key,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return null;
+  }
+}
+
+/** Sets the lease's remaining time to `seconds`, only while `token` still holds it. Best effort. */
+export async function renewLease(key: string, token: string, seconds: number): Promise<boolean> {
+  if (!redis) return true;
+  try {
+    const kept = await withDeadline(
+      redis.eval(RENEW, [`taplead:lease:${key}`], [token, String(seconds)]),
+      REDIS_DEADLINE_MS,
+    );
+    return Number(kept) === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** Gives the lease back, only while `token` still holds it. Best effort: it expires on its own. */
+export async function releaseLease(key: string, token: string): Promise<void> {
+  if (!redis) return;
+  try {
+    await withDeadline(redis.eval(RELEASE, [`taplead:lease:${key}`], [token]), REDIS_DEADLINE_MS);
+  } catch {
+    // The lease expires on its own.
   }
 }
 

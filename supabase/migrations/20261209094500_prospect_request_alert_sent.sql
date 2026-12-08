@@ -39,8 +39,13 @@ begin
          and case
                when e.meta->>'consent_at' is not null
                  then (e.meta->>'consent_at')::timestamptz = b.consent_at
-               else e.occurred_at >= coalesce(b.consent_at, b.created_at)
-                 or (b.status = 'open' and b.created_at < v_cutover and e.occurred_at >= b.created_at)
+               -- An untagged event cannot say which request it was for: it counts only when the
+               -- session has one request. With several it is ambiguous, so it counts as not
+               -- sent and the sweep alerts the open one (a repeat email beats a lost one).
+               when (select count(*) from public.prospect_requests o where o.session_id = b.session_id) = 1
+                 then e.occurred_at >= coalesce(b.consent_at, b.created_at)
+                   or (b.status = 'open' and b.created_at < v_cutover and e.occurred_at >= b.created_at)
+               else false
              end
        group by b.id, b.status
     ), stamped as (

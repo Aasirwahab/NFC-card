@@ -43,8 +43,11 @@ export default async function SettingsPage() {
     serviceClient().from('events').select('niches').eq('user_id', rep.userId),
     serviceClient()
       .from('chat_unanswered')
-      .select('id, question')
+      // Only questions from a live session: one pending removal is hidden with the session.
+      .select('id, question, sessions!inner(status, erasure_requested_at)')
       .eq('user_id', rep.userId)
+      .eq('sessions.status', 'active')
+      .is('sessions.erasure_requested_at', null)
       .is('resolved_at', null)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
