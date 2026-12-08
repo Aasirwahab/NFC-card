@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import styles from '@/app/ui-slice.module.css';
+import { TryAgain } from './try-again';
 
 /**
  * Shown when the database could not be reached (§16, §24.3).
@@ -16,12 +17,15 @@ import styles from '@/app/ui-slice.module.css';
  */
 export function Unavailable() {
   return (
-    <div className={`${styles.surface} ${styles.publicPage}`}>
+    <div className={`${styles.surface} ${styles.publicPage} ${styles.prospectPage}`}>
       <main className="flex-1 pt-16">
         <h1 className={`${styles.headline} ${styles.still}`}>Can&rsquo;t load this right now</h1>
         <p className={styles.companyLine}>
           Try again in a minute. If it keeps happening, open the link later.
         </p>
+        <div className="mt-6">
+          <TryAgain />
+        </div>
       </main>
       <footer className={styles.footer}>
         <div className="flex gap-4">
