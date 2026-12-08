@@ -3,7 +3,6 @@ import { enrichmentDisabled } from '@/lib/ai/models';
 import { productionEnrichDeps } from '@/lib/enrich/deps';
 import { createEnrichHandler } from '@/lib/enrich/pipeline';
 import { emailConfigured } from '@/lib/email/mailer';
-import { env } from '@/lib/env';
 import { productionFollowupDeps } from '@/lib/followup/deps';
 import { createFollowupHandler } from '@/lib/followup/handler';
 import { createNotifyCardLeadHandler } from '@/lib/notify/card-lead';

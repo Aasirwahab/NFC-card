@@ -47,7 +47,8 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
       for (const kind of KINDS) {
         const data = await deps.load(sessionId, kind);
         if (!data) {
-          if (kind === 'contact') deps.log('contact_alert_skipped', { sessionId, reason: 'missing' });
+          if (kind === 'contact')
+            deps.log('contact_alert_skipped', { sessionId, reason: 'missing' });
           continue;
         }
         if ((data.request ? 'request' : 'contact') !== kind) continue;

@@ -515,10 +515,10 @@ describe('contact alerts on the queue', () => {
     return { id, userId: fx.userId };
   }
   const queueAlert = (id: string, user: string) =>
-    db.query(`insert into public.jobs(type, session_id, user_id) values ('notify_contact', $1, $2)`, [
-      id,
-      user,
-    ]);
+    db.query(
+      `insert into public.jobs(type, session_id, user_id) values ('notify_contact', $1, $2)`,
+      [id, user],
+    );
 
   it('refuses a second live job, so the running job must pick up the newer request', async () => {
     const { id, userId: user } = await sessionId();
@@ -554,12 +554,17 @@ describe('contact alerts on the queue', () => {
 
     const first = await runNext(deps({ handlers: { notify_contact: handler } }));
     expect(first.kind).toBe('retrying');
-    const { rows } = await db.query<{ id: string }>(`select id from public.jobs where session_id = $1`, [id]);
+    const { rows } = await db.query<{ id: string }>(
+      `select id from public.jobs where session_id = $1`,
+      [id],
+    );
     await makeDue(rows[0]!.id);
     const second = await runNext(deps({ handlers: { notify_contact: handler } }));
     expect(second.kind).toBe('succeeded');
     // First request once, second request attempted twice (failed, then retried): none lost.
     expect(sent.filter((key) => key.endsWith('10:00:00.000Z'))).toHaveLength(1);
-    expect(alerted).toEqual(new Set(['request:2026-12-01T10:00:00.000Z', 'request:2026-12-01T10:01:00.000Z']));
+    expect(alerted).toEqual(
+      new Set(['request:2026-12-01T10:00:00.000Z', 'request:2026-12-01T10:01:00.000Z']),
+    );
   });
 });

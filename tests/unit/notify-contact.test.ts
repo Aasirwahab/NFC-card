@@ -65,7 +65,7 @@ function harness(
   const context = (jobSessionId: string | null = SESSION): JobContext =>
     ({
       job: { id: 'job-1', session_id: jobSessionId } as Job,
-      step: async (name: string, _estimate: number, fn: () => Promise<unknown>) => {
+      step: async (name: string, _estimate: number, fn: () => Promise<never>) => {
         if (checkpoints.has(name)) return checkpoints.get(name);
         const output = await fn();
         checkpoints.set(name, output);
@@ -186,7 +186,7 @@ describe('the notify_contact handler', () => {
       const first = context();
       const original = first.step.bind(first);
       let swapped = false;
-      first.step = (async (name: string, est: number, fn: () => Promise<unknown>) => {
+      first.step = (async (name: string, est: number, fn: () => Promise<never>) => {
         const out = await original(name, est, fn);
         if (!swapped && name.startsWith('record:request')) {
           swapped = true;

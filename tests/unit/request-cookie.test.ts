@@ -30,7 +30,12 @@ it('scopes the requester cookie to the card path so /remove receives it too', as
     new Request('https://x/api/landing/ABCDEFGH/answers/request', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'details', channel: 'text', contact: '07712345678', consent: true }),
+      body: JSON.stringify({
+        kind: 'details',
+        channel: 'text',
+        contact: '07712345678',
+        consent: true,
+      }),
     }),
     { params: Promise.resolve({ code: 'ABCDEFGH' }) },
   );
