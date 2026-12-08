@@ -156,7 +156,7 @@ const SEEDS: Seed[] = [
 /** Tables with no seed here, each with the reason. Keep this empty if you can. */
 const UNSEEDED: Record<string, string> = {};
 
-type Person = { userId: string; ctx: Ctx };
+type Person = { userId: string; ctx: Ctx; keys: Map<string, Set<string>> };
 
 let a: Person;
 let b: Person;
@@ -164,6 +164,7 @@ let nextN = 1;
 const counts = new Map<string, number>();
 
 async function seedPerson(): Promise<Person> {
+  const before = await tableKeys();
   const f = await seedFixture(db, { cards: 2 });
   const card = await db.query<{ id: string }>(`select id from public.cards where code = $1`, [
     f.codes[0],
@@ -188,7 +189,12 @@ async function seedPerson(): Promise<Person> {
     if (['profiles', 'events', 'cards', 'sessions'].includes(seed.table)) continue;
     await db.query(seed.sql(ctx));
   }
-  return { userId: f.userId, ctx };
+  // The rows this person caused to exist, by primary key, in every table.
+  const keys = new Map<string, Set<string>>();
+  for (const [t, after] of await tableKeys()) {
+    keys.set(t, new Set([...after].filter((k) => !before.get(t)!.has(k))));
+  }
+  return { userId: f.userId, ctx, keys };
 }
 
 async function tableCounts(): Promise<Map<string, number>> {
@@ -196,6 +202,37 @@ async function tableCounts(): Promise<Map<string, number>> {
   for (const t of await publicTables()) {
     const r = await db.query<{ n: number }>(`select count(*)::int as n from public.${t}`);
     out.set(t, r.rows[0]!.n);
+  }
+  return out;
+}
+
+const keyExprs = new Map<string, string>();
+
+/** SQL that names a row by its primary key (or, with none, by its whole text). */
+async function keyExpr(t: string): Promise<string> {
+  if (!keyExprs.has(t)) {
+    const { rows } = await db.query<{ attname: string }>(
+      `select a.attname from pg_index i
+         join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+        where i.indrelid = ('public.' || quote_ident($1))::regclass and i.indisprimary
+        order by a.attnum`,
+      [t],
+    );
+    keyExprs.set(
+      t,
+      rows.length > 0
+        ? `row(${rows.map((r) => `"${r.attname}"`).join(', ')})::text`
+        : `md5("${t}"::text)`,
+    );
+  }
+  return keyExprs.get(t)!;
+}
+
+async function tableKeys(): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  for (const t of await publicTables()) {
+    const r = await db.query<{ k: string }>(`select ${await keyExpr(t)} as k from public."${t}"`);
+    out.set(t, new Set(r.rows.map((x) => x.k)));
   }
   return out;
 }
@@ -267,11 +304,18 @@ async function asRole<T>(
 
 async function attempt(
   sql: string,
-): Promise<{ ok: true; rows: number; selected: number } | { ok: false; msg: string }> {
+): Promise<
+  { ok: true; rows: number; selected: number; keys: string[] } | { ok: false; msg: string }
+> {
   await db.exec('savepoint sp');
   try {
     const r = await db.query(sql);
-    return { ok: true, rows: r.affectedRows ?? 0, selected: r.rows.length };
+    return {
+      ok: true,
+      rows: r.affectedRows ?? 0,
+      selected: r.rows.length,
+      keys: r.rows.map((x) => String((x as { k?: unknown }).k ?? '')),
+    };
   } catch (e) {
     return { ok: false, msg: (e as Error).message };
   } finally {
@@ -342,39 +386,95 @@ describe('tenant isolation: API roles hold no table privilege (T-017)', () => {
 });
 
 describe('tenant isolation: RLS alone, with every grant forced open', () => {
-  it('anon reads and changes nothing in any table', async () => {
+  it('anon reads and changes nothing, and cannot insert, in any table', async () => {
     for (const t of await publicTables()) {
+      const k = await keyExpr(t);
+      const col = await firstColumn(t);
+      const seed = SEEDS.find((x) => x.table === t)!;
       await asRole('anon', null, true, async () => {
-        const sel = await attempt(`select * from public.${t}`);
-        expect(sel.ok && sel.selected, `anon select ${t}`).toBe(0);
-        for (const sql of [`update public.${t} set ctid = ctid`, `delete from public.${t}`]) {
+        const sel = await attempt(`select ${k} as k from public."${t}"`);
+        expect(sel.ok && sel.keys, `anon select ${t}`).toEqual([]);
+
+        // A valid UPDATE and DELETE: default-deny RLS means no row, or an outright refusal.
+        for (const sql of [
+          `update public."${t}" set "${col}" = "${col}" returning ${k} as k`,
+          `delete from public."${t}" returning ${k} as k`,
+        ]) {
           const r = await attempt(sql);
-          // Either denied outright or it touched no row.
-          expect(r.ok ? r.rows : 0, `anon ${sql}`).toBe(0);
+          if (r.ok) expect(r.keys, `anon ${sql}`).toEqual([]);
+          else expect(r.msg, `anon ${sql}`).toMatch(DENIED);
         }
+
+        // A valid INSERT (the same statement the owner's own insert uses) must be refused
+        // by RLS or privilege, not by some unrelated error.
+        const ins = await attempt(seed.sql({ ...b.ctx, n: String(nextN++) }));
+        expect(ins.ok, `anon insert ${t}`).toBe(false);
+        if (!ins.ok) expect(ins.msg, `anon insert ${t}`).toMatch(DENIED);
       });
     }
   });
 
   it("rep A sees only A's rows in every table, and cannot update or delete B's", async () => {
-    const tables = await publicTables();
-    for (const t of tables) {
-      const own = hasPolicy(t, ['ALL', 'SELECT']) ? counts.get(t)! : 0;
+    for (const t of await publicTables()) {
+      const k = await keyExpr(t);
+      // Where no policy opens the table A sees nothing at all.
+      const own = hasPolicy(t, ['ALL', 'SELECT']) ? a.keys.get(t)! : new Set<string>();
+      const theirs = b.keys.get(t)!;
       await asRole('authenticated', a.userId, true, async () => {
-        const sel = await attempt(`select * from public.${t}`);
+        const sel = await attempt(`select ${k} as k from public."${t}"`);
         expect(sel.ok, `select ${t}`).toBe(true);
-        // Exactly A's own rows (and none at all where no policy opens the table).
-        expect(sel.ok && sel.selected, `A sees only A's rows in ${t}`).toBe(own);
+        const seen = new Set(sel.ok ? sel.keys : []);
+        expect([...seen].sort(), `A sees exactly A's rows in ${t}`).toEqual([...own].sort());
+        expect(
+          [...seen].filter((x) => theirs.has(x) && !own.has(x)),
+          `B's rows visible to A in ${t}`,
+        ).toEqual([]);
 
         const col = await firstColumn(t);
-        const upd = await attempt(`update public.${t} set "${col}" = "${col}"`);
-        // Never more than A's own rows; a trigger or policy refusal is also fine.
-        if (upd.ok) expect(upd.rows, `A update ${t}`).toBeLessThanOrEqual(own);
-        else expect(upd.msg, `A update ${t}`).toMatch(DENIED);
-        const del = await attempt(`delete from public.${t}`);
-        if (del.ok) expect(del.rows, `A delete ${t}`).toBeLessThanOrEqual(own);
-        else expect(del.msg, `A delete ${t}`).toMatch(DENIED_OR_OWN_FK);
+        const upd = await attempt(
+          `update public."${t}" set "${col}" = "${col}" returning ${k} as k`,
+        );
+        if (upd.ok) {
+          expect(
+            upd.keys.filter((x) => !own.has(x)),
+            `A updated rows that are not A's in ${t}`,
+          ).toEqual([]);
+        } else expect(upd.msg, `A update ${t}`).toMatch(DENIED);
+        const del = await attempt(`delete from public."${t}" returning ${k} as k`);
+        if (del.ok) {
+          expect(
+            del.keys.filter((x) => !own.has(x)),
+            `A deleted rows that are not A's in ${t}`,
+          ).toEqual([]);
+        } else expect(del.msg, `A delete ${t}`).toMatch(DENIED_OR_OWN_FK);
       });
+    }
+  });
+
+  it("rep A neither sees nor changes a rating that hangs off B's session, even with A's user id", async () => {
+    // A historical mismatched row: A's user_id on B's session.
+    await db.exec('begin');
+    try {
+      await db.query(
+        `insert into public.pitch_ratings (session_id, user_id, pitch, rating)
+         values ($1, $2, 'mismatched', 1)`,
+        [b.ctx.s, a.userId],
+      );
+      await db.exec('grant all on all tables in schema public to anon, authenticated');
+      await db.query(`select set_config('request.jwt.claim.sub', $1, true)`, [a.userId]);
+      await db.exec('set local role authenticated');
+      const sel = await attempt(`select pitch as k from public.pitch_ratings`);
+      expect(sel.ok && sel.keys).not.toContain('mismatched');
+      const upd = await attempt(
+        `update public.pitch_ratings set reason = 'x' where pitch = 'mismatched' returning pitch as k`,
+      );
+      expect(upd.ok && upd.keys).toEqual([]);
+      const del = await attempt(
+        `delete from public.pitch_ratings where pitch = 'mismatched' returning pitch as k`,
+      );
+      expect(del.ok && del.keys).toEqual([]);
+    } finally {
+      await db.exec('rollback');
     }
   });
 
