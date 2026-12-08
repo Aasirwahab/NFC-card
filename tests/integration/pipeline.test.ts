@@ -569,6 +569,36 @@ describe('the quality gate in the loop (§14.2)', () => {
 });
 
 describe('an edit mid-run (the stale-edit race from Phase 3)', () => {
+  it('never starts model work for a denied revision written just after claim', async () => {
+    const { userId, sessionId, jobId } = await prospect({
+      prospect_company: 'BuildRite Plant Hire',
+    });
+    const pitchModel = mockPitchModel();
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const store = pgliteJobStore(db);
+    const claimed = store.claim.bind(store);
+    store.claim = async (worker, types) => {
+      const job = await claimed(worker, types);
+      if (job) {
+        await db.query(
+          `select public.save_session_details($1, $2, '{"prospect_name":"Anna"}', false)`,
+          [sessionId, userId],
+        );
+      }
+      return job;
+    };
+
+    await runNext(runner(web, { store }));
+
+    expect(await job(jobId)).toMatchObject({ status: 'dead', attempts: 1 });
+    expect(await session(sessionId)).toMatchObject({
+      enrichment_status: 'failed',
+      enrichment_last_error: 'daily_budget',
+    });
+    expect(web.researchModelMock.doGenerateCalls).toHaveLength(0);
+    expect(pitchModel.doGenerateCalls).toHaveLength(0);
+  });
+
   it('restarts against the new details instead of committing the old ones', async () => {
     let edited = false;
     const mock = mockPitchModel();
@@ -602,11 +632,11 @@ describe('an edit mid-run (the stale-edit race from Phase 3)', () => {
     expect(s.generated_pitch).not.toMatch(/idle machine/i);
 
     // Still exactly one job for the session — the edit did not need a second.
-    const { rows } = await db.query<{ n: number }>(
-      `select count(*)::int as n from public.jobs where session_id = $1`,
+    const { rows } = await db.query(
+      `select status, attempts from public.jobs where session_id = $1`,
       [sessionId],
     );
-    expect(rows[0]!.n).toBe(1);
+    expect(rows).toEqual([{ status: 'succeeded', attempts: 2 }]);
   });
 });
 

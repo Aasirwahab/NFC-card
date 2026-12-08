@@ -5,8 +5,30 @@ import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { serviceClient } from '@/lib/db/service';
-import { failedOnlyOnLinks, grandfatherLinks, sessionDetailsSchema } from '@/lib/schemas/sessions';
+import {
+  failedOnlyOnLinks,
+  grandfatherLinks,
+  sessionDetailsSchema,
+  type SessionDetails,
+} from '@/lib/schemas/sessions';
 import { isUuid } from '@/lib/domain/ids';
+
+function kickEnrichmentAfterResponse(sessionId: string) {
+  // The minute-by-minute cron handles jobs if the after() kick is missed.
+  after(async () => {
+    try {
+      await kickWorkers();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'kick_failed',
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  });
+}
 
 /**
  * PATCH /api/sessions/[id] — add or edit details (spec §15.2).
@@ -38,32 +60,48 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
       if (rowError) throw new Error(`session lookup failed: ${rowError.message}`);
       details = grandfatherLinks(body, row);
     }
-    if (!details) {
-      return fail('invalid_request', 400, {
-        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-      });
-    }
+  }
+  if (!details) {
+    return fail('invalid_request', 400, {
+      issues: parsed.error?.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
   }
 
   // A malformed id must not spend the budget.
   if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
 
-  // Saving a lead always succeeds. The enrichment budget gates only the job: over
-  // budget, the details are saved and the page falls back to the template pitch.
-  // A job already queued or running has paid; a new pitch after an edit pays again.
-  // With no pitch model (production on the mock) no worker would ever claim an enrich job, so
-  // none is queued: the details are saved and the page shows the template pitch at once.
-  const { data: existing, error: existingError } = await db
-    .from('jobs')
-    .select('id')
-    .eq('session_id', id)
-    .eq('type', 'enrich')
-    .in('status', ['queued', 'running'])
-    .limit(1);
-  if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
-  const enqueue =
-    !enrichmentDisabled() &&
-    (existing.length > 0 || (await spendDailyBudget(rep.userId, 'enrichment')) === null);
+  let enqueue = false;
+  if (!enrichmentDisabled()) {
+    // Read the job and the rep's session in one query. An identical retry of
+    // a paid revision needs no write, so it cannot race an edit into a free revision.
+    const { data: existing, error: existingError } = await db
+      .from('jobs')
+      .select('payload_revision:payload->details_revision, sessions!inner(*)')
+      .eq('session_id', id)
+      .eq('type', 'enrich')
+      .in('status', ['queued', 'running'])
+      .eq('sessions.user_id', rep.userId)
+      .eq('sessions.status', 'active')
+      .limit(1);
+    if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
+
+    const liveJob = existing[0];
+    const saved = liveJob?.sessions;
+    if (
+      saved?.details_completed_at &&
+      liveJob?.payload_revision === saved.details_revision &&
+      Object.entries(details).every(
+        ([key, value]) =>
+          JSON.stringify(value) === JSON.stringify(saved[key as keyof SessionDetails]),
+      )
+    ) {
+      kickEnrichmentAfterResponse(id);
+      return json({ session: saved });
+    }
+
+    // A denial still saves the details and lets the page fall back to its template.
+    enqueue = (await spendDailyBudget(rep.userId, 'enrichment')) === null;
+  }
 
   const { data: session, error } = await db.rpc('save_session_details', {
     p_session_id: id,
@@ -81,25 +119,7 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     throw new Error(`save_session_details failed: ${error.message}`);
   }
 
-  // The fast path (§13): start a worker once the response has gone back to the
-  // rep, so the save never waits on it. The minute-by-minute cron is the safety
-  // net if this is missed — a missed kick costs at most sixty seconds.
-  if (!enqueue) return json({ session });
-
-  after(async () => {
-    try {
-      await kickWorkers();
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: 'kick_failed',
-          sessionId: id,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
-  });
-
+  if (enqueue) kickEnrichmentAfterResponse(id);
   return json({ session });
 });
 

@@ -378,7 +378,15 @@ describe('keeping the session in step (§10.2, §16)', () => {
       `select id from public.jobs where session_id = $1`,
       [sessionId],
     );
-    return { sessionId, jobId: rows[0]!.id };
+    return { sessionId, userId: fx.userId, jobId: rows[0]!.id };
+  }
+
+  async function edit(sessionId: string, ownerId: string, enqueue: boolean) {
+    await db.query(`select public.save_session_details($1, $2, '{"prospect_name":"Anna"}', $3)`, [
+      sessionId,
+      ownerId,
+      enqueue,
+    ]);
   }
 
   async function session(id: string) {
@@ -443,6 +451,136 @@ describe('keeping the session in step (§10.2, §16)', () => {
     );
     expect(rows[0]!.n).toBe(1);
   });
+
+  it('cancels only queued enrichment when the budget refuses a save', async () => {
+    const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+    await db.query(
+      `insert into public.jobs(type, session_id, user_id) values ('followup', $1, $2)`,
+      [sessionId, userId],
+    );
+
+    await edit(sessionId, userId, false);
+
+    expect(await jobRow(jobId)).toMatchObject({ status: 'dead', last_error: 'daily_budget' });
+    expect(await store.claim('worker', ['enrich'])).toBeNull();
+    expect(await store.claim('worker', ['followup'])).not.toBeNull();
+    expect(await session(sessionId)).toMatchObject({
+      enrichment_status: 'failed',
+      enrichment_last_error: 'daily_budget',
+    });
+  });
+
+  it('does not claim a queued job left behind by a pre-migration budget refusal', async () => {
+    const { sessionId, jobId } = await sessionWithEnrichJob();
+    await db.query(`update public.jobs set payload = '{}' where id = $1`, [jobId]);
+    await db.query(
+      `update public.sessions
+          set enrichment_status = 'failed', details_revision = 2, enrichment_last_error = 'daily_budget'
+        where id = $1`,
+      [sessionId],
+    );
+
+    expect(await store.claim('worker', ['enrich'])).toBeNull();
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'dead',
+      attempts: 0,
+      last_error: 'daily_budget',
+    });
+  });
+
+  it('queues fresh work when a superseded job dies before saving a snapshot', async () => {
+    const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+    expect((await store.claim('worker', ['enrich']))?.id).toBe(jobId);
+    await edit(sessionId, userId, true);
+
+    expect(await store.fail(jobId, 'worker', 'failed on old details', null)).toBe('dead');
+    expect(await session(sessionId)).toMatchObject({
+      enrichment_status: 'queued',
+      enrichment_last_error: null,
+    });
+    const { rows } = await db.query(
+      `select id, payload, attempts from public.jobs where session_id = $1 and status = 'queued'`,
+      [sessionId],
+    );
+    expect(rows).toEqual([
+      { id: expect.not.stringMatching(jobId), payload: { details_revision: 2 }, attempts: 0 },
+    ]);
+    const { rows: events } = await db.query(
+      `select id from public.session_events where session_id = $1 and type = 'enrichment_failed'`,
+      [sessionId],
+    );
+    expect(events).toEqual([]);
+  });
+
+  it('uses the claimed revision if a worker dies after reading a newer snapshot', async () => {
+    const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+    await store.claim('worker', ['enrich']);
+    await edit(sessionId, userId, true);
+    await store.saveStep(jobId, 'worker', 'snapshot', { session: { details_revision: 2 } });
+    await db.query(
+      `update public.jobs set attempts = max_attempts, locked_at = now() - interval '1 hour'
+        where id = $1`,
+      [jobId],
+    );
+
+    expect(await store.reap(300)).toEqual([{ jobId, jobType: 'enrich', outcome: 'dead' }]);
+    expect(await session(sessionId)).toMatchObject({ enrichment_status: 'queued' });
+    expect(await store.claim('next-worker', ['enrich'])).toMatchObject({
+      payload: { details_revision: 2 },
+      attempts: 1,
+    });
+  });
+
+  it('re-queues an edit saved after the pitch commit and before job completion', async () => {
+    const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+    await store.claim('worker', ['enrich']);
+    await store.saveStep(jobId, 'worker', 'snapshot', { session: { details_revision: 1 } });
+    const { rows } = await db.query(
+      `select public.complete_enrichment($1, '{}', 'Old pitch', 'test', 1) as outcome`,
+      [sessionId],
+    );
+    expect(rows).toEqual([{ outcome: 'committed' }]);
+
+    await edit(sessionId, userId, true);
+    expect(await store.complete(jobId, 'wrong-worker')).toBe(false);
+    expect(await store.complete(jobId, 'worker')).toBe(true);
+    expect(await jobRow(jobId)).toMatchObject({
+      status: 'queued',
+      attempts: 1,
+      steps: {},
+      locked_by: null,
+    });
+    expect(await store.claim('next-worker', ['enrich'])).toMatchObject({
+      id: jobId,
+      payload: { details_revision: 2 },
+      attempts: 2,
+    });
+  });
+
+  it.each(['restart', 'yield', 'fail', 'reap'] as const)(
+    'does not let a running job %s into an unbudgeted revision',
+    async (transition) => {
+      const { sessionId, userId, jobId } = await sessionWithEnrichJob();
+      await store.claim('worker', ['enrich']);
+      await edit(sessionId, userId, false);
+      expect(await jobRow(jobId)).toMatchObject({ status: 'running', locked_by: 'worker' });
+
+      if (transition === 'fail') {
+        expect(await store.fail(jobId, 'worker', 'transient error', 0)).toBe('dead');
+      } else if (transition === 'reap') {
+        await db.query(
+          `update public.jobs set locked_at = now() - interval '1 hour' where id = $1`,
+          [jobId],
+        );
+        expect(await store.reap(300)).toEqual([{ jobId, jobType: 'enrich', outcome: 'dead' }]);
+      } else {
+        expect(await store[transition](jobId, 'worker')).toBe(true);
+      }
+
+      expect(await jobRow(jobId)).toMatchObject({ status: 'dead', last_error: 'daily_budget' });
+      expect(await store.claim('next-worker', ['enrich'])).toBeNull();
+    },
+  );
 
   it('leaves a voided session voided when void_session kills its job', async () => {
     const { sessionId } = await sessionWithEnrichJob();
