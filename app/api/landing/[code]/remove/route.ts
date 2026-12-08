@@ -6,6 +6,7 @@ import { serviceClient } from '@/lib/db/service';
 import { isUnverifiedSticker } from '@/lib/domain/render-state';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { contactTokenHash, prospectAnswerHash } from '@/lib/landing/contact';
+import { sameOrigin } from '@/lib/security/origin';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
@@ -16,15 +17,26 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
  * the session, the chat, the booking record and the queued jobs go, and the card is
  * voided so it cannot be re-used for the same person.
  *
- * It needs proof it is the prospect's own browser (see below): any of the answers,
- * request or first-visit cookies. The answer is the same
- * whether or not anything was deleted, so this reveals nothing about which codes exist. Limited to 5 an hour per card and IP, and 30 an hour per card.
+ * It needs proof it is the prospect's own browser, and the proof sets the scope:
  *
- *   200 { ok: true }    404 not_found (malformed code)    429 rate_limited
+ *   - FULL erasure (the session and everything on it): the Phone Card screen cookie, the
+ *     answers cookie of the browser that submitted details, or the first-visit cookie of
+ *     the browser that first opened the card (route /visit).
+ *   - REQUEST only: the request cookie of a browser that asked for a call back. It
+ *     deletes that browser's own request(s) and the contact details given with them, and
+ *     leaves the session alone. A request alone never grants erasure of the record.
+ *
+ * A full removal leaves the rep a notice with no personal data (prospect_removals, shown
+ * on Today); a request removal is a session event on the lead. The answer is the same
+ * whether or not anything was deleted, so this reveals nothing about which codes exist.
+ * Same-origin only; limited to 5 an hour per card and IP, and 30 an hour per card.
+ *
+ *   200 { ok: true, removed, scope? }    403 forbidden    404 not_found    429 rate_limited
  */
 export const dynamic = 'force-dynamic';
 
-export async function POST(_request: Request, context: { params: Promise<{ code: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ code: string }> }) {
+  if (!sameOrigin(request)) return fail('forbidden', 403);
   const code = normaliseCode((await context.params).code);
   if (!isValidCode(code)) return fail('not_found', 404);
 
@@ -67,60 +79,64 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   }
 
   // A written-but-unverified sticker is the neutral page: nothing here, same answer.
-  // Knowing the code is not enough: the same proof the page uses is needed. A Phone
-  // Card needs its screen cookie; a physical card needs the prospect-answers cookie
-  // of the browser that submitted details, the request cookie of one that asked for a call, or the
-  // first-visit cookie of the browser that first opened the card. Without it nothing happens, same answer.
+  // Knowing the code is not enough: the same proof the page uses is needed. Without it
+  // nothing happens, and the answer is the same.
   const jar = await cookies();
   const hash = prospectAnswerHash(code, undefined, jar);
-  let proven = false;
+  let fullProof: 'screen' | 'answers' | 'first_visit' | null = null;
   if (card && session) {
-    if (card.screen_issued_at) proven = await mayOpenCard(card, code, session);
-    else if (hash && hash === session.prospect_answer_token_hash) proven = true;
+    if (card.screen_issued_at)
+      fullProof = (await mayOpenCard(card, code, session)) ? 'screen' : null;
+    else if (hash && hash === session.prospect_answer_token_hash) fullProof = 'answers';
     else if (
       // The first browser to open the card holds this token (route /visit).
       session.prospect_visit_token_hash &&
       contactTokenHash(jar.get('prospect_visit')?.value) === session.prospect_visit_token_hash
     )
-      proven = true;
-    else {
-      // A prospect who only asked for a call back holds the request cookie, not the
-      // answers one. It proves the browser if it matches a request on this card.
-      const requestHash = contactTokenHash(jar.get('prospect_requests')?.value);
-      if (requestHash) {
-        try {
-          proven = !!readOne(
-            'remove request read',
-            await db
-              .from('prospect_requests')
-              .select('id')
-              .eq('session_id', session.id)
-              .eq('requester_token_hash', requestHash)
-              .limit(1)
-              .maybeSingle(),
-          );
-        } catch (error) {
-          if (!(error instanceof DbReadError)) throw error;
-          console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
-          return fail('internal_error', 500);
-        }
-      }
-    }
+      fullProof = 'first_visit';
   }
-  if (card && session && proven) {
-    const { error } = await db.rpc('delete_session', {
+
+  if (card && session && fullProof) {
+    const { error } = await db.rpc('prospect_remove_session', {
       p_session_id: session.id,
       p_user_id: session.user_id,
+      p_proof: fullProof,
     });
     if (error) {
       console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
       return fail('internal_error', 500);
     }
-    // No personal data in the log: only that a prospect used the control.
-    console.error(JSON.stringify({ event: 'prospect_removed_own_record' }));
+    // No personal data in the log: only that a prospect used the control, and how.
+    console.error(JSON.stringify({ event: 'prospect_removed_own_record', proof: fullProof }));
+    return json({ ok: true, removed: true, scope: 'session' });
+  }
+
+  // Only a request cookie: this caller's own request(s), not the session.
+  const requestHash = contactTokenHash(jar.get('prospect_requests')?.value);
+  if (card && session && !card.screen_issued_at && requestHash) {
+    const { data, error } = await db
+      .from('prospect_requests')
+      .delete()
+      .eq('session_id', session.id)
+      .eq('requester_token_hash', requestHash)
+      .select('id');
+    if (error) {
+      console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+      return fail('internal_error', 500);
+    }
+    if (data && data.length > 0) {
+      jar.delete({ name: 'prospect_requests', path: `/api/landing/${code}` });
+      // The lead stays, so the rep's own history for it says what happened.
+      await db.from('session_events').insert({
+        session_id: session.id,
+        type: 'prospect_removed_request',
+      });
+      console.error(JSON.stringify({ event: 'prospect_removed_own_request' }));
+      return json({ ok: true, removed: true, scope: 'request' });
+    }
   }
 
   // removed: false tells this browser only that it could not prove the record is its own,
   // so the page never claims an erasure that did not happen.
-  return json({ ok: true, removed: proven });
+  return json({ ok: true, removed: false });
 }

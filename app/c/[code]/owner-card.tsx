@@ -163,7 +163,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         ) : null}
       </main>
 
-      <Footer removeCode={resolved.screenQr ? code : undefined} />
+      <Footer removeCode={resolved.screenQr || resolved.sessionId ? code : undefined} />
     </div>
   );
 }

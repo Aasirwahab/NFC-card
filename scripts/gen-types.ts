@@ -104,6 +104,10 @@ const FUNCTIONS = `    {
         Args: { p_now?: string };
         Returns: number;
       };
+      queue_request_alerts: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
       save_followup_draft: {
         Args: { p_session_id: string; p_channel: string; p_text: string };
         Returns: boolean;
@@ -131,6 +135,10 @@ const FUNCTIONS = `    {
       };
       delete_session: {
         Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      prospect_remove_session: {
+        Args: { p_session_id: string; p_user_id: string; p_proof: string };
         Returns: boolean;
       };
       purge_expired_sessions: {

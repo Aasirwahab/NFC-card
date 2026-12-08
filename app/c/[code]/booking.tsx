@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import styles from '@/app/ui-slice.module.css';
-import Cal from '@calcom/embed-react';
+import Cal, { getCalApi } from '@calcom/embed-react';
+import { useRouter } from 'next/navigation';
 import { CalendarDays } from 'lucide-react';
 import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
@@ -43,6 +44,27 @@ export function Booking({
   useEffect(() => {
     if (open) calendar.current?.scrollIntoView({ block: 'start' });
   }, [open]);
+
+  // Once Cal.com confirms a booking, re-read the page: the server now knows it is booked,
+  // so "You're booked in" replaces the form instead of the stale calendar.
+  const router = useRouter();
+  useEffect(() => {
+    if (!open || preview) return;
+    let live = true;
+    void getCalApi()
+      .then((cal) =>
+        (cal as unknown as (...args: unknown[]) => void)('on', {
+          action: 'bookingSuccessful',
+          callback: () => {
+            if (live) router.refresh();
+          },
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [open, preview, router]);
 
   if (preview) {
     return (

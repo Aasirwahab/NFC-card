@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 25 tables by scripts/gen-types.ts.
+ * Generated from 26 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -806,6 +806,45 @@ export type Database = {
           },
         ];
       };
+      prospect_removals: {
+        Row: {
+          id: string;
+          user_id: string;
+          event_id: string | null;
+          removed_at: string;
+          proof: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          event_id?: string | null;
+          removed_at?: string;
+          proof: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          event_id?: string | null;
+          removed_at?: string;
+          proof?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'prospect_removals_event_id_fkey';
+            columns: ['event_id'];
+            isOneToOne: false;
+            referencedRelation: 'events';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'prospect_removals_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       prospect_requests: {
         Row: {
           id: string;
@@ -820,6 +859,7 @@ export type Database = {
           status: string;
           done_at: string | null;
           created_at: string;
+          alert_sent_at: string | null;
         };
         Insert: {
           id?: string;
@@ -834,6 +874,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Update: {
           id?: string;
@@ -848,6 +889,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Relationships: [
           {
@@ -968,8 +1010,8 @@ export type Database = {
           prospect_submitted_phone: string | null;
           prospect_consent_at: string | null;
           prospect_answer_token_hash: string | null;
-          prospect_visit_token_hash: string | null;
           prospect_form_answers: Json | null;
+          prospect_visit_token_hash: string | null;
         };
         Insert: {
           id: string;
@@ -1021,8 +1063,8 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
-          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
         };
         Update: {
           id?: string;
@@ -1074,8 +1116,8 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
-          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
         };
         Relationships: [
           {
@@ -1289,6 +1331,10 @@ export type Database = {
         Args: { p_now?: string };
         Returns: number;
       };
+      queue_request_alerts: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
       save_followup_draft: {
         Args: { p_session_id: string; p_channel: string; p_text: string };
         Returns: boolean;
@@ -1316,6 +1362,10 @@ export type Database = {
       };
       delete_session: {
         Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      prospect_remove_session: {
+        Args: { p_session_id: string; p_user_id: string; p_proof: string };
         Returns: boolean;
       };
       purge_expired_sessions: {

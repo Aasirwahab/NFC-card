@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
+  email: false,
   claim: vi.fn(),
   rpc: vi.fn(),
   alert: vi.fn(),
@@ -10,6 +11,7 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/env', () => ({ env: { CRON_SECRET: 's'.repeat(32), RETENTION_MONTHS: 12 } }));
+vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => m.email }));
 vi.mock('@/lib/alert', () => ({ alert: m.alert }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ rpc: m.rpc }) }));
 vi.mock('@/lib/jobs/kick', () => ({
@@ -34,6 +36,7 @@ const call = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   m.rpc.mockResolvedValue({ data: 0, error: null });
+  m.email = false;
   m.read.mockResolvedValue(null);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -86,5 +89,23 @@ describe('cron retention purge claim', () => {
     m.read.mockResolvedValue(new Date(Date.now() - 86_400_000).toISOString());
     await call();
     expect(m.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('cron request-alert sweep', () => {
+  it('re-queues unalerted callback requests when email is configured', async () => {
+    m.claim.mockResolvedValue(false);
+    m.email = true;
+    m.rpc.mockImplementation(async (name: string) => ({
+      data: name === 'queue_request_alerts' ? 2 : 0,
+      error: null,
+    }));
+    expect((await (await call()).json()).requestAlertsQueued).toBe(2);
+  });
+
+  it('does not sweep with email off: the job could send nothing and would loop', async () => {
+    m.claim.mockResolvedValue(false);
+    await call();
+    expect(m.rpc).not.toHaveBeenCalledWith('queue_request_alerts');
   });
 });

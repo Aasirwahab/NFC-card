@@ -1,6 +1,7 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { serviceClient } from '@/lib/db/service';
 import { kickWorkers } from '@/lib/jobs/kick';
@@ -24,6 +25,10 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
 
   // A malformed id must not spend the budget.
   if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
+
+  // No pitch model in production: the enrich handler is not registered, so a queued job
+  // would never run and the page would wait on it for good. Same guard as the save route.
+  if (enrichmentDisabled()) return fail('enrichment_disabled', 409);
 
   const over = await spendDailyBudget(rep.userId, 'enrichment');
   if (over) return over;

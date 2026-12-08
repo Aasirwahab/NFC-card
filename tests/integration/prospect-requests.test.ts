@@ -255,3 +255,129 @@ describe('prospect request storage and privacy', () => {
     expect((await status()).rows).toEqual([{ status: 'done' }]);
   });
 });
+
+describe('the unalerted-request sweep', () => {
+  const sweep = async (at: string) =>
+    (
+      await db.query<{ n: number }>('select public.queue_request_alerts($1::timestamptz) as n', [
+        at,
+      ])
+    ).rows[0]!.n;
+  const jobs = async (sessionId: string) =>
+    (
+      await db.query(
+        `select 1 from public.jobs where session_id = $1 and type = 'notify_contact'`,
+        [sessionId],
+      )
+    ).rows.length;
+
+  it('queues an old open request with no alert, once, and never an alerted or young one', async () => {
+    const { sessionId } = await contact();
+    const made = await request(sessionId);
+    const created = (
+      await db.query<{ t: string }>(
+        'select created_at::text as t from public.prospect_requests where id = $1',
+        [made.id],
+      )
+    ).rows[0]!.t;
+    const plus = (minutes: number) =>
+      `select (($1::timestamptz) + make_interval(mins => ${minutes}))::text as t`;
+    const at = async (minutes: number) =>
+      (await db.query<{ t: string }>(plus(minutes), [created])).rows[0]!.t;
+
+    // Other tests share this database: assert on this session's job, not the count.
+    await sweep(await at(1));
+    expect(await jobs(sessionId)).toBe(0); // under two minutes: its own enqueue handles it
+    await sweep(await at(3));
+    expect(await jobs(sessionId)).toBe(1);
+    await sweep(await at(4)); // a live job already exists: still one
+    expect(await jobs(sessionId)).toBe(1);
+    await db.query(`delete from public.jobs where session_id = $1`, [sessionId]);
+
+    await db.query('update public.prospect_requests set alert_sent_at = now() where id = $1', [
+      made.id,
+    ]);
+    await sweep(await at(5));
+    expect(await jobs(sessionId)).toBe(0); // alerted: never again
+  });
+
+  it('ignores a withdrawn request and one older than three days', async () => {
+    const { sessionId } = await contact();
+    const made = await request(sessionId);
+    const created = (
+      await db.query<{ t: string }>(
+        'select created_at::text as t from public.prospect_requests where id = $1',
+        [made.id],
+      )
+    ).rows[0]!.t;
+    const later = async (interval: string) =>
+      (
+        await db.query<{ t: string }>(
+          `select (($1::timestamptz) + interval '${interval}')::text as t`,
+          [created],
+        )
+      ).rows[0]!.t;
+    await sweep(await later('4 days'));
+    expect(await jobs(sessionId)).toBe(0);
+    await db.query(`update public.prospect_requests set status = 'withdrawn' where id = $1`, [
+      made.id,
+    ]);
+    await sweep(await later('5 minutes'));
+    expect(await jobs(sessionId)).toBe(0);
+  });
+});
+
+describe('the sweep and a rep with no email', () => {
+  it('never queues an alert for a rep who has no email address', async () => {
+    const { sessionId, userId } = await contact();
+    await request(sessionId);
+    await db.query('update auth.users set email = null where id = $1', [userId]);
+    await db.query("select public.queue_request_alerts(now() + interval '5 minutes')");
+    expect(
+      (await db.query(`select 1 from public.jobs where session_id = $1`, [sessionId])).rows,
+    ).toHaveLength(0);
+  });
+});
+
+describe('the removal notice', () => {
+  it('deletes the session and leaves the rep a notice with no personal data', async () => {
+    const { sessionId, userId, eventId } = await contact();
+    expect(
+      (
+        await db.query('select public.prospect_remove_session($1, $2, $3) as done', [
+          sessionId,
+          userId,
+          'first_visit',
+        ])
+      ).rows,
+    ).toEqual([{ done: true }]);
+    expect(
+      (await db.query('select 1 from public.sessions where id = $1', [sessionId])).rows,
+    ).toHaveLength(0);
+    const notices = (
+      await db.query<{ user_id: string; event_id: string; proof: string }>(
+        'select user_id, event_id, proof from public.prospect_removals where user_id = $1',
+        [userId],
+      )
+    ).rows;
+    expect(notices).toEqual([{ user_id: userId, event_id: eventId, proof: 'first_visit' }]);
+  });
+
+  it("writes no notice for a session that is not the caller's", async () => {
+    const { sessionId, eventId } = await contact();
+    const other = crypto.randomUUID();
+    expect(
+      (
+        await db.query('select public.prospect_remove_session($1, $2, $3) as done', [
+          sessionId,
+          other,
+          'answers',
+        ])
+      ).rows,
+    ).toEqual([{ done: false }]);
+    expect(
+      (await db.query('select 1 from public.prospect_removals where event_id = $1', [eventId]))
+        .rows,
+    ).toHaveLength(0);
+  });
+});

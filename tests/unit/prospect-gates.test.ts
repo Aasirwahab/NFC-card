@@ -170,7 +170,7 @@ const set = (name: keyof typeof scenarios) => Object.assign(state, scenarios[nam
 const post = (path: string, body?: unknown) =>
   new Request(`https://example.com${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: 'https://app.example' },
     body: body ? JSON.stringify(body) : undefined,
   });
 const ask = () => chat(post('/api/chat', { code: CODE, message: 'How long does setup take?' }));
@@ -434,9 +434,10 @@ describe('remove my details', () => {
   it('still deletes a session without details', async () => {
     set('no details');
     await remove(post('/x'), params);
-    expect(state.rpc).toHaveBeenCalledWith('delete_session', {
+    expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
       p_session_id: '11111111-1111-4111-8111-111111111111',
       p_user_id: '22222222-2222-4222-8222-222222222222',
+      p_proof: expect.any(String),
     });
   });
   it('does nothing for an unverified card, and answers the same', async () => {
@@ -448,9 +449,10 @@ describe('remove my details', () => {
   it.each(['ready', 'held'])('still deletes when %s', async (name) => {
     set(name);
     await remove(post('/x'), params);
-    expect(state.rpc).toHaveBeenCalledWith('delete_session', {
+    expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
       p_session_id: '11111111-1111-4111-8111-111111111111',
       p_user_id: '22222222-2222-4222-8222-222222222222',
+      p_proof: expect.any(String),
     });
   });
 });

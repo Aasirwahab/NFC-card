@@ -34,6 +34,7 @@ function harness(
   const sent: OutgoingEmail[] = [];
   const logs: { event: string; details: Record<string, unknown> }[] = [];
   const recorded: string[] = [];
+  const recordedRequests: (string | undefined)[] = [];
   const kinds: Kind[] = [];
   const alerted = new Set<string>();
   const checkpoints = new Map<string, unknown>();
@@ -52,7 +53,8 @@ function harness(
           ? lastAlert
           : null) ?? null,
     alreadyAlerted: async (_id, kind, consentAt) => alerted.has(`${kind}:${consentAt}`),
-    recordAlert: async (id, kind, consentAt) => {
+    recordAlert: async (id, kind, consentAt, requestId) => {
+      recordedRequests.push(requestId);
       recorded.push(id);
       kinds.push(kind);
       alerted.add(`${kind}:${consentAt}`);
@@ -76,7 +78,7 @@ function harness(
       },
     }) as unknown as JobContext;
 
-  return { handler, context, sent, logs, recorded, kinds, alerted };
+  return { handler, context, sent, logs, recorded, recordedRequests, kinds, alerted };
 }
 
 describe('the notify_contact handler', () => {
@@ -146,6 +148,14 @@ describe('the notify_contact handler', () => {
       await handler(context());
       expect(sent).toHaveLength(1);
       expect(kinds).toEqual(['request']);
+    });
+    it('keys the email and the record by request id, so a re-queue never sends twice', async () => {
+      const withId = { ...asked, requestId: 'req-1' };
+      const { handler, context, sent, recordedRequests } = harness(withId);
+      await handler(context());
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.idempotencyKey).toBe(`notify_contact:${SESSION}:request:req-1`);
+      expect(recordedRequests).toEqual(['req-1']);
     });
     it('does not repeat an alert already sent for the same request (job retry)', async () => {
       const { handler, context, sent, alerted } = harness(asked);

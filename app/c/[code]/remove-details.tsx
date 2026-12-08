@@ -10,19 +10,19 @@ import { apiSend } from '@/lib/http/client';
  */
 export function RemoveDetails({ code }: { code: string }) {
   const router = useRouter();
-  const [step, setStep] = useState<'idle' | 'confirm' | 'busy' | 'done' | 'unproven' | 'error'>(
-    'idle',
-  );
+  const [step, setStep] = useState<
+    'idle' | 'confirm' | 'busy' | 'done' | 'request_done' | 'unproven' | 'error'
+  >('idle');
 
   async function remove() {
     setStep('busy');
     try {
-      const result = await apiSend<{ removed?: boolean }>(
+      const result = await apiSend<{ removed?: boolean; scope?: 'session' | 'request' }>(
         `/api/landing/${code}/remove`,
         'POST',
         {},
       );
-      setStep(result?.removed ? 'done' : 'unproven');
+      setStep(!result?.removed ? 'unproven' : result.scope === 'request' ? 'request_done' : 'done');
       // The open page still holds the name and pitch; re-render it without them.
       if (result?.removed) router.refresh();
     } catch {
@@ -34,6 +34,14 @@ export function RemoveDetails({ code }: { code: string }) {
     return (
       <p role="status" className="text-ink mt-4 text-[13px]">
         Done. Your details have been removed and this page no longer shows them.
+      </p>
+    );
+  }
+
+  if (step === 'request_done') {
+    return (
+      <p role="status" className="text-ink mt-4 text-[13px]">
+        Done. Your call-back request and the contact details you gave with it have been removed.
       </p>
     );
   }

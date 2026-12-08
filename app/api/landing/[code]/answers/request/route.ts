@@ -12,7 +12,9 @@ import {
   prospectAnswerHash,
   prospectContactAccess,
   queueContactAlert,
+  spendContactBucket,
 } from '@/lib/landing/contact';
+import { setProspectCookie } from '@/lib/landing/cookies';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +27,7 @@ export const POST = (request: Request, context: Context) => handle(request, cont
 export const DELETE = (request: Request, context: Context) => handle(request, context, 'cancel');
 
 async function handle(request: Request, context: Context, action: 'read' | 'write' | 'cancel') {
-  const access = await prospectContactAccess((await context.params).code, action === 'write');
+  const access = await prospectContactAccess((await context.params).code);
   if (access instanceof Response) return access;
   const { resolved, cookieStore, db } = access;
   const { session, code } = resolved;
@@ -42,6 +44,9 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
   if (action === 'write') {
     const parsed = prospectRequestSchema.safeParse(await readJson(request));
     if (!parsed.success) return fail('invalid_request', 400);
+    // Charged only now: a post that fails validation never spends the card's quota.
+    const limited = await spendContactBucket(code);
+    if (limited) return limited;
     const token = tokenHash ? null : contactToken();
     const { data: saved, error } = await db.rpc('replace_prospect_request', {
       p_session_id: session.id,
@@ -60,14 +65,13 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       return fail(code, 409);
     }
     if (error || !saved) return fail('unavailable', 503);
-    if (token)
-      cookieStore.set('prospect_requests', token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: 'lax',
-        path: `/api/landing/${code}`, // also sent to /remove, which accepts it as proof
-        maxAge: 60 * 60 * 24 * 30,
-      });
+    // Also renews a request cookie issued at the old, narrower path (answers/request).
+    setProspectCookie(
+      cookieStore,
+      'prospect_requests',
+      cookieStore.get('prospect_requests')?.value ?? token!,
+      code,
+    );
     await queueContactAlert(session.id, session.user_id);
     const { id, kind, channel, best_time, status } = saved;
     return json({ request: { id, kind, channel, best_time, status } }, noStore);
@@ -85,6 +89,10 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       .maybeSingle();
     if (error) return fail('unavailable', 503);
     answerOwner = Boolean(data);
+    // The session confirmed this cookie is the owner's: renew it to the 12-month lifetime.
+    const answers = cookieStore.get('prospect_answers')?.value;
+    if (answerOwner && answers && !resolved.screenQr)
+      setProspectCookie(cookieStore, 'prospect_answers', answers, code);
   }
   if (action === 'read') {
     if (!answerOwner && !tokenHash) return json({ request: null }, noStore);
@@ -96,6 +104,7 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       .limit(1)
       .maybeSingle();
     if (error) return fail('unavailable', 503);
+    if (data && tokenHash && !answerOwner) renewRequestCookie(cookieStore, code);
     return json({ request: data }, noStore);
   }
 
@@ -112,5 +121,14 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
   const { data, error } = await query.select(requestColumns).maybeSingle();
   if (error) return fail('unavailable', 503);
   if (!data) return fail('request_not_found', 404);
+  if (tokenHash && !answerOwner) renewRequestCookie(cookieStore, code);
   return json({ request: data }, noStore);
+}
+
+type Jar = Awaited<ReturnType<typeof import('next/headers').cookies>>;
+
+/** A request cookie that matched a real request is reissued at the card's path (legacy path was narrower). */
+function renewRequestCookie(jar: Jar, code: string) {
+  const value = jar.get('prospect_requests')?.value;
+  if (value) setProspectCookie(jar, 'prospect_requests', value, code);
 }

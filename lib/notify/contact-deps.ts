@@ -35,9 +35,11 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
         kind === 'request'
           ? db
               .from('prospect_requests')
-              .select('kind, channel, contact_value, consent_at, status')
+              .select('id, kind, channel, contact_value, consent_at, status')
               .eq('session_id', sessionId)
               .eq('status', 'open')
+              // Not yet alerted: the durable record that makes the cron sweep safe.
+              .is('alert_sent_at', null)
               .order('created_at', { ascending: false })
               .order('id', { ascending: false })
               .limit(1)
@@ -69,6 +71,7 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
           : session.prospect_submitted_phone,
         answers: openRequest ? [] : answers,
         consentAt: openRequest?.consent_at ?? session.prospect_consent_at,
+        requestId: openRequest?.id,
         request: openRequest
           ? {
               kind: openRequest.kind as RequestKind,
@@ -101,7 +104,16 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
       if (error) throw new Error(`contact alert history load failed: ${error.code}`);
       return Boolean(data);
     },
-    async recordAlert(sessionId, kind, consentAt) {
+    async recordAlert(sessionId, kind, consentAt, requestId) {
+      // Stamp the request first: that is what stops a re-send, whatever happens next.
+      if (kind === 'request' && requestId) {
+        const { error: stampError } = await db
+          .from('prospect_requests')
+          .update({ alert_sent_at: new Date().toISOString() })
+          .eq('id', requestId)
+          .is('alert_sent_at', null);
+        if (stampError) throw new Error(`contact alert stamp failed: ${stampError.code}`);
+      }
       const { error } = await db
         .from('session_events')
         .insert({ session_id: sessionId, type: alertEvent[kind], meta: { consent_at: consentAt } });
