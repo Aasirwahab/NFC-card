@@ -10,7 +10,7 @@ const session = { id: 'capture-test', event_sequence_number: 1 } as Row<'session
 describe('capture scanner', () => {
   it.each([
     [false, 'Scan LinkedIn or contact QR'],
-    [true, 'Scan card, badge or QR'],
+    [true, 'Scan card, badge or LinkedIn QR'],
   ])('offers the scan types available when card reading is %s', (scanEnabled, label) => {
     const html = renderToStaticMarkup(
       <DetailsForm

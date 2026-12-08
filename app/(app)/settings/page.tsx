@@ -21,6 +21,9 @@ import {
   UnansweredQuestions,
 } from './settings-forms';
 import { ShowcaseForm } from './showcase-form';
+import { SignOutButton } from '@/components/sign-out-button';
+import { buttonStyles } from '@/components/ui/button';
+import { signOutAction } from '@/app/(auth)/actions';
 
 export const metadata = { title: 'Setup' };
 export const dynamic = 'force-dynamic';
@@ -74,8 +77,14 @@ export default async function SettingsPage() {
   return (
     <div className={`${styles.surface} ${styles.repSurface} flex flex-col gap-5`}>
       <div>
-        <BackLink href="/dashboard">Today</BackLink>
+        <BackLink href="/dashboard">Board</BackLink>
         <h1 className="font-display text-ink mt-3 text-2xl font-bold tracking-tight">Setup</h1>
+      </div>
+      <div className="flex flex-wrap items-center gap-4">
+        <Link href="/cards" className={buttonStyles({ variant: 'secondary' })}>
+          Cards
+        </Link>
+        <SignOutButton action={signOutAction} />
       </div>
       <section className={styles.profileCheck} aria-labelledby="public-profile-heading">
         <h2 id="public-profile-heading" className={styles.sectionLabel}>
@@ -121,6 +130,12 @@ export default async function SettingsPage() {
         suggestions={suggestions}
         draftEnabled={!chatUsesMock()}
       />
+      <div className="flex flex-wrap items-center gap-4">
+        <Link href="/cards" className={buttonStyles({ variant: 'secondary' })}>
+          Cards
+        </Link>
+        <SignOutButton action={signOutAction} />
+      </div>
       <section className={styles.profileCheck} aria-labelledby="common-questions-heading">
         <h2 id="common-questions-heading" className={styles.sectionLabel}>
           Common questions

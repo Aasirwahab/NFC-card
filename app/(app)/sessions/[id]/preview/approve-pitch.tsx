@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiSend } from '@/lib/http/client';
+import signal from '../../../signal.module.css';
 
 /**
  * Shown only to reps who review before a page goes live. Until they approve,
@@ -49,7 +50,7 @@ export function ApprovePitch({
   }
 
   return (
-    <div className="border-line bg-surface mt-4 rounded-xl border p-4" role="status">
+    <div className={signal.reviewCard} role="status">
       <p className="text-ink text-sm font-medium">
         {approved
           ? 'Live: your prospect sees this page.'
@@ -62,7 +63,11 @@ export function ApprovePitch({
           </Button>
         ) : (
           <Button type="button" disabled={busy} onClick={() => void set(true)}>
-            {busy ? 'Publishing…' : 'Approve and publish'}
+            {busy
+              ? 'Publishing…'
+              : seenStatus === 'failed'
+                ? 'Publish safe note'
+                : 'Approve and publish'}
           </Button>
         )}
       </div>

@@ -2,11 +2,13 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonStyles } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/field';
 import { apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { cn } from '@/lib/cn';
+import signal from '../../../signal.module.css';
 
 /**
  * The rep's tools above the preview (spec §14.5): edit the pitch, go back to the
@@ -30,12 +32,14 @@ export function PitchTools({
   sessionId,
   shownPitch,
   edited,
+  safeNoteLive,
   canRate,
   rating: initialRating,
 }: {
   sessionId: string;
   shownPitch: string;
   edited: boolean;
+  safeNoteLive: boolean;
   canRate: boolean;
   rating: Rating | null;
 }) {
@@ -115,7 +119,7 @@ export function PitchTools({
           />
           <div className="flex gap-2">
             <Button onClick={save} disabled={busy || !text.trim()}>
-              {busy ? 'Saving…' : 'Save pitch'}
+              {busy ? 'Saving…' : safeNoteLive ? 'Send edited note' : 'Save pitch'}
             </Button>
             <Button
               variant="secondary"
@@ -131,7 +135,15 @@ export function PitchTools({
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={safeNoteLive ? signal.reviewActions : 'flex flex-wrap gap-2'}>
+          {safeNoteLive ? (
+            <Link
+              href="/dashboard"
+              className={`${buttonStyles({ variant: 'secondary' })} ${signal.reviewPrimary}`}
+            >
+              Keep safe note
+            </Link>
+          ) : null}
           <Button
             variant="secondary"
             onClick={() => {
@@ -140,7 +152,7 @@ export function PitchTools({
               setEditing(true);
             }}
           >
-            Edit the pitch
+            {safeNoteLive ? 'Edit and send' : 'Edit the pitch'}
           </Button>
           <Button
             variant="secondary"

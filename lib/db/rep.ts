@@ -110,6 +110,15 @@ const SESSION_LIST_COLUMNS =
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
   'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
 
+export type BoardSession = SessionListItem &
+  Pick<
+    Row<'sessions'>,
+    'prospect_phone' | 'problems' | 'details_revision' | 'pitch_approved_revision'
+  > & {
+    has_rep_pitch: boolean;
+    bookings: Pick<Row<'bookings'>, 'status'>[];
+  };
+
 export type SessionFilter = {
   eventId?: string;
   /** "tapped" / "not tapped" — the dashboard's most-used split (§15.2). */
@@ -117,13 +126,22 @@ export type SessionFilter = {
   enrichmentStatus?: Row<'sessions'>['enrichment_status'];
 };
 
+export function listSessions(
+  userId: string,
+  filter: SessionFilter & { board: true },
+): Promise<BoardSession[]>;
+export function listSessions(userId: string, filter?: SessionFilter): Promise<SessionListItem[]>;
 export async function listSessions(
   userId: string,
-  filter: SessionFilter = {},
+  filter: SessionFilter & { board?: boolean } = {},
 ): Promise<SessionListItem[]> {
   let query = serviceClient()
     .from('sessions')
-    .select(SESSION_LIST_COLUMNS)
+    .select(
+      filter.board
+        ? `${SESSION_LIST_COLUMNS}, prospect_phone, problems, details_revision, pitch_approved_revision, rep_pitch, bookings(status)`
+        : SESSION_LIST_COLUMNS,
+    )
     .eq('user_id', userId)
     .eq('status', 'active')
     .is('erasure_requested_at', null)
@@ -134,6 +152,16 @@ export async function listSessions(
   if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
   if (filter.tapped === false) query = query.is('first_viewed_at', null);
 
+  if (filter.board) {
+    const rows = readMany(
+      'rep sessions read',
+      await query.returns<(Omit<BoardSession, 'has_rep_pitch'> & { rep_pitch: string | null })[]>(),
+    );
+    return rows.map(({ rep_pitch, ...row }) => ({
+      ...row,
+      has_rep_pitch: Boolean(rep_pitch?.trim()),
+    }));
+  }
   return readMany('rep sessions read', await query.returns<SessionListItem[]>());
 }
 

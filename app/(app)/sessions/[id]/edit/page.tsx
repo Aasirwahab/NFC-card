@@ -10,6 +10,7 @@ import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
 import { isUuid } from '@/lib/domain/ids';
+import { relativeTime } from '@/lib/rep/board';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -63,6 +64,10 @@ export default async function EditSessionPage({
       : []),
     ...parseContactFormAnswers(session.prospect_form_answers),
   ];
+  const now = new Date();
+  const cardActivity = session.first_viewed_at
+    ? `Tapped ${relativeTime(session.first_viewed_at, now)}`
+    : `Linked ${relativeTime(session.registered_at, now)}`;
   return (
     <div>
       <ProspectRequestInbox initial={requests} sessionId={id} />
@@ -92,6 +97,7 @@ export default async function EditSessionPage({
           fallbackProblems={fallbackProblems}
           eventName={event?.name ?? null}
           cardCode={card?.code ?? ''}
+          cardActivity={card?.code ? cardActivity : undefined}
           events={events.map((e) => ({ id: e.id, name: e.name }))}
           lookupEnabled={Boolean(env.SEARCH_PROVIDER)}
           scanEnabled={visionModel() !== null}

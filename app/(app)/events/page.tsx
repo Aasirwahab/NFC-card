@@ -13,7 +13,7 @@ export default async function EventsPage() {
 
   return (
     <div>
-      <BackLink href="/dashboard">Today</BackLink>
+      <BackLink href="/dashboard">Board</BackLink>
       <div className="mt-3 flex items-baseline justify-between gap-3">
         <h1 className="font-display text-ink text-2xl font-bold tracking-tight">Events</h1>
         <Link href="/events/new" className={buttonStyles({ size: 'sm' })}>

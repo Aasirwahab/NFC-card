@@ -1,0 +1,79 @@
+export const boardFilters = [
+  { key: 'follow-up', index: '02', label: 'Follow up' },
+  { key: 'viewed', index: '03', label: 'Viewed' },
+  { key: 'booked', index: '04', label: 'Booked' },
+] as const;
+
+export type BoardFilter = (typeof boardFilters)[number]['key'] | 'all' | 'to-fix';
+
+export type LeadState = {
+  viewed: boolean;
+  booked: boolean;
+  complete: boolean;
+  enrichment: string;
+  held: boolean;
+  edited: boolean;
+};
+
+export function needsAttention(lead: LeadState): boolean {
+  return (
+    !lead.complete ||
+    (!lead.edited &&
+      (lead.enrichment === 'failed' || (lead.held && lead.enrichment === 'completed')))
+  );
+}
+
+export function boardMatches(filter: BoardFilter, lead: LeadState): boolean {
+  switch (filter) {
+    case 'follow-up':
+      return lead.viewed && !lead.booked;
+    case 'viewed':
+      return lead.viewed;
+    case 'booked':
+      return lead.booked;
+    case 'to-fix':
+      return needsAttention(lead);
+    case 'all':
+      return true;
+  }
+}
+
+export function leadStatus(lead: LeadState): string {
+  if (!lead.complete) return 'Needs details';
+  if (lead.booked) return 'Booked';
+  if (lead.held && needsAttention(lead)) return 'Review note';
+  if (!lead.edited && lead.enrichment === 'failed') return 'Safe note';
+  if (lead.viewed) return 'Viewed';
+  if (lead.edited || lead.enrichment === 'completed') return 'Page live';
+  if (lead.enrichment === 'processing' || lead.enrichment === 'queued') return 'Writing note';
+  return 'Met';
+}
+
+export function whatsappHref(phone: string | null): string | null {
+  const digits = phone?.replace(/\D/g, '');
+  return digits ? `https://wa.me/${digits}` : null;
+}
+
+export function relativeTime(iso: string, now: Date): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  return `${Math.floor(minutes / 1440)} d ago`;
+}
+
+// Mirrors the date window and tie-breaks used when a new card is registered.
+// Events already arrive in newest-created order.
+export function activeBoardEvent<T extends { name: string; event_date: string | null }>(
+  events: T[],
+  today: string,
+): T | undefined {
+  const start = Date.parse(today);
+  return events
+    .flatMap((event) => {
+      if (!event.event_date || event.name === 'Unsorted') return [];
+      const offset = (Date.parse(event.event_date) - start) / 86_400_000;
+      return offset >= -2 && offset <= 1 ? [{ event, offset }] : [];
+    })
+    .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
+}

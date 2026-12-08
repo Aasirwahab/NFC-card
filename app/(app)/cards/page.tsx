@@ -33,7 +33,7 @@ export default async function CardsPage() {
 
   return (
     <div>
-      <BackLink href="/dashboard">Today</BackLink>
+      <BackLink href="/settings">Setup</BackLink>
       <div className="mt-3">
         <CardsOverview
           batches={batches}

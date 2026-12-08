@@ -9,7 +9,13 @@ import { keepScreenAwake, pollScreenQr } from '@/lib/browser/screen-qr';
 import type { ScreenQr, ScreenQrStatus } from '@/lib/cards/screen';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
 
-export function ShowQr() {
+export function ShowQr({
+  label = 'Phone Card',
+  variant = 'primary',
+}: {
+  label?: string;
+  variant?: 'primary' | 'secondary';
+} = {}) {
   const router = useRouter();
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -119,9 +125,9 @@ export function ShowQr() {
 
   return (
     <>
-      <Button type="button" className="shrink-0" onClick={() => void issue()}>
+      <Button type="button" variant={variant} className="shrink-0" onClick={() => void issue()}>
         <QrCode size={18} aria-hidden="true" />
-        Phone Card
+        {label}
       </Button>
       <dialog
         ref={dialog}
