@@ -6,6 +6,8 @@ export type ContactAlertData = Omit<ContactAlertInput, 'sessionUrl'> & {
   status: string;
   to: string | null;
   consentAt: string | null;
+  /** The request being alerted (request alerts only): the dedupe key. */
+  requestId?: string;
 };
 
 /** Contact-form alerts and explicit-request alerts each have their own cooldown. */
@@ -14,7 +16,8 @@ export type AlertKind = 'contact' | 'request';
 export type NotifyContactDeps = {
   /**
    * The alert for one kind: the contact form's latest submission, or the latest OPEN
-   * request. Null when there is nothing to alert about for that kind.
+   * request whose alert has not gone out (alert_sent_at is null). Null when there is
+   * nothing to alert about for that kind.
    */
   load(sessionId: string, kind: AlertKind): Promise<ContactAlertData | null>;
   send: Mailer;
@@ -23,7 +26,12 @@ export type NotifyContactDeps = {
   lastAlertAt(sessionId: string, kind: AlertKind): Promise<string | null>;
   /** True when an alert was already recorded for exactly this submission (consent time). */
   alreadyAlerted(sessionId: string, kind: AlertKind, consentAt: string): Promise<boolean>;
-  recordAlert(sessionId: string, kind: AlertKind, consentAt: string): Promise<void>;
+  recordAlert(
+    sessionId: string,
+    kind: AlertKind,
+    consentAt: string,
+    requestId?: string,
+  ): Promise<void>;
   now?: () => number;
   log(event: string, details: Record<string, unknown>): void;
 };
@@ -41,6 +49,8 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
 
     // Saves may land while this job runs (the queue holds one live job per session, so
     // their enqueue is a no-op). After sending, look again until nothing new is open.
+    // A request still unread when the passes run out (or that lands after the last read)
+    // keeps alert_sent_at null, and the minute cron re-queues it: nothing is lost.
     const handled = new Set<string>();
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       let sentAny = false;
@@ -65,7 +75,7 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
           continue;
         }
 
-        const key = `${kind}:${data.consentAt}`;
+        const key = `${kind}:${data.requestId ?? data.consentAt}`;
         if (handled.has(key)) continue;
         handled.add(key);
 
@@ -87,16 +97,17 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
           sessionUrl: new URL(`/sessions/${sessionId}/edit`, deps.appUrl).toString(),
         });
         const consentAt = data.consentAt;
+        const requestId = data.requestId;
         const result = await context.step(`send:${key}`, 15_000, () =>
           deps.send({
             to: data.to!,
             ...email,
-            idempotencyKey: `notify_contact:${sessionId}:${kind}:${consentAt}`,
+            idempotencyKey: `notify_contact:${sessionId}:${kind}:${requestId ?? consentAt}`,
           }),
         );
         if (result === 'skipped') continue;
         await context.step(`record:${key}`, 5_000, async () => {
-          await deps.recordAlert(sessionId, kind, consentAt);
+          await deps.recordAlert(sessionId, kind, consentAt, requestId);
           return null;
         });
         deps.log('contact_alert', { sessionId, result, kind });

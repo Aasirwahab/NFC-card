@@ -255,3 +255,74 @@ describe('prospect request storage and privacy', () => {
     expect((await status()).rows).toEqual([{ status: 'done' }]);
   });
 });
+
+describe('the unalerted-request sweep', () => {
+  const sweep = async (at: string) =>
+    (
+      await db.query<{ n: number }>('select public.queue_request_alerts($1::timestamptz) as n', [
+        at,
+      ])
+    ).rows[0]!.n;
+  const jobs = async (sessionId: string) =>
+    (
+      await db.query(
+        `select 1 from public.jobs where session_id = $1 and type = 'notify_contact'`,
+        [sessionId],
+      )
+    ).rows.length;
+
+  it('queues an old open request with no alert, once, and never an alerted or young one', async () => {
+    const { sessionId } = await contact();
+    const made = await request(sessionId);
+    const created = (
+      await db.query<{ t: string }>(
+        'select created_at::text as t from public.prospect_requests where id = $1',
+        [made.id],
+      )
+    ).rows[0]!.t;
+    const plus = (minutes: number) =>
+      `select (($1::timestamptz) + make_interval(mins => ${minutes}))::text as t`;
+    const at = async (minutes: number) =>
+      (await db.query<{ t: string }>(plus(minutes), [created])).rows[0]!.t;
+
+    // Other tests share this database: assert on this session's job, not the count.
+    await sweep(await at(1));
+    expect(await jobs(sessionId)).toBe(0); // under two minutes: its own enqueue handles it
+    await sweep(await at(3));
+    expect(await jobs(sessionId)).toBe(1);
+    await sweep(await at(4)); // a live job already exists: still one
+    expect(await jobs(sessionId)).toBe(1);
+    await db.query(`delete from public.jobs where session_id = $1`, [sessionId]);
+
+    await db.query('update public.prospect_requests set alert_sent_at = now() where id = $1', [
+      made.id,
+    ]);
+    await sweep(await at(5));
+    expect(await jobs(sessionId)).toBe(0); // alerted: never again
+  });
+
+  it('ignores a withdrawn request and one older than three days', async () => {
+    const { sessionId } = await contact();
+    const made = await request(sessionId);
+    const created = (
+      await db.query<{ t: string }>(
+        'select created_at::text as t from public.prospect_requests where id = $1',
+        [made.id],
+      )
+    ).rows[0]!.t;
+    const later = async (interval: string) =>
+      (
+        await db.query<{ t: string }>(
+          `select (($1::timestamptz) + interval '${interval}')::text as t`,
+          [created],
+        )
+      ).rows[0]!.t;
+    await sweep(await later('4 days'));
+    expect(await jobs(sessionId)).toBe(0);
+    await db.query(`update public.prospect_requests set status = 'withdrawn' where id = $1`, [
+      made.id,
+    ]);
+    await sweep(await later('5 minutes'));
+    expect(await jobs(sessionId)).toBe(0);
+  });
+});

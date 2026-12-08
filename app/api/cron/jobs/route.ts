@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { alert } from '@/lib/alert';
 import { env } from '@/lib/env';
 import { serviceClient } from '@/lib/db/service';
+import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
 import { claimOnce } from '@/lib/security/once';
 import { supabaseJobStore } from '@/lib/jobs/store';
@@ -56,6 +57,19 @@ export async function GET(request: Request) {
     );
   }
 
+  // A callback request whose alert was never sent (it landed after the notify job's last
+  // read, or past its pass cap) is queued again once it is two minutes old. Skipped with
+  // email off: the job could send nothing and would be queued every minute.
+  let requestAlerts: number | null = null;
+  if (emailConfigured()) {
+    const { data, error } = await serviceClient().rpc('queue_request_alerts');
+    if (error) {
+      console.error(JSON.stringify({ event: 'queue_request_alerts_failed', error: error.message }));
+    } else {
+      requestAlerts = data ?? 0;
+    }
+  }
+
   // Once a day. Fails closed: with Redis unreachable the purge is skipped until it is
   // back, rather than running a database delete on every minute's sweep.
   let purged: number | null = null;
@@ -89,6 +103,7 @@ export async function GET(request: Request) {
     reaped: reaped.length,
     digestsQueued: digests ?? 0,
     followupsQueued: followups ?? 0,
+    requestAlertsQueued: requestAlerts,
     purged,
     dead: reaped.filter((j) => j.outcome === 'dead').length,
     ...kick,

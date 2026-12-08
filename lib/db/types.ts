@@ -820,6 +820,7 @@ export type Database = {
           status: string;
           done_at: string | null;
           created_at: string;
+          alert_sent_at: string | null;
         };
         Insert: {
           id?: string;
@@ -834,6 +835,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Update: {
           id?: string;
@@ -848,6 +850,7 @@ export type Database = {
           status?: string;
           done_at?: string | null;
           created_at?: string;
+          alert_sent_at?: string | null;
         };
         Relationships: [
           {
@@ -968,8 +971,8 @@ export type Database = {
           prospect_submitted_phone: string | null;
           prospect_consent_at: string | null;
           prospect_answer_token_hash: string | null;
-          prospect_visit_token_hash: string | null;
           prospect_form_answers: Json | null;
+          prospect_visit_token_hash: string | null;
         };
         Insert: {
           id: string;
@@ -1021,8 +1024,8 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
-          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
         };
         Update: {
           id?: string;
@@ -1074,8 +1077,8 @@ export type Database = {
           prospect_submitted_phone?: string | null;
           prospect_consent_at?: string | null;
           prospect_answer_token_hash?: string | null;
-          prospect_visit_token_hash?: string | null;
           prospect_form_answers?: Json | null;
+          prospect_visit_token_hash?: string | null;
         };
         Relationships: [
           {
