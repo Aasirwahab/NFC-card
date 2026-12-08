@@ -68,19 +68,19 @@ export function RemoveDetails({ code }: { code: string }) {
             That did not work. Try again, or email us from the Privacy page.
           </p>
         ) : null}
-        <div className="mt-2 flex gap-4">
+        <div className="mt-2 flex flex-wrap gap-x-4">
           <button
             type="button"
             onClick={remove}
             disabled={step === 'busy'}
-            className="text-crit font-medium underline underline-offset-2"
+            className="text-crit inline-flex min-h-11 items-center font-medium underline underline-offset-2"
           >
             {step === 'busy' ? 'Removing…' : 'Yes, remove my details'}
           </button>
           <button
             type="button"
             onClick={() => setStep('idle')}
-            className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 underline underline-offset-2"
+            className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 inline-flex min-h-11 items-center underline underline-offset-2"
           >
             Keep them
           </button>
@@ -90,12 +90,18 @@ export function RemoveDetails({ code }: { code: string }) {
   }
 
   return (
-    <button
-      type="button"
-      onClick={() => setStep('confirm')}
-      className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 mt-4 block underline underline-offset-2"
-    >
-      Remove my details
-    </button>
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setStep('confirm')}
+        className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 inline-flex min-h-11 items-center underline underline-offset-2"
+      >
+        Remove my details
+      </button>
+      <p className="text-ink-3 text-[12px] normal-case">
+        Removal only works in the browser you opened this page in. From another device, use the
+        Privacy page.
+      </p>
+    </div>
   );
 }

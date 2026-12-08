@@ -72,7 +72,8 @@ export function ShareDetails({ code, first }: { code: string; first: string }) {
       ) : (
         <>
           <p className={styles.shareIntro}>
-            Leave your name and email and {first} can follow up with you. Only {first} sees them.
+            Leave your name and email and {first} can follow up with you. Shared with {first} only.
+            Stored securely.
           </p>
           <button
             type="button"

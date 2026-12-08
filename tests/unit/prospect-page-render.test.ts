@@ -146,7 +146,7 @@ describe('the full page', () => {
   });
 
   it('shows a trust strip made only of real facts, and the share-your-details section', () => {
-    expect(page).toContain('Your details stay private to Sam');
+    expect(page).toContain('Shared with Sam only. Stored securely.');
     expect(page).toContain('href="/privacy"');
     expect(page).toContain('buildrite.co.uk');
     expect(page).toContain('Share your details');
@@ -155,29 +155,36 @@ describe('the full page', () => {
       expect(page.toLowerCase()).not.toContain(invented.toLowerCase());
   });
 
-  it('with no calendar, replying to the rep is the dominant action and saving is quiet', () => {
+  it('with no calendar, one "Ask Sam to get in touch" action leads and the rest sit under More ways', () => {
     const noCal = html(
       createElement(ProspectView, { resolved: prospect({}, { bookingUrl: null }) }),
     );
-    expect(noCal).toContain('Reply to Sam');
-    expect(noCal).toContain('Save Sam’s contact');
+    expect(noCal).toContain('Ask Sam to get in touch');
     expect(noCal).not.toContain('Book a');
     expect(noCal).not.toContain('Or just reply');
-    expect(noCal).toContain('Connect with Sam on LinkedIn');
-    expect(at(noCal, 'Reply to Sam')).toBeLessThan(at(noCal, 'Save Sam’s contact'));
+    expect(noCal.match(/id="page-action-reply"/g)).toHaveLength(1);
+    expect(at(noCal, 'Ask Sam to get in touch')).toBeLessThan(at(noCal, 'More ways to connect'));
+    expect(at(noCal, 'More ways to connect')).toBeLessThan(at(noCal, 'Save Sam’s contact'));
     expect(at(noCal, 'Save Sam’s contact')).toBeLessThan(at(noCal, 'Connect with Sam on LinkedIn'));
+    expect(noCal).not.toContain('What would help next');
   });
 
-  it('with a calendar, offers a quiet reply link under Book', () => {
-    expect(page).toContain('Or just reply to Sam');
-    expect(at(page, 'Book a 15-min call')).toBeLessThan(at(page, 'Or just reply to Sam'));
+  it('with a calendar, Book leads and the one secondary is "Ask Sam to get in touch"', () => {
+    expect(page.match(/id="page-action-reply"/g)).toHaveLength(1);
+    expect(at(page, 'Book a 15-min call')).toBeLessThan(at(page, 'id="page-action-reply"'));
+    expect(at(page, 'id="page-action-reply"')).toBeLessThan(at(page, 'More ways to connect'));
+    expect(page.match(/href="\/privacy"/g)).toHaveLength(1);
+  });
+
+  it('puts the event line above the greeting', () => {
+    expect(at(page, 'Great meeting you at Build Expo')).toBeLessThan(at(page, 'Hi Tom'));
   });
 
   it('shows direct contact pills only for values that exist, and never an AI label', () => {
     expect(page).not.toContain('Contact directly');
     expect(page.toLowerCase()).not.toContain('ai assistant');
     expect(page).toContain('Ask Sam’s assistant');
-    expect(page).toContain('directly below');
+    expect(page).toContain('to get in touch above');
     const withContact = html(
       createElement(ProspectView, {
         resolved: prospect({}, { phone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' }),
@@ -255,7 +262,7 @@ describe('the held page', () => {
   it('says it is being prepared, with the contact as the one action and no pitch, booking or form', () => {
     expect(page).toContain('Sam is preparing this page');
     expect(page).toContain('Save Sam’s contact');
-    expect(page).toContain('Your details stay private to Sam');
+    expect(page).toContain('Shared with Sam only. Stored securely.');
     expect(page).not.toContain('Book a');
     expect(page).not.toContain('Share your details');
     expect(page).not.toContain('Here is one idea');
@@ -269,7 +276,7 @@ describe('the portfolio', () => {
     expect(page).toContain('Site safety kit delivered next day');
     expect(page).toContain('href="https://cal.com/sam/15min"');
     expect(page).toContain('Book a 15-min call');
-    expect(page).toContain('Your details stay private to Sam');
+    expect(page).toContain('Shared with Sam only. Stored securely.');
     expect(page).toContain('Share your details');
   });
   it('asks for name and work email, with phone, company and a note optional and iOS-friendly', () => {

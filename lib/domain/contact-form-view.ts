@@ -16,7 +16,7 @@ export type ContactFormAnswer = { label: string; value: string };
 export const DEFAULT_CONTACT_FORM: ContactForm = {
   enabled: true,
   title: 'Share your details with {first}',
-  intro: 'So {first} can get back to you. Only {first} sees this.',
+  intro: 'So {first} can get back to you. Shared with {first} only.',
   button: 'Share with {first}',
   contactLabel: 'Email or mobile number',
   contactRequired: true,

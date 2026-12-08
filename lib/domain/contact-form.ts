@@ -62,7 +62,7 @@ export const contactFormSchema = z
       .string()
       .trim()
       .max(200)
-      .default('So {first} can get back to you. Only {first} sees this.'),
+      .default('So {first} can get back to you. Shared with {first} only.'),
     button: z
       .string()
       .trim()
