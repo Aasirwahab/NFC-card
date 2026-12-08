@@ -60,7 +60,6 @@ import {
 } from '@/lib/lookup/picker-state';
 import type { ProfileLookup } from '@/lib/lookup/linkedin';
 import { ApiError, apiSend, apiUpload, dailyLimitMessage, NetworkError } from '@/lib/http/client';
-import { hasNoFollowUpChannel } from '@/lib/schemas/sessions';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
@@ -148,7 +147,6 @@ export function DetailsForm({
   const [savedJson, setSavedJson] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const leavingRef = useRef(false);
-  const [contactsOpen, setContactsOpen] = useState(false);
 
   const formJson = JSON.stringify({
     name,
@@ -245,13 +243,6 @@ export function DetailsForm({
         setProblems(v.problems);
         setCustomProblems(v.customProblems);
         setMemorable(v.memorable);
-        if (
-          v.niche !== baseline.niche ||
-          v.customProblems.trim() ||
-          v.memorable.trim() ||
-          v.problems.length > 0
-        )
-          if (v.email || v.phone || v.website || v.linkedin) setContactsOpen(true);
         setRestored(true);
       });
     } catch {
@@ -366,25 +357,6 @@ export function DetailsForm({
       ...(ticked.length > 0 ? { problems: ticked } : {}),
     };
   });
-
-  // The non-blocking nudge (§19.3). It never prevents a save — a rep at a loud
-  // venue who does not have an email must still be able to record the lead.
-  const noChannel = hasNoFollowUpChannel({
-    linkedin_url: linkedin.trim() || null,
-    prospect_email: email.trim() || null,
-  });
-  const filledContacts = [
-    email.trim() && 'email',
-    phone.trim() && 'phone',
-    linkedin.trim() && 'LinkedIn',
-    website.trim() && 'website',
-  ].filter(Boolean);
-  const contactSummary =
-    filledContacts.length > 0
-      ? `Has ${filledContacts.join(', ')}`
-      : noChannel
-        ? 'Email or LinkedIn, so you can follow up'
-        : '';
 
   // Long chip lists stay short on screen: ticked chips first, the rest behind "Show more".
   const [moreProblems, setMoreProblems] = useState(false);
@@ -553,8 +525,6 @@ export function DetailsForm({
         setOffline(false);
         setError(saveFailureMessage(caught));
       }
-      // A refused link or address is in the folded contact section: show it.
-      if (caught instanceof ApiError && caught.status === 400) setContactsOpen(true);
     } finally {
       setSaving(false);
     }
@@ -655,7 +625,7 @@ export function DetailsForm({
 
   return (
     <div
-      className={`${styles.surface} ${signal.capture} [&_input]:scroll-mb-64 [&_select]:scroll-mb-64 [&_textarea]:scroll-mb-64`}
+      className={`${signal.capture} [&_input]:scroll-mb-64 [&_select]:scroll-mb-64 [&_textarea]:scroll-mb-64`}
       // The keyboard goes away when the rep scrolls past it, taps a chip, or presses Enter
       // in a one-line field, so the form is never stuck half-covered.
       onTouchMove={(e) => {
@@ -684,7 +654,7 @@ export function DetailsForm({
         </p>
         <span
           aria-hidden="true"
-          className="h-3 w-3 shrink-0 rounded-full"
+          className="ml-auto h-3 w-3 shrink-0 rounded-full"
           style={{ backgroundColor: hex }}
         />
       </div>
@@ -736,8 +706,6 @@ export function DetailsForm({
           if (f.phone) setPhone(f.phone);
           if (f.website) setWebsite(f.website);
           if (f.linkedin) setLinkedin(f.linkedin);
-          // Contact details the scan filled sit in a folded section: open it so the rep can check them.
-          if (f.email || f.phone || f.website || f.linkedin) setContactsOpen(true);
           if (card.title) {
             setMemorable((m) => withJobTitle(m, card.title));
           }
@@ -776,7 +744,7 @@ export function DetailsForm({
         }}
       />
 
-      <div className="flex flex-col gap-3">
+      <div className={signal.captureFields}>
         <Field label={cardTick('name', 'Their name')} htmlFor="name">
           <Input
             id="name"
@@ -813,51 +781,58 @@ export function DetailsForm({
             spellCheck={false}
           />
         </Field>
+
+        <Field label="WhatsApp or phone" htmlFor="phone">
+          <Input
+            id="phone"
+            type="tel"
+            inputMode="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+        </Field>
+
+        <Field label="Email" htmlFor="email">
+          <Input
+            id="email"
+            type="email"
+            inputMode="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </Field>
+
+        <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
+          <Input
+            id="linkedin"
+            type="url"
+            inputMode="url"
+            value={linkedin}
+            onChange={(e) => setLinkedin(e.target.value)}
+            onPaste={(e) => {
+              // A pasted profile link on a lead with no name yet: read the name from it.
+              const pasted = classifyLink(e.clipboardData.getData('text'));
+              if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
+                void fillFromLinkedin(pasted.value);
+            }}
+            placeholder="https://linkedin.com/in/…"
+          />
+        </Field>
+        {connectHref ? (
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={connectHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Connect now: open their LinkedIn profile to send a connection request"
+              className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
+            >
+              Connect now
+            </a>
+          </div>
+        ) : null}
       </div>
 
-      <NoteBox
-        enabled={aiEnabled}
-        inputRef={publicNote}
-        value={customProblems}
-        setValue={setCustomProblems}
-        niches={noteNiches(niches, fallbackProblems)}
-        onFill={(fill): number => {
-          const fillIfEmpty = (value: string) => (current: string) =>
-            current.trim() ? current : value;
-          if (fill.name) setName(fillIfEmpty(fill.name));
-          if (fill.company) setCompany(fillIfEmpty(fill.company));
-          // Never swap a niche the rep already worked in.
-          const swap =
-            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
-          if (swap) setSelectedNiches([fill.niche!]);
-          // Only problems whose chip will be on screen may be ticked, five at most.
-          const visible = chipProblemsAllAreas(
-            niches,
-            swap ? [fill.niche!] : latest.current.selectedNiches,
-            fallbackProblems,
-          );
-          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
-          if (fill.problems.length > 0) setProblems(merged.problems);
-          return merged.added;
-        }}
-      />
-      <section className={`${signal.noteBox} ${signal.private}`}>
-        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
-          Private · Only you <Lock size={17} aria-hidden="true" />
-        </label>
-        <Textarea
-          id="memorable"
-          rows={1}
-          value={memorable}
-          onChange={(e) => setMemorable(e.target.value)}
-          maxLength={500}
-          aria-describedby="private-hint"
-        />
-        <p className={signal.noteHint} id="private-hint">
-          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
-          and personal circumstances.
-        </p>
-      </section>
       <div className="mt-4 flex flex-col gap-4">
         {niches.length > 1 ? (
           // One quiet line; the area chips open only when the rep wants a different area.
@@ -866,7 +841,7 @@ export function DetailsForm({
               <legend className="text-ink-2 text-sm font-medium">
                 Their area (tick any that fit)
               </legend>
-              <div className="mt-2 -mr-4 flex [scrollbar-width:none] gap-2 overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] pr-8 pb-1">
+              <div className="mt-2 flex flex-wrap gap-2">
                 {niches.map(({ name }) => {
                   const selected = selectedNiches.includes(name);
                   return (
@@ -959,7 +934,7 @@ export function DetailsForm({
             ) : null}
             <button
               type="button"
-              className="border px-3"
+              className="border-field-line bg-surface text-ink-2 rounded-xl border px-3"
               onClick={() => publicNote.current?.focus()}
             >
               Other
@@ -967,6 +942,50 @@ export function DetailsForm({
           </div>
         </fieldset>
       </div>
+
+      <NoteBox
+        enabled={aiEnabled}
+        inputRef={publicNote}
+        value={customProblems}
+        setValue={setCustomProblems}
+        niches={noteNiches(niches, fallbackProblems)}
+        onFill={(fill): number => {
+          const fillIfEmpty = (value: string) => (current: string) =>
+            current.trim() ? current : value;
+          if (fill.name) setName(fillIfEmpty(fill.name));
+          if (fill.company) setCompany(fillIfEmpty(fill.company));
+          // Never swap a niche the rep already worked in.
+          const swap =
+            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
+          if (swap) setSelectedNiches([fill.niche!]);
+          // Only problems whose chip will be on screen may be ticked, five at most.
+          const visible = chipProblemsAllAreas(
+            niches,
+            swap ? [fill.niche!] : latest.current.selectedNiches,
+            fallbackProblems,
+          );
+          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
+          if (fill.problems.length > 0) setProblems(merged.problems);
+          return merged.added;
+        }}
+      />
+      <section className={`${signal.noteBox} ${signal.private}`}>
+        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
+          Private · Only you <Lock size={17} aria-hidden="true" />
+        </label>
+        <Textarea
+          id="memorable"
+          rows={1}
+          value={memorable}
+          onChange={(e) => setMemorable(e.target.value)}
+          maxLength={500}
+          aria-describedby="private-hint"
+        />
+        <p className={signal.noteHint} id="private-hint">
+          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
+          and personal circumstances.
+        </p>
+      </section>
 
       <div className="mt-4 flex flex-col gap-4">
         {liveConflicts.length > 0 ? (
@@ -1075,82 +1094,19 @@ export function DetailsForm({
           />
         ) : null}
 
-        <details
-          className={styles.optionalDetails}
-          open={contactsOpen}
-          onToggle={(e) => setContactsOpen(e.currentTarget.open)}
-        >
-          <summary>
-            <span>
-              Add contact details
-              <span className="text-ink-3 block text-[13px] font-normal">{contactSummary}</span>
-            </span>
-            <ChevronDown aria-hidden="true" className="h-5 w-5" />
-          </summary>
-          <div className="flex flex-col gap-3 pb-4">
-            <div className="flex flex-col gap-3">
-              <Field label="Email" htmlFor="email">
-                <Input
-                  id="email"
-                  type="email"
-                  inputMode="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </Field>
-
-              <Field label="WhatsApp or phone" htmlFor="phone">
-                <Input
-                  id="phone"
-                  type="tel"
-                  inputMode="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
-              </Field>
-            </div>
-            <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
-              <Input
-                id="linkedin"
-                type="url"
-                inputMode="url"
-                value={linkedin}
-                onChange={(e) => setLinkedin(e.target.value)}
-                onPaste={(e) => {
-                  // A pasted profile link on a lead with no name yet: read the name from it.
-                  const pasted = classifyLink(e.clipboardData.getData('text'));
-                  if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
-                    void fillFromLinkedin(pasted.value);
-                }}
-                placeholder="https://linkedin.com/in/…"
-              />
-            </Field>
-            {connectHref ? (
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={connectHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Connect now: open their LinkedIn profile to send a connection request"
-                  className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
-                >
-                  Connect now
-                </a>
-              </div>
-            ) : null}
-            <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
-              <Input
-                id="website"
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                placeholder="e.g. theircompany.co.uk"
-                inputMode="url"
-                autoCapitalize="none"
-                autoComplete="off"
-              />
-            </Field>
-          </div>
-        </details>
+        <div className={signal.captureFields}>
+          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
+            <Input
+              id="website"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="e.g. theircompany.co.uk"
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
 
         <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
 
@@ -1205,7 +1161,7 @@ export function DetailsForm({
       </div>
 
       {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
-          so a long form never hides the button or its feedback. -mx-4/px-4 match the rep surface padding. */}
+          so a long form never hides the button or its feedback. */}
       <div className={signal.saveBar}>
         {offline && !saving ? (
           <p
@@ -1229,7 +1185,12 @@ export function DetailsForm({
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => void save()} disabled={saving}>
+          <Button
+            variant="secondary"
+            className={signal.saveSecondary}
+            onClick={() => void save()}
+            disabled={saving}
+          >
             Save
           </Button>
           <button
@@ -1427,7 +1388,7 @@ function CardScan({
   }
 
   return (
-    <div className="mt-4">
+    <div>
       <button
         type="button"
         disabled={scanning}
@@ -1552,7 +1513,7 @@ function NoteBox({
         placeholder="What they brought up"
         aria-describedby="public-hint"
         maxLength={1000}
-        className="mt-1 min-h-0 text-base"
+        className="mt-1"
       />
       <p className={signal.noteHint} id="public-hint">
         May appear on their page.
@@ -1562,7 +1523,7 @@ function NoteBox({
           type="button"
           disabled={busy}
           onClick={() => void run()}
-          className="text-ink-2 mt-1.5 min-h-11 text-[13px] font-medium underline underline-offset-2 disabled:opacity-50"
+          className="text-ink-2 mt-1.5 min-h-11 text-[13px] font-medium underline underline-offset-2"
         >
           {busy ? 'Reading…' : 'Fill from note'}
         </button>

@@ -522,6 +522,10 @@
   gap: 8px;
 }
 
+:global(body):has(.capture) :global([data-app-chrome]) {
+  display: none;
+}
+
 .captureHeader {
   display: flex;
   align-items: center;
@@ -543,6 +547,7 @@
 .scanButton {
   display: flex;
   width: 100%;
+  min-height: 48px;
   justify-content: center;
   align-items: center;
   gap: 8px;
@@ -550,6 +555,7 @@
   border: 1px dashed var(--signal-field);
   border-radius: var(--signal-control-radius);
   background: var(--signal-tile);
+  color: var(--signal-ink);
   text-align: left;
   font-weight: 600;
 }
@@ -559,11 +565,58 @@
   flex: none;
 }
 
+.captureFields {
+  display: grid;
+  gap: 8px;
+}
+
+.captureFields > div:has(> input) {
+  min-height: 56px;
+  gap: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  background: var(--signal-tile);
+}
+
+.captureFields > div:focus-within {
+  border-color: var(--signal-accent);
+}
+
+.captureFields label {
+  color: var(--signal-muted);
+  font: 500 0.75rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.shell .captureFields input[id] {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shell .captureFields input:focus-visible {
+  outline: none;
+}
+
+.captureFields input::placeholder,
+.noteBox textarea::placeholder {
+  color: var(--signal-muted);
+}
+
 .noteBox {
   padding: 0.625rem;
   border: 1px solid var(--signal-field);
   border-radius: var(--signal-tile-radius);
   background: var(--signal-tile);
+}
+
+.noteBox textarea {
+  border-color: var(--signal-hair);
 }
 
 .private {
@@ -585,11 +638,13 @@
 }
 
 .private textarea {
+  border-color: var(--signal-private-line);
   background: var(--signal-private);
   color: var(--signal-private-ink);
 }
 
 .noteHint {
+  color: var(--signal-muted);
   font-size: 0.875rem;
 }
 
@@ -621,6 +676,25 @@
   padding: 8px var(--signal-gutter) max(8px, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--signal-hair);
   background: var(--signal-ground);
+}
+
+.saveSecondary {
+  flex: 2;
+  border-radius: var(--signal-control-radius);
+}
+
+.saveBar .primary {
+  flex: 3;
+}
+
+.shell .saveBar button:is(.primary, .saveSecondary) {
+  min-height: 56px;
+}
+
+.saveBar button:disabled {
+  background: var(--signal-raised);
+  color: var(--signal-muted);
+  opacity: 1;
 }
 
 .reviewCard {
