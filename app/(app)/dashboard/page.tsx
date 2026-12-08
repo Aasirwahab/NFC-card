@@ -96,6 +96,28 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         <CardCodeLookup className={styles.cardLookup} />
       </section>
 
+      {needsDetails.length > 0 ? (
+        <>
+          <p className={styles.headline}>
+            {needsDetails.length} card{needsDetails.length === 1 ? '' : 's'} <br />
+            need{needsDetails.length === 1 ? 's' : ''} you.
+          </p>
+          <p className="text-ink-3 mt-3 text-sm">Say it now, while you still remember the room.</p>
+        </>
+      ) : requests.length === 0 && sharedDetails.length === 0 && followups.length === 0 ? (
+        <p className={styles.headline}>All caught up.</p>
+      ) : null}
+
+      {needsDetails.length > 0 ? (
+        <div className="mb-6">
+          <Group
+            title="Resume capture"
+            hint="Fill these in while you still remember the conversation."
+            sessions={needsDetails}
+          />
+        </div>
+      ) : null}
+
       <EmailAlertsNotice />
 
       <ProspectRequestInbox key={eventId ?? 'all'} initial={requests} eventId={eventId} />
@@ -149,18 +171,6 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         </section>
       ) : null}
 
-      {needsDetails.length > 0 ? (
-        <>
-          <p className={styles.headline}>
-            {needsDetails.length} card{needsDetails.length === 1 ? '' : 's'} <br />
-            need{needsDetails.length === 1 ? 's' : ''} you.
-          </p>
-          <p className="text-ink-3 mt-3 text-sm">Say it now, while you still remember the room.</p>
-        </>
-      ) : requests.length === 0 && sharedDetails.length === 0 ? (
-        <p className={styles.headline}>All caught up.</p>
-      ) : null}
-
       {!progress.booking ? (
         <aside className={styles.bookingWarning}>
           <Link href="/settings#booking_url">Add a booking link before you hand out cards</Link>
@@ -177,12 +187,6 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         ) : null
       ) : (
         <div className="mt-5 flex flex-col gap-6">
-          <Group
-            title="Needs details"
-            hint="Fill these in while you still remember the conversation."
-            sessions={needsDetails}
-          />
-
           <Group
             title="Add a way to reach them"
             hint="Open the contact and add LinkedIn or email so you can follow up."
