@@ -341,17 +341,23 @@ function normWords(text: string): string[] {
 
 /**
  * True when `body` repeats `source` word for word (after normalising case and
- * punctuation): any run of `run` consecutive words, or the whole text when it is
- * shorter than that. Texts under `minWords` words are never an echo: a one- or
- * two-word topic ("downtime") is a term the pitch is meant to use.
+ * punctuation): any run of `run` (8) consecutive words of a source that long. A
+ * shorter source is a topic, a name or a short instruction, and a pitch is meant to
+ * use those: it is only an echo when `wholeIfShort` is set (the style request) and
+ * the entire text comes back as one phrase, at least `minWords` words long.
  */
-export function echoesVerbatim(body: string, source: string, run = 8, minWords = 3): boolean {
+export function echoesVerbatim(
+  body: string,
+  source: string,
+  { run = 8, wholeIfShort = false, minWords = 2 } = {},
+): boolean {
   const src = normWords(source);
-  if (src.length < minWords) return false;
-  const n = Math.min(run, src.length);
   const hay = ` ${normWords(body).join(' ')} `;
-  for (let i = 0; i + n <= src.length; i++) {
-    if (hay.includes(` ${src.slice(i, i + n).join(' ')} `)) return true;
+  if (src.length < run) {
+    return wholeIfShort && src.length >= minWords && hay.includes(` ${src.join(' ')} `);
+  }
+  for (let i = 0; i + run <= src.length; i++) {
+    if (hay.includes(` ${src.slice(i, i + run).join(' ')} `)) return true;
   }
   return false;
 }
@@ -404,17 +410,30 @@ export function qualityGate(body: string, brief: Brief): GateResult {
     }
   }
 
-  // 2b. Rep inputs are for meaning, tone and voice, never for quoting: the prospect's
-  //     typed problem, the rep's style request and the rep's own profile line must not
-  //     come back word for word. Guidance is checked from two words, since tone
-  //     instructions are short ("keep it formal").
-  const inputs: Array<[string, string | null, number]> = [
-    ['what they said in their own words', brief.customProblem, 3],
-    ['the salesperson style request', brief.guidance, 2],
-    ['the salesperson profile line', brief.voice.hook, 3],
+  // 2b. Rep inputs are for meaning, tone and voice, never for quoting: an eight-word run of
+  //     the prospect's typed problem or the rep's profile line must not come back word for
+  //     word. A short topic or name is meant to be used, so only the style request is also
+  //     refused when repeated whole ("keep it formal"). Names held in structured fields
+  //     (company, business, people) are never an echo.
+  const names = new Set(
+    [
+      brief.prospect.company,
+      brief.business.name,
+      brief.prospect.firstName,
+      brief.rep.firstName,
+      brief.rep.fullName,
+    ]
+      .filter(Boolean)
+      .map((n) => normWords(n!).join(' ')),
+  );
+  const inputs: Array<[string, string | null, boolean]> = [
+    ['what they said in their own words', brief.customProblem, false],
+    ['the salesperson style request', brief.guidance, true],
+    ['the salesperson profile line', brief.voice.hook, false],
   ];
-  for (const [label, text, minWords] of inputs) {
-    if (text && echoesVerbatim(trimmed, text, 8, minWords)) {
+  for (const [label, text, wholeIfShort] of inputs) {
+    if (!text || names.has(normWords(text).join(' '))) continue;
+    if (echoesVerbatim(trimmed, text, { wholeIfShort })) {
       fail(
         'echoes_input',
         `repeats ${label} word for word: use it for meaning and tone, and put it in different words`,
