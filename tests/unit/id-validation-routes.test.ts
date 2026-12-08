@@ -31,6 +31,7 @@ import { POST as approvePost } from '@/app/api/sessions/[id]/pitch/approve/route
 import { POST as ratingPost } from '@/app/api/sessions/[id]/pitch/rating/route';
 import { GET as eventExport } from '@/app/api/events/[id]/export/route';
 import { GET as batchExport } from '@/app/api/cards/batch/[id]/export/route';
+import { GET as sessions } from '@/app/api/sessions/route';
 import { isUuid } from '@/lib/domain/ids';
 
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -55,6 +56,14 @@ const routes: [string, (r: Request, c: ReturnType<typeof ctx>) => Promise<Respon
 ];
 
 beforeEach(() => rpc.mockReset());
+
+it.each(['bad-id', ''])(
+  'rejects the non-UUID event filter %j before querying sessions',
+  async (id) => {
+    const response = await sessions(new Request(`http://t/api/sessions?event=${id}`));
+    expect(response.status).toBe(400);
+  },
+);
 
 describe('[id] route segments', () => {
   it.each(routes)('%s answers 404 for a non-uuid id', async (_name, handler, method) => {

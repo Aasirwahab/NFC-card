@@ -1,4 +1,5 @@
 import 'server-only';
+import { boundedServices } from '@/lib/domain/services';
 import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
 import {
@@ -565,7 +566,7 @@ async function repFace(
           companyName: business.company_name,
           tagline: business.tagline,
           logoUrl: business.logo_url,
-          services: business.services,
+          services: boundedServices(business.services ?? []),
           website: business.website,
         }
       : null,

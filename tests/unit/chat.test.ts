@@ -46,6 +46,21 @@ const snapshot = {
 const context: ChatContext = chatContext(snapshot, []);
 
 describe('chatContext', () => {
+  it('caps the number and length of stored services before sending them to the model', () => {
+    const context = chatContext(
+      {
+        ...snapshot,
+        business: {
+          ...snapshot.business!,
+          services: ['  ', 'a'.repeat(250), ...Array<string>(25).fill('Consulting')],
+        },
+      },
+      [],
+    );
+    expect(context.services).toHaveLength(20);
+    expect(context.services[0]).toBe('a'.repeat(200));
+  });
+
   it('keeps knowledge in order up to 20,000 characters, excluding pricing', () => {
     const expanded = chatContext(
       {

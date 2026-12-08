@@ -54,11 +54,9 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       listSessions(rep.userId, { eventId }),
       listFollowups(rep.userId),
       getSetupProgress(rep.userId),
-      listProspectRequests(rep.userId, undefined, eventId).catch(() => []),
-      listCardLeads(rep.userId).catch(() => []),
-      getStaff()
-        .then((staff) => listUpcomingBookings(rep.userId, Boolean(staff)))
-        .catch(() => []),
+      listProspectRequests(rep.userId, undefined, eventId),
+      listCardLeads(rep.userId),
+      getStaff().then((staff) => listUpcomingBookings(rep.userId, Boolean(staff))),
     ]);
   const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));

@@ -1,6 +1,7 @@
-import { fail, json, readJson, withRep } from '@/lib/api';
+import { fail, json, readJson } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
 import { patchBodySchema } from '@/lib/profile/showcase-schemas';
+import { withProfileWrite } from '@/lib/profile/write';
 
 const BUCKET = 'showcase';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -8,7 +9,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Context = { params: Promise<{ id: string }> };
 
 /** PATCH /api/profile/showcase/[id]: title, takeaway, or move up/down one place. */
-export const PATCH = withRep(async (rep, request, context: Context) => {
+export const PATCH = withProfileWrite(async (rep, request, context: Context) => {
   const { id } = await context.params;
   if (!UUID.test(id)) return fail('invalid_request', 400);
   const parsed = patchBodySchema.safeParse(await readJson(request));
@@ -59,21 +60,21 @@ export const PATCH = withRep(async (rep, request, context: Context) => {
 });
 
 /** DELETE /api/profile/showcase/[id]: the item, and its stored file if it has one. */
-export const DELETE = withRep(async (rep, _request, context: Context) => {
+export const DELETE = withProfileWrite(async (rep, _request, context: Context) => {
   const { id } = await context.params;
   if (!UUID.test(id)) return fail('invalid_request', 400);
 
   const db = serviceClient();
-  const { data: item, error: readError } = await db
+  const { data: item, error } = await db
     .from('showcase_items')
-    .select('storage_path')
+    .delete()
     .eq('id', id)
     .eq('user_id', rep.userId)
+    .select('storage_path')
     .maybeSingle();
-  if (readError) throw new Error(`showcase read failed: ${readError.message}`);
+  if (error) throw new Error(`showcase delete failed: ${error.message}`);
   if (!item) return fail('not_found', 404);
 
-  // The file goes first: if that fails the row stays, so the rep can try again.
   // Only ever a file under the rep's own folder, whatever the row says.
   const path = item.storage_path;
   if (path && path.startsWith(`${rep.userId}/`) && !path.includes('..')) {
@@ -81,7 +82,5 @@ export const DELETE = withRep(async (rep, _request, context: Context) => {
     if (removeError) throw new Error(`showcase file delete failed: ${removeError.message}`);
   }
 
-  const { error } = await db.from('showcase_items').delete().eq('id', id).eq('user_id', rep.userId);
-  if (error) throw new Error(`showcase delete failed: ${error.message}`);
   return json({ ok: true });
 });

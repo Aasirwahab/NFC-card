@@ -15,21 +15,26 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
-  let body: Record<string, unknown>;
+  const limit = await checkRateLimit('earlyAccess', clientIp(req.headers));
+  if (!limit.allowed) return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
+
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
     return Response.json({ ok: false, error: 'invalid_json' }, { status: 400 });
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return Response.json({ ok: false, error: 'invalid_input' }, { status: 400 });
+  }
 
   // A bot that fills the invisible field is told thanks and nothing is saved.
-  if (typeof body.website === 'string' && body.website.trim()) return Response.json({ ok: true });
+  if ('website' in body && typeof body.website === 'string' && body.website.trim()) {
+    return Response.json({ ok: true });
+  }
 
-  const row = pilotRow(body);
+  const row = pilotRow(body as Record<string, unknown>);
   if (!row) return Response.json({ ok: false, error: 'invalid_input' }, { status: 400 });
-
-  const limit = await checkRateLimit('earlyAccess', clientIp(req.headers));
-  if (!limit.allowed) return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
 
   const { data: inserted, error } = await serviceClient()
     .from('early_access_requests')

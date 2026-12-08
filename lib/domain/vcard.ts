@@ -1,3 +1,5 @@
+import { ASCII_CONTROL } from './text';
+
 /**
  * The rep's contact card, as a vCard 3.0 file (RFC 2426) — the version both iOS
  * and Android open straight into "Add contact".
@@ -71,8 +73,14 @@ export function buildVCard(card: ContactCard): string {
   };
   // URIs are not text values: escaping a comma inside one would break the link.
   const uri = (key: string, value: string | null) => {
-    const trimmed = value?.trim();
-    if (trimmed && /^https?:\/\//i.test(trimmed)) lines.push(`${key}:${trimmed}`);
+    if (!value || ASCII_CONTROL.test(value)) return;
+    const trimmed = value.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return;
+    try {
+      lines.push(`${key}:${new URL(trimmed).toString()}`);
+    } catch {
+      // A malformed URL is omitted from the card.
+    }
   };
 
   lines.push(`N:${structuredName(card.fullName)}`);
@@ -94,6 +102,7 @@ export function vCardFilename(fullName: string): string {
   const safe = fullName
     .normalize('NFKD')
     .replace(/[^\w\s-]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
   return `${safe || 'contact'}.vcf`;
 }

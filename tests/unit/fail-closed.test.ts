@@ -74,6 +74,17 @@ describe('rate limits with Redis down', () => {
     expect(state.alert).toHaveBeenCalledTimes(1);
   });
 
+  it('still caps profile writes at 30 per rep during a Redis outage', async () => {
+    for (let i = 0; i < 30; i += 1) {
+      expect((await checkRateLimit('profile', 'rep-1')).allowed).toBe(true);
+    }
+    expect(await checkRateLimit('profile', 'rep-1')).toMatchObject({
+      allowed: false,
+      degraded: true,
+    });
+    expect((await checkRateLimit('profile', 'rep-2')).allowed).toBe(true);
+  });
+
   it('refuses daily spend budgets (AI and search) instead of failing open', async () => {
     const result = await checkDailyBudget('lookups', 'user-1', 200);
     expect(result).toMatchObject({ allowed: false, degraded: true });

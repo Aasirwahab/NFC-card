@@ -1,7 +1,8 @@
-import { fail, json, withRep } from '@/lib/api';
+import { fail, json } from '@/lib/api';
 import { readBytesCapped } from '@/lib/http/body';
 import { serviceClient } from '@/lib/db/service';
 import { checkShowcaseFile, cleanTitle, MAX_ITEMS, MAX_UPLOAD_BYTES } from '@/lib/profile/showcase';
+import { withProfileWrite } from '@/lib/profile/write';
 
 const BUCKET = 'showcase';
 
@@ -13,7 +14,7 @@ const BUCKET = 'showcase';
  * file name. The stored name is a random one under the rep's own folder, with an
  * extension we choose. Public bucket, because prospects read it.
  */
-export const POST = withRep(async (rep, request) => {
+export const POST = withProfileWrite(async (rep, request) => {
   const bytes = await readBytesCapped(request, MAX_UPLOAD_BYTES);
   if (bytes === null) return fail('too_large', 413);
   const check = checkShowcaseFile(bytes);

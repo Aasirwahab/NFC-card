@@ -1,6 +1,7 @@
 import { parseBookingUrl } from '@/lib/booking/link';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { callToAction, primaryProblem, publicEventName } from '@/lib/domain/pitch';
+import { boundedServices } from '@/lib/domain/services';
 import type { Research } from './research';
 import type { Snapshot } from './snapshot';
 
@@ -133,7 +134,7 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
     business: {
       name: snapshot.business?.company_name?.trim() || null,
       tagline: snapshot.business?.tagline?.trim() || null,
-      services: (snapshot.business?.services ?? []).map((s) => s.trim()).filter(Boolean),
+      services: boundedServices(snapshot.business?.services ?? []),
       pricing: pricingText(snapshot),
       knowledge: knowledgeText(snapshot),
     },
