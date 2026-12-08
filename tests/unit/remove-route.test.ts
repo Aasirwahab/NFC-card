@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   rpc: vi.fn(),
   requestRow: null as Record<string, unknown> | null,
   requestHashSeen: null as string | null,
+  limitCalls: [] as Array<[string, string]>,
 }));
 
 vi.mock('next/headers', () => ({
@@ -35,7 +36,10 @@ vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/env', () => ({ env: {} }));
 vi.mock('@/lib/security/rate-limit', () => ({
   clientIp: () => '127.0.0.1',
-  checkRateLimit: async () => ({ allowed: true }),
+  checkRateLimit: async (name: string, key: string) => {
+    state.limitCalls.push([name, key]);
+    return { allowed: true };
+  },
 }));
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
@@ -168,4 +172,15 @@ it('does nothing for a different browser than the first visitor, or when none wa
   state.jar.prospect_visit = TOKEN;
   await call();
   expect(state.rpc).not.toHaveBeenCalled();
+});
+
+it('rate-limits per card and IP (plus a per-card cap), not per IP alone, so a venue Wi-Fi is not shared', async () => {
+  state.limitCalls = [];
+  await POST(new Request('http://t/x', { method: 'POST' }), {
+    params: Promise.resolve({ code: 'ABCDEFGH' }),
+  });
+  expect(state.limitCalls).toEqual([
+    ['landingRemove', 'card:ABCDEFGH:ip:127.0.0.1'],
+    ['landingRemoveCard', 'card:ABCDEFGH'],
+  ]);
 });

@@ -62,6 +62,8 @@ const LIMITS = {
   landingStatus: { tokens: 60, window: '1 m' },
   /** POST /api/landing/[code]/remove: a prospect deleting their own record. */
   landingRemove: { tokens: 5, window: '1 h' },
+  /** The same route per card across all IPs: an outer cap, so one venue Wi-Fi is not one bucket. */
+  landingRemoveCard: { tokens: 30, window: '1 h' },
   /** POST /api/webhooks/cal, per IP, before the signature is checked. Cal.com retries are few. */
   calWebhook: { tokens: 120, window: '1 m' },
   /** POST /api/cards/screen: a rep showing a QR on screen. Outer cap over the database's own. */
