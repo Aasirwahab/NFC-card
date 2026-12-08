@@ -149,6 +149,11 @@ it("a request cookie removes only that browser's own request, never the session"
     name: 'prospect_requests',
     path: '/api/landing/ABCDEFGH',
   });
+  // And the legacy narrower path, so no cookie residue survives the removal.
+  expect(state.deleteCookie).toHaveBeenCalledWith({
+    name: 'prospect_requests',
+    path: '/api/landing/ABCDEFGH/answers/request',
+  });
   expect(state.events).toEqual([{ session_id: 's1', type: 'prospect_removed_request' }]);
 });
 
