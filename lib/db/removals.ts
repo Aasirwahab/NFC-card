@@ -5,21 +5,22 @@ export type ProspectRemoval = {
   id: string;
   removedAt: string;
   eventName: string | null;
-  /** How the prospect proved the record was theirs; first_visit is the weakest proof. */
-  proof: 'first_visit' | 'answers' | 'screen';
+  status: 'pending' | 'restored' | 'erased';
+  /** Still inside the seven-day window, so the rep may restore it. */
+  restorable: boolean;
 };
 
 const NOTICE_DAYS = 14;
 
 /**
- * Records a prospect deleted on their own, recent first. No name or contact survives a
- * removal: only which event, when and how, so an unexpected one is visible. Scoped by owner.
+ * Recent prospect removal notices, scoped to the owning rep. The dashboard shows
+ * only the event, request time and status.
  */
 export async function listProspectRemovals(userId: string): Promise<ProspectRemoval[]> {
   const since = new Date(Date.now() - NOTICE_DAYS * 86_400_000).toISOString();
   const { data } = await serviceClient()
     .from('prospect_removals')
-    .select('id, removed_at, proof, events(name)')
+    .select('id, removed_at, status, events(name)')
     .eq('user_id', userId)
     .gte('removed_at', since)
     .order('removed_at', { ascending: false })
@@ -29,6 +30,8 @@ export async function listProspectRemovals(userId: string): Promise<ProspectRemo
     id: row.id,
     removedAt: row.removed_at,
     eventName: row.events?.name ?? null,
-    proof: row.proof as ProspectRemoval['proof'],
+    status: row.status as ProspectRemoval['status'],
+    restorable:
+      row.status === 'pending' && Date.now() - Date.parse(row.removed_at) < 7 * 86_400_000,
   }));
 }

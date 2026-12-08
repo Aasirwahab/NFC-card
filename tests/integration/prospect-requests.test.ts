@@ -340,7 +340,7 @@ describe('the sweep and a rep with no email', () => {
 });
 
 describe('the removal notice', () => {
-  it('deletes the session and leaves the rep a notice with no personal data', async () => {
+  it('hides the session and leaves the rep a pending notice with no personal data', async () => {
     const { sessionId, userId, eventId } = await contact();
     expect(
       (
@@ -351,16 +351,40 @@ describe('the removal notice', () => {
         ])
       ).rows,
     ).toEqual([{ done: true }]);
+    // First-visit removal hides now and deletes after the grace period.
     expect(
-      (await db.query('select 1 from public.sessions where id = $1', [sessionId])).rows,
-    ).toHaveLength(0);
+      (
+        await db.query(
+          'select 1 from public.sessions where id = $1 and erasure_requested_at is not null',
+          [sessionId],
+        )
+      ).rows,
+    ).toHaveLength(1);
     const notices = (
-      await db.query<{ user_id: string; event_id: string; proof: string }>(
-        'select user_id, event_id, proof from public.prospect_removals where user_id = $1',
+      await db.query<{ user_id: string; event_id: string; proof: string; status: string }>(
+        'select user_id, event_id, proof, status from public.prospect_removals where user_id = $1',
         [userId],
       )
     ).rows;
-    expect(notices).toEqual([{ user_id: userId, event_id: eventId, proof: 'first_visit' }]);
+    expect(notices).toEqual([
+      { user_id: userId, event_id: eventId, proof: 'first_visit', status: 'pending' },
+    ]);
+  });
+
+  it('erases at once, leaving an erased notice, when the answers cookie proves it', async () => {
+    const { sessionId, userId } = await contact();
+    await db.query('select public.prospect_remove_session($1, $2, $3)', [
+      sessionId,
+      userId,
+      'answers',
+    ]);
+    expect(
+      (await db.query('select 1 from public.sessions where id = $1', [sessionId])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.query('select status from public.prospect_removals where user_id = $1', [userId]))
+        .rows,
+    ).toEqual([{ status: 'erased' }]);
   });
 
   it("writes no notice for a session that is not the caller's", async () => {

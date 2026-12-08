@@ -35,6 +35,7 @@ async function answers(request: Request, context: Context, write: boolean) {
     .eq('id', session.id)
     .eq('user_id', session.user_id)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .maybeSingle();
   if (error) return fail('unavailable', 503);
   if (!current) return fail('not_found', 404);
@@ -64,7 +65,9 @@ async function answers(request: Request, context: Context, write: boolean) {
   if (limited) return limited;
 
   const contact = normaliseProspectContact(parsed.data.contact)!;
-  const token = owner || resolved.screenQr ? null : contactToken();
+  // A portfolio share may have already set this proof cookie. Keep its hash
+  // so full removal can find the visitor's earlier shares.
+  const token = hash || resolved.screenQr ? null : contactToken();
   let query = db
     .from('sessions')
     .update({
@@ -77,6 +80,7 @@ async function answers(request: Request, context: Context, write: boolean) {
     .eq('id', session.id)
     .eq('user_id', session.user_id)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .eq('details_revision', session.details_revision)
     .not('details_completed_at', 'is', null);
   query =

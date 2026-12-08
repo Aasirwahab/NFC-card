@@ -30,7 +30,7 @@ const CONTROLLER_CONFIRMED = false; // TODO(zaid): flip once CONTROLLER is the r
 const CONTACT_EMAIL = 'hello@insignar.com'; // TODO(zaid): confirm this mailbox exists and is monitored
 
 /** Pilot requests are purged on a fixed 12 months (purge_expired_sessions), not RETENTION_MONTHS. */
-const PILOT_RETENTION = '12 months from the last activity on your request';
+const PILOT_RETENTION = 'after 12 months with no activity on it';
 
 function months(n: number): string {
   return n === 1 ? '1 month' : `${n} months`;
@@ -65,8 +65,10 @@ export default function PrivacyPage() {
       <Section title="If you request a pilot">
         <p>
           The form on our website collects your name, work email, company and, optionally, team
-          size. We use it only to reply to your request. We keep it for {PILOT_RETENTION}, and you
-          can ask us to delete it at any time using the address above.
+          size. We use it only to reply to your request. If it is not approved, we delete it{' '}
+          {PILOT_RETENTION}. Once a request is approved and you have an account, we keep the record
+          for as long as that access is active, then delete it when the access ends. You can ask us
+          to delete it at any time using the address above.
         </p>
       </Section>
 
@@ -147,7 +149,10 @@ export default function PrivacyPage() {
       <Section title="Your rights">
         <p>
           The quickest way to delete it: open your card page and press{' '}
-          <strong>Remove my details</strong> at the bottom. It deletes the record straight away.
+          <strong>Remove my details</strong> at the bottom. It hides your page at once and
+          permanently deletes the record after seven days (we tell the person who gave you the card,
+          who can restore it within that time if you asked by mistake). If you have already sent us
+          details from that page in the same browser, it deletes them straight away.
         </p>
         <p>
           You can also ask us to give you a copy of everything we hold about you, correct it, delete

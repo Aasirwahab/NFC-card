@@ -22,6 +22,7 @@ import { Programmed, StaffTapBanner } from './programmed';
 import { OtherBrowser } from './other-browser';
 import { Unavailable } from './unavailable';
 import { CodeExpired } from './code-expired';
+import { RemovedCard } from './removed-card';
 
 /**
  * The dual-audience route (spec §8).
@@ -112,6 +113,8 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     // and the card with it.
     return <Unavailable />;
   }
+
+  if (resolved.audience === 'removed') return <RemovedCard />;
 
   if (resolved.audience === 'missing' && resolved.otherBrowser) return <OtherBrowser />;
   if (resolved.audience === 'missing' && resolved.expired)

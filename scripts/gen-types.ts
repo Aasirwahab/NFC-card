@@ -93,6 +93,7 @@ const FUNCTIONS = `    {
           p_card_unverified: boolean;
           p_consent_version: string;
           p_notify: boolean;
+          p_visitor_token_hash?: string | null;
         };
         Returns: boolean;
       };
@@ -138,7 +139,11 @@ const FUNCTIONS = `    {
         Returns: boolean;
       };
       prospect_remove_session: {
-        Args: { p_session_id: string; p_user_id: string; p_proof: string };
+        Args: { p_session_id: string; p_user_id: string; p_proof: string; p_visitor_token_hash?: string };
+        Returns: boolean;
+      };
+      restore_prospect_removal: {
+        Args: { p_removal_id: string; p_user_id: string };
         Returns: boolean;
       };
       purge_expired_sessions: {

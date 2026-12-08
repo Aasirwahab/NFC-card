@@ -1,3 +1,5 @@
+set local lock_timeout = '5s';
+
 -- Accept E.164 message recipients while preserving the existing call and UK mobile formats.
 alter table public.prospect_requests
   drop constraint prospect_requests_contact_format,
@@ -10,4 +12,4 @@ alter table public.prospect_requests
       when contact_value like '+44%' then contact_value ~ '^\+447[1-57-9][0-9]{8}$'
       else contact_value ~ '^\+[1-9][0-9]{6,14}$'
     end
-  );
+  ) not valid;

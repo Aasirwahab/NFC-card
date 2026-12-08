@@ -86,6 +86,7 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       .eq('id', session.id)
       .eq('user_id', session.user_id)
       .eq('status', 'active')
+      .is('erasure_requested_at', null)
       .eq('prospect_answer_token_hash', answerHash)
       .maybeSingle();
     if (error) return fail('unavailable', 503);

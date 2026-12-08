@@ -12,23 +12,11 @@ import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 /**
  * POST /api/landing/[code]/remove: "Remove my details", from the prospect page.
  *
- * A prospect who never signed up can delete the record the rep made about them
- * without emailing anyone. It runs the same deletion a rep gets (`delete_session`):
- * the session, the chat, the booking record and the queued jobs go, and the card is
- * voided so it cannot be re-used for the same person.
+ * Answers or Phone Card proof erases the session immediately. First-visit proof
+ * hides the card and schedules erasure after seven days. A request cookie alone
+ * can withdraw only the requests from that browser.
  *
- * It needs proof it is the prospect's own browser, and the proof sets the scope:
- *
- *   - FULL erasure (the session and everything on it): the Phone Card screen cookie, the
- *     answers cookie of the browser that submitted details, or the first-visit cookie of
- *     the browser that first opened the card (route /visit).
- *   - REQUEST only: the request cookie of a browser that asked for a call back. It
- *     deletes that browser's own request(s) and the contact details given with them, and
- *     leaves the session alone. A request alone never grants erasure of the record.
- *
- * A full removal leaves the rep a notice with no personal data (prospect_removals, shown
- * on Today); a request removal is a session event on the lead. The answer is the same
- * whether or not anything was deleted, so this reveals nothing about which codes exist.
+ * The rep sees a notice on Today for a pending removal or erasure.
  * Same-origin only; limited to 5 an hour per card and IP, and 30 an hour per card.
  *
  *   200 { ok: true, removed, scope? }    403 forbidden    404 not_found    429 rate_limited
@@ -97,18 +85,26 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   }
 
   if (card && session && fullProof) {
-    const { error } = await db.rpc('prospect_remove_session', {
+    const pending = fullProof === 'first_visit';
+    const { data, error } = await db.rpc('prospect_remove_session', {
       p_session_id: session.id,
       p_user_id: session.user_id,
       p_proof: fullProof,
+      ...(pending && hash ? { p_visitor_token_hash: hash } : {}),
     });
     if (error) {
       console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
       return fail('internal_error', 500);
     }
+    if (!data) return json({ ok: true, removed: false });
     // No personal data in the log: only that a prospect used the control, and how.
-    console.error(JSON.stringify({ event: 'prospect_removed_own_record', proof: fullProof }));
-    return json({ ok: true, removed: true, scope: 'session' });
+    console.info(
+      JSON.stringify({
+        event: pending ? 'prospect_erasure_requested' : 'prospect_removed_own_record',
+        proof: fullProof,
+      }),
+    );
+    return json({ ok: true, removed: true, scope: pending ? 'pending' : 'session' });
   }
 
   // Only a request cookie: this caller's own request(s), not the session.
