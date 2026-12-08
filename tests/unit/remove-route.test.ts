@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   card: {} as Record<string, unknown>,
   session: {} as Record<string, unknown>,
   rpc: vi.fn(),
+  requestRow: null as Record<string, unknown> | null,
+  requestHashSeen: null as string | null,
 }));
 
 vi.mock('next/headers', () => ({
@@ -18,6 +20,8 @@ vi.mock('next/headers', () => ({
   }),
 }));
 vi.mock('@/lib/landing/contact', () => ({
+  contactTokenHash: (t: string | undefined) =>
+    t && /^[a-f0-9]{64}$/.test(t) ? createHash('sha256').update(t).digest('hex') : null,
   prospectAnswerHash: (
     _c: string,
     _s: unknown,
@@ -39,9 +43,18 @@ vi.mock('@/lib/db/service', () => ({
     from: (table: string) => {
       const query = {
         select: () => query,
-        eq: () => query,
+        eq: (col: string, value: string) => {
+          if (col === 'requester_token_hash') state.requestHashSeen = value;
+          return query;
+        },
+        limit: () => query,
         maybeSingle: async () => ({
-          data: table === 'cards' ? state.card : state.session,
+          data:
+            table === 'cards'
+              ? state.card
+              : table === 'prospect_requests'
+                ? state.requestRow
+                : state.session,
           error: null,
         }),
       };
@@ -60,6 +73,8 @@ const hash = createHash('sha256').update(TOKEN).digest('hex');
 
 beforeEach(() => {
   state.jar = {};
+  state.requestRow = null;
+  state.requestHashSeen = null;
   state.rpc.mockReset();
   state.card = {
     id: 'c1',
@@ -104,4 +119,21 @@ it('needs the screen cookie for a Phone Card, and the answers cookie is not enou
   state.jar[screenCookieName('ABCDEFGH', state.session.id as string)] = TOKEN;
   await call();
   expect(state.rpc).toHaveBeenCalledTimes(1);
+});
+
+it('deletes a physical card record for a prospect who only asked for a call back', async () => {
+  // Never submitted details: no answers hash on the session, only a request cookie.
+  state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
+  state.jar.prospect_requests = TOKEN;
+  state.requestRow = { id: 'r1' };
+  expect(await call()).toEqual([200, { ok: true, removed: true }]);
+  expect(state.requestHashSeen).toBe(hash);
+  expect(state.rpc).toHaveBeenCalledWith('delete_session', { p_session_id: 's1', p_user_id: 'u1' });
+});
+
+it('does nothing when the request cookie matches no request on this card', async () => {
+  state.session = { id: 's1', user_id: 'u1', prospect_answer_token_hash: null };
+  state.jar.prospect_requests = TOKEN;
+  expect(await call()).toEqual([200, { ok: true, removed: false }]);
+  expect(state.rpc).not.toHaveBeenCalled();
 });

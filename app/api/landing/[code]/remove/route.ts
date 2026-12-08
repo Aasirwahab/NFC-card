@@ -5,7 +5,7 @@ import { DbReadError, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { isUnverifiedSticker } from '@/lib/domain/render-state';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
-import { prospectAnswerHash } from '@/lib/landing/contact';
+import { contactTokenHash, prospectAnswerHash } from '@/lib/landing/contact';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
@@ -64,14 +64,37 @@ export async function POST(_request: Request, context: { params: Promise<{ code:
   // A written-but-unverified sticker is the neutral page: nothing here, same answer.
   // Knowing the code is not enough: the same proof the page uses is needed. A Phone
   // Card needs its screen cookie; a physical card needs the prospect-answers cookie
-  // of the browser that submitted details. Without it nothing happens, same answer.
-  const hash = prospectAnswerHash(code, undefined, await cookies());
-  const proven =
-    !!card &&
-    !!session &&
-    (card.screen_issued_at
-      ? await mayOpenCard(card, code, session)
-      : !!hash && hash === session.prospect_answer_token_hash);
+  // of the browser that submitted details, or the request cookie of one that asked for a call. Without it nothing happens, same answer.
+  const jar = await cookies();
+  const hash = prospectAnswerHash(code, undefined, jar);
+  let proven = false;
+  if (card && session) {
+    if (card.screen_issued_at) proven = await mayOpenCard(card, code, session);
+    else if (hash && hash === session.prospect_answer_token_hash) proven = true;
+    else {
+      // A prospect who only asked for a call back holds the request cookie, not the
+      // answers one. It proves the browser if it matches a request on this card.
+      const requestHash = contactTokenHash(jar.get('prospect_requests')?.value);
+      if (requestHash) {
+        try {
+          proven = !!readOne(
+            'remove request read',
+            await db
+              .from('prospect_requests')
+              .select('id')
+              .eq('session_id', session.id)
+              .eq('requester_token_hash', requestHash)
+              .limit(1)
+              .maybeSingle(),
+          );
+        } catch (error) {
+          if (!(error instanceof DbReadError)) throw error;
+          console.error(JSON.stringify({ event: 'prospect_remove_failed', error: error.message }));
+          return fail('internal_error', 500);
+        }
+      }
+    }
+  }
   if (card && session && proven) {
     const { error } = await db.rpc('delete_session', {
       p_session_id: session.id,

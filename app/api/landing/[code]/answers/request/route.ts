@@ -65,7 +65,7 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
         httpOnly: true,
         secure: true,
         sameSite: 'lax',
-        path: `/api/landing/${code}/answers/request`,
+        path: `/api/landing/${code}`, // also sent to /remove, which accepts it as proof
         maxAge: 60 * 60 * 24 * 30,
       });
     await queueContactAlert(session.id, session.user_id);
