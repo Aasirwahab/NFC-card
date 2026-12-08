@@ -248,7 +248,11 @@ describe('the status route', () => {
 });
 
 describe('the remove route', () => {
-  const post = () => remove(new Request('https://x.test', { method: 'POST' }), ctx);
+  const post = () =>
+    remove(
+      new Request('https://x.test', { method: 'POST', headers: { origin: 'https://x.test' } }),
+      ctx,
+    );
 
   it('500 and no delete when a read fails', async () => {
     tables = { cards: failed };
@@ -257,7 +261,7 @@ describe('the remove route', () => {
     const res = await post();
     expect(res.status).toBe(500);
     expect((await res.json()).error).toBe('internal_error');
-    expect(rpcCalls).not.toContain('delete_session');
+    expect(rpcCalls).not.toContain('prospect_remove_session');
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).toContain('prospect_remove_failed');
   });
 
@@ -265,13 +269,13 @@ describe('the remove route', () => {
     tables = { cards: ok(null) };
     const res = await post();
     expect(await res.json()).toEqual({ ok: true, removed: false });
-    expect(rpcCalls).not.toContain('delete_session');
+    expect(rpcCalls).not.toContain('prospect_remove_session');
   });
 
   it('deletes when the record exists', async () => {
     tables = { cards: ok(CARD), sessions: ok(SESSION) };
     await post();
-    expect(rpcCalls).toContain('delete_session');
+    expect(rpcCalls).toContain('prospect_remove_session');
   });
 });
 
