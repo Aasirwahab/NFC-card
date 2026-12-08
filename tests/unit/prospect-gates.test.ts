@@ -527,3 +527,12 @@ it('returns portfolio status for a bound Phone Card while the rep adds details',
   const res = await status(new Request('https://example.com'), params);
   expect(await res.json()).toEqual({ status: 'portfolio' });
 });
+
+it('closes the landing and public routes as soon as the prospect details are hidden', async () => {
+  state.card = { ...baseCard, prospect_details_removed: true };
+  state.session = baseSession;
+  expect(await resolveCode(CODE, null)).toEqual({ audience: 'removed' });
+  expect(await pageGate(CODE)).toEqual({ kind: 'missing' });
+  expect((await status(new Request('https://app.example'), params)).status).toBe(404);
+  expect((await contact(new Request('https://app.example'), params)).status).toBe(404);
+});

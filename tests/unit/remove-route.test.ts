@@ -46,7 +46,7 @@ vi.mock('@/lib/security/rate-limit', () => ({
 }));
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
-    rpc: async (...args: unknown[]) => (state.rpc(...args), { error: null }),
+    rpc: async (...args: unknown[]) => (state.rpc(...args), { data: true, error: null }),
     from: (table: string) => {
       let deleting = false;
       const query = {
@@ -180,7 +180,7 @@ it('refuses another origin, or none, before reading anything', async () => {
   expect(state.rpc).not.toHaveBeenCalled();
 });
 
-it('deletes for the first-visit browser, even if it never submitted or asked anything', async () => {
+it('schedules removal for the first-visit browser, even if it never submitted or asked anything', async () => {
   state.session = {
     id: 's1',
     user_id: 'u1',
@@ -188,7 +188,7 @@ it('deletes for the first-visit browser, even if it never submitted or asked any
     prospect_visit_token_hash: hash,
   };
   state.jar.prospect_visit = TOKEN;
-  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'session' }]);
+  expect(await call()).toEqual([200, { ok: true, removed: true, scope: 'pending' }]);
   expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
     p_session_id: 's1',
     p_user_id: 'u1',

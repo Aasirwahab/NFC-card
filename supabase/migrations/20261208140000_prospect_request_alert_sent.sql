@@ -1,7 +1,7 @@
+set local lock_timeout = '5s';
+
 -- Rollback:
 -- drop function public.queue_request_alerts(timestamptz);
--- drop index public.prospect_requests_unalerted;
--- alter table public.prospect_requests drop column alert_sent_at;
 --
 -- A callback request must never be lost between the notify job's last read and its
 -- completion (the one-live-job rule swallows the enqueue, and the job's pass cap can
@@ -10,28 +10,43 @@
 -- column after a successful send; queue_request_alerts (run by the minute cron)
 -- re-queues any session still holding an unalerted open request.
 
-alter table public.prospect_requests add column alert_sent_at timestamptz;
+-- Old workers did not include consent_at in event metadata. Use occurrence time,
+-- and for pre-cutover open requests also accept an event after creation. Drain old
+-- workers first so every sent alert has an event before this snapshot.
+do $backfill$
+declare
+  v_cutover constant timestamptz := statement_timestamp();
+  v_last uuid := '00000000-0000-0000-0000-000000000000';
+  v_next uuid;
+begin
+  loop
+    with batch as materialized (
+      select id, session_id, status, consent_at, created_at
+        from public.prospect_requests
+       where id > v_last and alert_sent_at is null
+       order by id
+       limit 500
+    ), events as (
+      select b.id, b.status, min(e.occurred_at) as sent_at
+        from batch b
+        left join public.session_events e
+          on e.session_id = b.session_id and e.type = 'request_alert_sent'
+         and (e.occurred_at >= coalesce(b.consent_at, b.created_at)
+           or (b.status = 'open' and b.created_at < v_cutover and e.occurred_at >= b.created_at))
+       group by b.id, b.status
+    ), stamped as (
+      update public.prospect_requests r
+         set alert_sent_at = coalesce(e.sent_at, v_cutover)
+        from events e
+       where r.id = e.id and r.alert_sent_at is null
+         and (e.sent_at is not null or e.status <> 'open')
+    )
+    select id into v_next from batch order by id desc limit 1;
 
--- Nothing already alerted may be sent again. A request is alerted when a
--- request_alert_sent event exists for its consent time; anything no longer open needs
--- no alert at all.
-update public.prospect_requests r
-   set alert_sent_at = coalesce(
-         (select min(e.occurred_at) from public.session_events e
-           where e.session_id = r.session_id
-             and e.type = 'request_alert_sent'
-             and e.meta->>'consent_at' is not null
-             and (e.meta->>'consent_at')::timestamptz = r.consent_at),
-         now())
- where r.status <> 'open'
-    or exists (select 1 from public.session_events e
-                where e.session_id = r.session_id
-                  and e.type = 'request_alert_sent'
-                  and e.meta->>'consent_at' is not null
-                  and (e.meta->>'consent_at')::timestamptz = r.consent_at);
-
-create index prospect_requests_unalerted on public.prospect_requests(created_at)
-  where status = 'open' and alert_sent_at is null;
+    exit when v_next is null;
+    v_last := v_next;
+  end loop;
+end $backfill$;
 
 -- The sweep. A request younger than two minutes is left to its own enqueue; older ones
 -- are queued here, and `on conflict do nothing` makes a live job a no-op. Bounded to

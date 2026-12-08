@@ -62,6 +62,7 @@ const PROSPECT_SESSION_COLUMNS = [
   'chat_response_count',
   'registered_at',
   'followup_outcome',
+  'erasure_requested_at',
 ].join(', ');
 
 export type ProspectSession = Pick<
@@ -130,6 +131,7 @@ export type BusinessProfile = {
 };
 
 export type Resolved =
+  | { audience: 'removed' }
   /** `otherBrowser`: a live Phone Card session whose binding cookie this browser lacks. */
   | { audience: 'missing'; otherBrowser?: true; expired?: { repFirstName: string } }
   /**
@@ -225,7 +227,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
 
   const { data: card, error: cardError } = await db
     .from('cards')
-    .select('id, user_id, status, written_at, verified_at, screen_issued_at')
+    .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
     .eq('code', code)
     .maybeSingle();
 
@@ -235,6 +237,8 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
     console.error(JSON.stringify({ event: 'resolve_code_unavailable', error: cardError.message }));
     return { audience: 'unavailable' };
   }
+
+  if (card?.prospect_details_removed) return { audience: 'removed' };
 
   // A sticker that has been written but not yet checked is still on the desk.
   // Whoever taps it sees the owner's portfolio (T-028), but must not claim the card
@@ -296,9 +300,10 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
       .select(PROSPECT_SESSION_COLUMNS)
       .eq('card_id', card.id)
       .eq('status', 'active')
-      .maybeSingle<ProspectSession>(),
+      .maybeSingle<ProspectSession & Pick<Row<'sessions'>, 'erasure_requested_at'>>(),
   );
 
+  if (session?.erasure_requested_at) return { audience: 'removed' };
   if (!(await mayOpenCard(card, code, session))) {
     if (session) return { audience: 'missing', otherBrowser: true };
     // A Phone Card QR lasts five minutes and is then retired with no session. The
@@ -385,11 +390,11 @@ async function readGate(code: string): Promise<PageGate> {
     'gate card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
       .eq('code', code)
       .maybeSingle(),
   );
-  if (!card) return { kind: 'missing' };
+  if (!card || card.prospect_details_removed) return { kind: 'missing' };
   if (!card.screen_issued_at && isUnverifiedSticker(card)) return { kind: 'unverified' };
 
   const session = readOne(
@@ -399,9 +404,10 @@ async function readGate(code: string): Promise<PageGate> {
       .select(PROSPECT_SESSION_COLUMNS)
       .eq('card_id', card.id)
       .eq('status', 'active')
-      .maybeSingle<ProspectSession>(),
+      .maybeSingle<ProspectSession & Pick<Row<'sessions'>, 'erasure_requested_at'>>(),
   );
-  if (!(await mayOpenCard(card, code, session))) return { kind: 'missing' };
+  if (session?.erasure_requested_at || !(await mayOpenCard(card, code, session)))
+    return { kind: 'missing' };
   if (!session) return { kind: 'no_session' };
   if (!session.details_completed_at)
     return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
@@ -644,11 +650,11 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     'contact card read',
     await db
       .from('cards')
-      .select('id, user_id, status, written_at, verified_at, screen_issued_at')
+      .select('id, user_id, status, written_at, verified_at, screen_issued_at, prospect_details_removed')
       .eq('code', code)
       .maybeSingle(),
   );
-  if (!card) return null;
+  if (!card || card.prospect_details_removed) return null;
   // A written-but-unverified sticker has no live prospect to speak of: the contact is
   // the owner's own, with no session or event read at all.
   const live =
@@ -658,12 +664,12 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
           'contact session read',
           await db
             .from('sessions')
-            .select('id, user_id, event_id')
+            .select('id, user_id, event_id, erasure_requested_at')
             .eq('card_id', card.id)
             .eq('status', 'active')
             .maybeSingle(),
         );
-  if (!(await mayOpenCard(card, code, live))) return null;
+  if (live?.erasure_requested_at || !(await mayOpenCard(card, code, live))) return null;
   // No live prospect: the card is the rep's own business card, so the contact
   // is still theirs — just without "Met at {event}".
   const session = live ?? { user_id: card.user_id, event_id: null };

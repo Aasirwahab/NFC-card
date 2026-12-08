@@ -11,7 +11,8 @@ import { CARD_LEAD_CONSENT_VERSION, type CardLead } from '@/lib/domain/card-lead
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
+import { contactToken, contactTokenHash, prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
+import { setProspectCookie } from '@/lib/landing/cookies';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 export type OwnerResolved = Extract<Resolved, { audience: 'owner' }>;
@@ -61,7 +62,11 @@ export async function cardLeadAccess(
 export async function saveCardLead(
   resolved: OwnerResolved,
   lead: CardLead,
-): Promise<'saved' | 'unavailable'> {
+): Promise<'saved' | 'removed' | 'unavailable'> {
+  const jar = await cookies();
+  const existingToken = jar.get('prospect_answers')?.value;
+  const existingHash = contactTokenHash(existingToken);
+  const newToken = existingHash ? null : contactToken();
   const notify = emailConfigured();
   const { data: inserted, error } = await serviceClient().rpc('save_card_lead', {
     p_card_id: resolved.cardId,
@@ -74,8 +79,10 @@ export async function saveCardLead(
     p_card_unverified: resolved.unverified,
     p_consent_version: CARD_LEAD_CONSENT_VERSION,
     p_notify: notify,
+    p_visitor_token_hash: newToken ? contactTokenHash(newToken) : existingHash,
   });
-  if (error) return 'unavailable';
+  if (error) return error.code === 'P0002' ? 'removed' : 'unavailable';
+  if (inserted && newToken) setProspectCookie(jar, 'prospect_answers', newToken, resolved.code);
 
   if (inserted && !notify) {
     // The lead is saved but no alert job is made, so nothing downstream can log it.
@@ -119,6 +126,7 @@ export async function saveScreenDetails(
     .eq('id', sessionId)
     .eq('user_id', ownerId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .is('prospect_consent_at', null)
     .select('id')
     .maybeSingle();

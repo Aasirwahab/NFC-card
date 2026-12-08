@@ -25,6 +25,7 @@ import {
   type SessionListItem,
 } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
+import { RestoreProspect } from './restore-prospect';
 
 export const metadata = { title: 'Today' };
 export const dynamic = 'force-dynamic';
@@ -154,19 +155,30 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         <PanelError label="Shared details" />
       )}
 
-      {!removalsRead.ok ? <PanelError label="Removed by the prospect" /> : null}
+      {!removalsRead.ok ? <PanelError label="Prospect removals" /> : null}
       {removals.length > 0 ? (
-        <section className="mt-4" aria-label="Removed by the prospect">
-          <h2 className="text-ink text-base font-semibold">Removed by the prospect</h2>
+        <section className="mt-4" aria-label="Prospect removals">
+          <h2 className="text-ink text-base font-semibold">Prospect removals</h2>
           <ul className="text-ink-2 mt-2 flex flex-col gap-1.5 text-sm">
             {removals.map((removal) => (
               <li key={removal.id}>
-                A prospect removed their details
+                {removal.status === 'pending'
+                  ? 'Prospect details hidden'
+                  : removal.status === 'restored'
+                    ? 'Prospect page restored'
+                    : 'Prospect details erased'}
                 {removal.eventName ? ` (${removal.eventName})` : ''} ·{' '}
                 {formatInZone(removal.removedAt, timezone)}
-                {removal.proof === 'first_visit'
-                  ? '. They had only opened the card, without sending anything.'
-                  : ''}
+                {removal.status === 'pending' ? (
+                  <>
+                    {Date.now() - Date.parse(removal.removedAt) < 7 * 86_400_000 ? (
+                      <>
+                        {' · Permanently deleted after seven days.'}
+                        <RestoreProspect id={removal.id} />
+                      </>
+                    ) : ' · Awaiting permanent deletion.'}
+                  </>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -53,6 +53,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     .select('user_id, registered_at, first_viewed_at, prospect_visit_token_hash')
     .eq('id', sessionId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .maybeSingle();
   if (readError || !session || session.prospect_visit_token_hash) {
     return json({ ok: true }, noStore);
@@ -69,6 +70,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     .eq('id', sessionId)
     .eq('user_id', session.user_id)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .is('prospect_visit_token_hash', null)
     .select('id')
     .maybeSingle();

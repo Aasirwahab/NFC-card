@@ -6,28 +6,38 @@ import { apiSend } from '@/lib/http/client';
 
 /**
  * "Remove my details": the prospect deleting the record made about them, without
- * emailing anyone. Two steps, because it cannot be undone.
+ * emailing anyone. Ask for confirmation before hiding or deleting the record.
  */
 export function RemoveDetails({ code }: { code: string }) {
   const router = useRouter();
   const [step, setStep] = useState<
-    'idle' | 'confirm' | 'busy' | 'done' | 'request_done' | 'unproven' | 'error'
+    'idle' | 'confirm' | 'busy' | 'done' | 'pending' | 'request_done' | 'unproven' | 'error'
   >('idle');
 
   async function remove() {
     setStep('busy');
     try {
-      const result = await apiSend<{ removed?: boolean; scope?: 'session' | 'request' }>(
+      const result = await apiSend<{ removed?: boolean; scope?: 'session' | 'request' | 'pending' }>(
         `/api/landing/${code}/remove`,
         'POST',
         {},
       );
-      setStep(!result?.removed ? 'unproven' : result.scope === 'request' ? 'request_done' : 'done');
+      if (!result?.removed) setStep('unproven');
+      else if (result.scope === 'request') setStep('request_done');
+      else setStep(result.scope === 'pending' ? 'pending' : 'done');
       // The open page still holds the name and pitch; re-render it without them.
       if (result?.removed) router.refresh();
     } catch {
       setStep('error');
     }
+  }
+
+  if (step === 'pending') {
+    return (
+      <p role="status" className="text-ink mt-4 text-[13px]">
+        Your details are hidden. They are scheduled for deletion after seven days.
+      </p>
+    );
   }
 
   if (step === 'done') {
@@ -62,7 +72,10 @@ export function RemoveDetails({ code }: { code: string }) {
   if (step === 'confirm' || step === 'busy' || step === 'error') {
     return (
       <div className="mt-4 text-[13px]">
-        <p className="text-ink-2">Remove my details? This can&rsquo;t be undone.</p>
+        <p className="text-ink-2">
+          Remove my details? They will be hidden right away. If you only opened the card, the rep
+          can restore the page within seven days.
+        </p>
         {step === 'error' ? (
           <p role="alert" className="text-crit mt-1">
             That did not work. Try again, or email us from the Privacy page.
