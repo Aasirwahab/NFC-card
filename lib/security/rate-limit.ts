@@ -35,7 +35,7 @@ const redis =
  * mobile-carrier NAT is one IP for a whole room. `landingMiss` only COUNTS unknown
  * codes; it never blocks a valid one.
  */
-const LIMITS = {
+export const LIMITS = {
   /** GET /c/[code] */
   landing: { tokens: 200, window: '1 m' },
   /** GET /c/[code]/scan, before the browser loads the landing page. */
@@ -58,6 +58,10 @@ const LIMITS = {
   lookup: { tokens: 30, window: '10 m' },
   /** Profile and showcase writes, shared across routes per rep. */
   profile: { tokens: 30, window: '1 m' },
+  /** Cheap, frequent profile writes (time zone, reordering), per rep, apart from `profile`. */
+  profileMinor: { tokens: 120, window: '1 m' },
+  /** POST /api/insignar/pilot: requests whose body does not parse, per IP. */
+  pilotMalformed: { tokens: 20, window: '1 h' },
   /** Photographing a business card: its own budget, so lookups as you type never block a scan. */
   cardScan: { tokens: 20, window: '10 m' },
   /** GET /api/landing/[code]/status — polled every 3s by the crafting state. */
