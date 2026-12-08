@@ -93,19 +93,34 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
   }
 
   const confirmedName = confirmation?.card.session?.prospect_name?.trim();
+  const inStock = current.filter((card) => card.status === 'available' && card.verified).length;
+  const handedOut = current.filter((card) => card.status === 'assigned').length;
+  const lostCount = current.filter((card) => card.status === 'voided').length;
 
   return (
     <>
-      <section className="grid grid-cols-3 gap-2" aria-label="Card stock">
-        <Stat
-          label="In stock"
-          value={current.filter((card) => card.status === 'available' && card.verified).length}
-        />
-        <Stat
-          label="Handed out"
-          value={current.filter((card) => card.status === 'assigned').length}
-        />
-        <Stat label="Lost" value={current.filter((card) => card.status === 'voided').length} />
+      <section className={`${styles.tile} ${styles.cardStock}`} aria-label="Card stock">
+        <div>
+          <p className={styles.label}>In stock</p>
+          <p className={`${styles.number} ${styles.stockNumber}`}>
+            {inStock}
+            <span className={styles.stockTotal}>
+              <span aria-hidden="true"> / </span>
+              <span className="sr-only"> of </span>
+              {current.length}
+            </span>
+          </p>
+        </div>
+        <dl className={styles.stockBreakdown}>
+          <div>
+            <dt className={styles.label}>Handed out</dt>
+            <dd className={styles.number}>{handedOut}</dd>
+          </div>
+          <div>
+            <dt className={styles.label}>Lost</dt>
+            <dd className={styles.number}>{lostCount}</dd>
+          </div>
+        </dl>
       </section>
 
       <section className={`${styles.tile} grid justify-items-start gap-3`}>
@@ -152,7 +167,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                 key={card.code}
                 className={`${styles.tile} flex flex-wrap items-center justify-between gap-x-4 gap-y-2`}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-[1_1_8rem]">
                   <Link
                     href={`/c/${card.code}`}
                     prefetch={false}
@@ -160,41 +175,51 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   >
                     {code}
                   </Link>
-                  <p className={lost ? 'text-crit' : 'text-ink-2'}>
-                    {lost
-                      ? 'Lost'
-                      : assigned
+                  {!lost ? (
+                    <p className="text-ink-2">
+                      {assigned
                         ? name
                           ? `Given to ${name}`
                           : 'Handed out'
                         : card.verified
                           ? 'In stock'
                           : 'Awaiting verification'}
-                  </p>
+                    </p>
+                  ) : null}
                   {leadUnavailable ? (
                     <p id={unavailableId} className="text-ink-2">
                       Lead unavailable
                     </p>
                   ) : null}
                 </div>
-                {!lost ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    aria-label={`Mark lost: card ${code}`}
-                    aria-describedby={leadUnavailable ? unavailableId : undefined}
-                    disabled={busy || leadUnavailable}
-                    onClick={({ currentTarget: trigger }) =>
-                      setConfirmation({
-                        card,
-                        trigger,
-                        link: trigger.closest('li')?.querySelector('a') ?? null,
-                      })
-                    }
-                  >
-                    Mark lost
-                  </Button>
-                ) : null}
+                <div className={styles.cardRowActions}>
+                  {!leadUnavailable && (lost || assigned || card.verified) ? (
+                    <span
+                      className={styles.status}
+                      data-status={lost ? 'Lost' : assigned ? 'Live' : 'Free'}
+                    >
+                      {lost ? 'Lost' : assigned ? 'Live' : 'Free'}
+                    </span>
+                  ) : null}
+                  {!lost ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      aria-label={`Mark lost: card ${code}`}
+                      aria-describedby={leadUnavailable ? unavailableId : undefined}
+                      disabled={busy || leadUnavailable}
+                      onClick={({ currentTarget: trigger }) =>
+                        setConfirmation({
+                          card,
+                          trigger,
+                          link: trigger.closest('li')?.querySelector('a') ?? null,
+                        })
+                      }
+                    >
+                      Mark lost
+                    </Button>
+                  ) : null}
+                </div>
               </li>
             );
           })}
@@ -266,14 +291,5 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
         </section>
       ) : null}
     </>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: number }) {
-  return (
-    <div className={styles.tile}>
-      <p className={styles.label}>{label}</p>
-      <p className={`${styles.number} text-4xl`}>{value}</p>
-    </div>
   );
 }

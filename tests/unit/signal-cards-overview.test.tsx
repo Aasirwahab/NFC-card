@@ -56,7 +56,7 @@ function elements(node: React.ReactNode): ReactElement<Record<string, unknown>>[
   });
 }
 
-function renderCards() {
+function renderCards(rows = cards) {
   const state: unknown[] = [];
   const refs: { current: unknown }[] = [];
   const effects: (() => void)[] = [];
@@ -82,7 +82,7 @@ function renderCards() {
   function render() {
     nextState = 0;
     nextRef = 0;
-    tree = CardsOverview({ batches: [], cards });
+    tree = CardsOverview({ batches: [], cards: rows });
     const node = elements(tree).find((el) => el.type === 'dialog');
     if (node) (node.props.ref as { current: unknown }).current = dialog;
     effects.splice(0).forEach((effect) => effect());
@@ -158,6 +158,14 @@ it('shows each card status and explains the disabled action for an unavailable l
   const action = view.find('aria-label', 'Mark lost: card T7M3-PQ2X');
   expect(action.disabled).toBe(true);
   expect(view.find('id', action['aria-describedby'] as string).children).toBe('Lead unavailable');
+});
+
+it.each([
+  { card: assigned, live: true },
+  { card: unavailable, live: false },
+])('sets the Live pill visibility for assigned card $card.code to $live', ({ card, live }) => {
+  const html = renderCards([card]).html();
+  expect(html.includes('data-status="Live"')).toBe(live);
 });
 
 it('cancels without submitting via the Cancel button or Escape', () => {

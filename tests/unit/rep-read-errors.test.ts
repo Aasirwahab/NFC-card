@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Board } from '@/app/(app)/dashboard/board';
 import DashboardPage from '@/app/(app)/dashboard/page';
 import CardsPage from '@/app/(app)/cards/page';
 import EventsPage from '@/app/(app)/events/page';
 import EventResultsPage from '@/app/(app)/events/[id]/results/page';
+import SettingsPage from '@/app/(app)/settings/page';
 import { verifyCardTap } from '@/lib/ops/verify';
 import {
   getBusinessProfile,
@@ -34,6 +37,7 @@ vi.mock('@/lib/db/bookings', () => ({ listUpcomingBookings: async () => [] }));
 vi.mock('@/lib/db/removals', () => ({ listProspectRemovals: async () => [] }));
 vi.mock('@/lib/db/requests', () => ({ listProspectRequests: async () => [] }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+vi.mock('@/app/(app)/settings/theme-picker', () => ({ ThemePicker: () => null }));
 
 const failed = { data: null, error: { message: 'database unavailable' } };
 const empty = { data: null, count: 0, error: null };
@@ -44,6 +48,7 @@ function builder(result: { data: unknown; error: { message: string } | null }) {
     'select',
     'update',
     'eq',
+    'in',
     'not',
     'neq',
     'is',
@@ -141,7 +146,7 @@ describe('rep reads', () => {
       expect(html).toContain(
         `class="${styles.toFix}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
       );
-      expect(html).toContain('1 need you');
+      expect(html).toContain('1 to check');
     }
   });
 
@@ -296,6 +301,70 @@ describe('rep reads', () => {
       await expect(CardsPage()).rejects.toThrow('database unavailable');
     },
   );
+
+  it.each([
+    { profile: { full_name: 'Sam' }, cards: [{ id: 'card' }], visible: true },
+    { profile: { full_name: 'Sam' }, cards: [], visible: false },
+    { profile: null, cards: [{ id: 'card' }], visible: false },
+  ])('sets the Setup Card live pill visibility to $visible ($#)', async (input) => {
+    const stock = builder(empty);
+    const live = builder({ data: input.cards, error: null });
+    const cardQueries = [stock, live];
+    from.mockImplementation((table) =>
+      table === 'cards'
+        ? cardQueries.shift()
+        : builder(table === 'profiles' ? { data: input.profile, error: null } : empty),
+    );
+
+    const html = renderToStaticMarkup(await SettingsPage());
+    expect(html.includes('data-status="Live"')).toBe(input.visible);
+    if (input.visible) expect(html).toContain('>Card live<');
+    expect(live.select).toHaveBeenCalledExactlyOnceWith('id');
+    expect(live.eq).toHaveBeenCalledWith('user_id', 'rep');
+    expect(live.not).toHaveBeenCalledWith('verified_at', 'is', null);
+    expect(live.is).toHaveBeenCalledWith('screen_issued_at', null);
+    expect(live.in).toHaveBeenCalledWith('status', ['available', 'assigned']);
+    expect(live.eq).toHaveBeenCalledWith('prospect_details_removed', false);
+    expect(live.limit).toHaveBeenCalledWith(1);
+  });
+
+  it('propagates a failed Setup live-card read even when the stock read succeeds', async () => {
+    const cardQueries = [builder(empty), builder(failed)];
+    from.mockImplementation((table) => (table === 'cards' ? cardQueries.shift() : builder(empty)));
+    await expect(SettingsPage()).rejects.toMatchObject({
+      name: 'DbReadError',
+      label: 'rep live card read',
+      message: 'rep live card read failed: database unavailable',
+    });
+  });
+
+  it.each([
+    { date: '2026-12-08', live: true },
+    { date: '2026-12-07', live: false },
+  ])('sets the Board live-dot visibility to $live on $date and labels its empty chart', (event) => {
+    const html = renderToStaticMarkup(
+      createElement(Board, {
+        sessions: [],
+        events: [
+          {
+            id: 'event',
+            name: 'Conference',
+            event_date: event.date,
+            location: null,
+            next_card_sequence: 1,
+            target_cards: null,
+          },
+        ],
+        eventId: 'event',
+        timezone: 'UTC',
+        reviewBeforeLive: false,
+        now: new Date('2026-12-08T12:00:00Z'),
+      }),
+    );
+    expect(/role="img" aria-label="Event live"/.test(html)).toBe(event.live);
+    expect(html).toMatch(/<svg[^>]*role="img" aria-label="No leads met today"/);
+    expect(html).toContain('>By hour<');
+  });
 
   it('reads physical cards past the page boundary and excludes erased leads on every page', async () => {
     const fullPage = Array.from({ length: 1000 }, (_, index) => ({

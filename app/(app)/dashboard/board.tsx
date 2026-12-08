@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { CSSProperties } from 'react';
 import { Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
 import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 import { LeadList } from './lead-list';
@@ -6,6 +7,7 @@ import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
   boardFilters,
+  boardDate,
   boardHref,
   boardLeadState,
   boardMatches,
@@ -14,6 +16,7 @@ import {
   whatsappHref,
   type LeadState,
 } from '@/lib/rep/board';
+import { eventPhase } from '@/lib/rep/events';
 import styles from '../signal.module.css';
 
 export function Board({
@@ -43,6 +46,9 @@ export function Board({
     timeZone: timezone,
   });
   const today = day.format(now);
+  const currentHour = Number(hour.format(now));
+  const eventDate = events.find(({ id }) => id === eventId)?.event_date;
+  const eventLive = eventPhase(eventDate ?? null, boardDate(now, timezone)) === 'Live';
   const hourly = Array<number>(24).fill(0);
   let metToday = 0;
 
@@ -102,30 +108,44 @@ export function Board({
       </div>
 
       <section className={`${styles.tile} ${styles.hero}`} aria-labelledby="people-met">
-        <p className={styles.number}>{metToday}</p>
         <h2 id="people-met" className={styles.label}>
-          01 Today <span className="block">People met</span>
+          01 Today · People met
         </h2>
-        {metToday > 0 ? <HourlyDots hourly={hourly} /> : null}
+        {eventLive ? <span className={styles.liveDot} role="img" aria-label="Event live" /> : null}
+        <div className={styles.heroCount}>
+          <p
+            className={styles.number}
+            style={{ '--count-digits': String(metToday).length } as CSSProperties}
+          >
+            {metToday}
+          </p>
+        </div>
+        <HourlyDots hourly={hourly} currentHour={currentHour} />
       </section>
 
       <nav className={styles.filters} aria-label="Lead filters">
-        {boardFilters.map(({ key, index, label }) => (
-          <Link
-            key={key}
-            href={boardHref(eventId, selected === key ? 'all' : key)}
-            aria-current={selected === key ? 'true' : undefined}
-            className={styles.tile}
-          >
-            <span className={styles.label}>
-              {index} {label}
-            </span>
-            <strong className={styles.number}>
-              {leads.filter(({ state }) => boardMatches(key, state)).length}
-            </strong>
-            {selected === key ? <Check size={14} aria-hidden="true" /> : null}
-          </Link>
-        ))}
+        {boardFilters.map(({ key, index, label }) => {
+          const count = leads.filter(({ state }) => boardMatches(key, state)).length;
+          return (
+            <Link
+              key={key}
+              href={boardHref(eventId, selected === key ? 'all' : key)}
+              aria-current={selected === key ? 'true' : undefined}
+              className={styles.tile}
+            >
+              <span className={styles.label}>
+                {index} {label}
+              </span>
+              <strong
+                className={styles.number}
+                style={{ '--count-digits': String(count).length } as CSSProperties}
+              >
+                {count}
+              </strong>
+              {selected === key ? <Check size={14} aria-hidden="true" /> : null}
+            </Link>
+          );
+        })}
       </nav>
 
       <LeadList
@@ -141,7 +161,7 @@ export function Board({
                 href={boardHref(eventId, selected === 'to-fix' ? 'all' : 'to-fix')}
                 aria-current={selected === 'to-fix' ? 'true' : undefined}
               >
-                {toFix} to check
+                <span className={styles.checkBadge}>{toFix} to check</span>
               </Link>
             ) : null}
           </>
@@ -169,26 +189,31 @@ export function Board({
   );
 }
 
-function HourlyDots({ hourly }: { hourly: number[] }) {
+function HourlyDots({ hourly, currentHour }: { hourly: number[]; currentHour: number }) {
   const peak = Math.max(5, ...hourly);
+  const summary = hourly
+    .flatMap((count, hour) => (count ? [`${String(hour).padStart(2, '0')}:00, ${count} met`] : []))
+    .join('; ');
+
   return (
     <figure className={styles.chart}>
       <svg
-        viewBox="0 0 144 34"
+        viewBox="0 0 144 40"
         width="144"
-        height="26"
+        height="40"
         role="img"
-        aria-label={hourly
-          .flatMap((count, hour) =>
-            count ? [`${String(hour).padStart(2, '0')}:00, ${count} met`] : [],
-          )
-          .join('; ')}
+        aria-label={summary || 'No leads met today'}
       >
         {hourly.map((count, hour) => (
-          <g key={hour}>
-            <circle cx={hour * 6 + 3} cy="32" r="1" fill="var(--color-ink-3)" />
+          <g key={hour} data-current={hour === currentHour}>
+            <circle
+              className={styles.hourTick}
+              cx={hour * 6 + 3}
+              cy="37"
+              r={hour === currentHour ? 1.8 : 1}
+            />
             {Array.from({ length: count ? Math.ceil((count * 5) / peak) : 0 }, (_, level) => (
-              <circle key={level} cx={hour * 6 + 3} cy={26 - level * 6} r="2" fill="currentColor" />
+              <circle key={level} cx={hour * 6 + 3} cy={30 - level * 6} r="2" />
             ))}
           </g>
         ))}
