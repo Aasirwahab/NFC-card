@@ -26,6 +26,28 @@ import {
   type SettingsState,
 } from './actions';
 
+/**
+ * Runs a settings action and, when it fails, hands back what the rep typed. React
+ * resets a form once its action finishes, so without this a failed save wiped the
+ * fields. Each form reads `kept(state, name, fallback)` for its defaults.
+ */
+function useSettingsAction(
+  action: (previous: SettingsState, formData: FormData) => Promise<SettingsState>,
+) {
+  return useActionState(async (previous: SettingsState, formData: FormData) => {
+    const next = await action(previous, formData);
+    if (!next.error) return next;
+    const values: Record<string, string> = {};
+    for (const [key, value] of formData.entries())
+      if (typeof value === 'string') values[key] = value;
+    return { ...next, values };
+  }, {} as SettingsState);
+}
+
+function kept(state: SettingsState, name: string, fallback: string): string {
+  return state.values?.[name] ?? fallback;
+}
+
 function SaveButton({ label = 'Save' }: { label?: string }) {
   const { pending } = useFormStatus();
   return (
@@ -104,17 +126,26 @@ export function ProfileForm({
     timezone: string;
   } | null;
 }) {
-  const [state, action] = useActionState(saveProfileAction, {});
+  const [state, action] = useSettingsAction(saveProfileAction);
 
   return (
     <form action={action}>
       <Panel title="You" hint="This is the face and name on every page your cards open.">
         <Field label="Full name" htmlFor="full_name">
-          <Input id="full_name" name="full_name" defaultValue={profile?.full_name ?? ''} required />
+          <Input
+            id="full_name"
+            name="full_name"
+            defaultValue={kept(state, 'full_name', profile?.full_name ?? '')}
+            required
+          />
         </Field>
 
         <Field label="Job title" htmlFor="title">
-          <Input id="title" name="title" defaultValue={profile?.title ?? ''} />
+          <Input
+            id="title"
+            name="title"
+            defaultValue={kept(state, 'title', profile?.title ?? '')}
+          />
         </Field>
 
         <PhotoUpload name={profile?.full_name ?? ''} photoUrl={profile?.photo_url ?? null} />
@@ -124,7 +155,7 @@ export function ProfileForm({
             id="linkedin_url"
             name="linkedin_url"
             type="url"
-            defaultValue={profile?.linkedin_url ?? ''}
+            defaultValue={kept(state, 'linkedin_url', profile?.linkedin_url ?? '')}
           />
         </Field>
 
@@ -133,7 +164,12 @@ export function ProfileForm({
           hint="Shown as a Call button on your prospect pages and on your contact card. Leave it blank to leave it off."
           htmlFor="phone"
         >
-          <Input id="phone" name="phone" type="tel" defaultValue={profile?.phone ?? ''} />
+          <Input
+            id="phone"
+            name="phone"
+            type="tel"
+            defaultValue={kept(state, 'phone', profile?.phone ?? '')}
+          />
         </Field>
 
         <Field
@@ -150,7 +186,7 @@ export function ProfileForm({
             name="booking_url"
             inputMode="url"
             placeholder="https://cal.com/you/15min"
-            defaultValue={profile?.booking_url ?? ''}
+            defaultValue={kept(state, 'booking_url', profile?.booking_url ?? '')}
           />
         </Field>
 
@@ -164,7 +200,7 @@ export function ProfileForm({
             name="contact_email"
             type="email"
             autoComplete="email"
-            defaultValue={profile?.contact_email ?? ''}
+            defaultValue={kept(state, 'contact_email', profile?.contact_email ?? '')}
           />
         </Field>
 
@@ -176,7 +212,7 @@ export function ProfileForm({
           <select
             id="language"
             name="language"
-            defaultValue={profile?.language ?? 'en-GB'}
+            defaultValue={kept(state, 'language', profile?.language ?? 'en-GB')}
             className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 h-12 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
           >
             <option value="en-GB">British</option>
@@ -186,7 +222,12 @@ export function ProfileForm({
         <DeviceTimezone current={profile?.timezone ?? 'UTC'} />
 
         <Field label="Short bio" htmlFor="bio">
-          <Textarea id="bio" name="bio" rows={3} defaultValue={profile?.bio ?? ''} />
+          <Textarea
+            id="bio"
+            name="bio"
+            rows={3}
+            defaultValue={kept(state, 'bio', profile?.bio ?? '')}
+          />
         </Field>
 
         <Status state={state} />
@@ -212,7 +253,7 @@ export function PitchVoiceForm({
     review_before_live?: boolean;
   } | null;
 }) {
-  const [state, action] = useActionState(savePitchVoiceAction, {});
+  const [state, action] = useSettingsAction(savePitchVoiceAction);
   const [tone, setTone] = useState(profile?.pitch_tone ?? 'warm');
 
   return (
@@ -255,7 +296,7 @@ export function PitchVoiceForm({
             id="pitch_hook"
             name="pitch_hook"
             maxLength={140}
-            defaultValue={profile?.pitch_hook ?? ''}
+            defaultValue={kept(state, 'pitch_hook', profile?.pitch_hook ?? '')}
             placeholder="We turn missed enquiries into booked calls."
           />
         </Field>
@@ -269,7 +310,7 @@ export function PitchVoiceForm({
             id="pitch_avoid"
             name="pitch_avoid"
             maxLength={200}
-            defaultValue={profile?.pitch_avoid ?? ''}
+            defaultValue={kept(state, 'pitch_avoid', profile?.pitch_avoid ?? '')}
             placeholder="cheap, jargon, synergy"
           />
         </Field>
@@ -278,7 +319,11 @@ export function PitchVoiceForm({
           <input
             type="checkbox"
             name="review_before_live"
-            defaultChecked={profile?.review_before_live ?? false}
+            defaultChecked={
+              state.error
+                ? 'review_before_live' in (state.values ?? {})
+                : (profile?.review_before_live ?? false)
+            }
             className="mt-1 h-5 w-5"
           />
           <span>
@@ -300,7 +345,7 @@ export function PitchVoiceForm({
 }
 
 export function ContactFormEditor({ config, first }: { config: ContactForm; first: string }) {
-  const [state, action] = useActionState(saveContactFormAction, {});
+  const [state, action] = useSettingsAction(saveContactFormAction);
   const [draft, setDraft] = useState(config);
   const [presetNotice, setPresetNotice] = useState('');
   const focusQuestion = useRef<string | null>(null);
@@ -577,7 +622,7 @@ export function BusinessForm({
     services: string[];
   } | null;
 }) {
-  const [state, action] = useActionState(saveBusinessAction, {});
+  const [state, action] = useSettingsAction(saveBusinessAction);
 
   return (
     <form action={action}>
@@ -589,17 +634,26 @@ export function BusinessForm({
           <Input
             id="company_name"
             name="company_name"
-            defaultValue={business?.company_name ?? ''}
+            defaultValue={kept(state, 'company_name', business?.company_name ?? '')}
             required
           />
         </Field>
 
         <Field label="Tagline" htmlFor="tagline">
-          <Input id="tagline" name="tagline" defaultValue={business?.tagline ?? ''} />
+          <Input
+            id="tagline"
+            name="tagline"
+            defaultValue={kept(state, 'tagline', business?.tagline ?? '')}
+          />
         </Field>
 
         <Field label="Website" htmlFor="website">
-          <Input id="website" name="website" type="url" defaultValue={business?.website ?? ''} />
+          <Input
+            id="website"
+            name="website"
+            type="url"
+            defaultValue={kept(state, 'website', business?.website ?? '')}
+          />
         </Field>
 
         <Field
@@ -611,7 +665,7 @@ export function BusinessForm({
             id="services"
             name="services"
             rows={4}
-            defaultValue={(business?.services ?? []).join('\n')}
+            defaultValue={kept(state, 'services', (business?.services ?? []).join('\n'))}
             placeholder={'Plant hire automation\nMaritime compliance reporting'}
           />
         </Field>
@@ -668,7 +722,7 @@ function KnowledgeTopic({
   hint: string;
   value: string;
 }) {
-  const [state, action] = useActionState(saveKnowledgeAction, {});
+  const [state, action] = useSettingsAction(saveKnowledgeAction);
 
   return (
     <form action={action} className="border-line-soft border-t pt-4 first:border-t-0 first:pt-0">
@@ -680,7 +734,7 @@ function KnowledgeTopic({
           name="content"
           rows={4}
           maxLength={20_000}
-          defaultValue={value}
+          defaultValue={kept(state, 'content', value)}
         />
       </Field>
       <div className="mt-2 flex items-center gap-3">
@@ -721,8 +775,8 @@ export function UnansweredQuestions({
 }
 
 function UnansweredQuestion({ question }: { question: { id: number; question: string } }) {
-  const [answerState, answerAction] = useActionState(saveKnowledgeAction, {});
-  const [dismissState, dismissAction] = useActionState(dismissUnansweredAction, {});
+  const [answerState, answerAction] = useSettingsAction(saveKnowledgeAction);
+  const [dismissState, dismissAction] = useSettingsAction(dismissUnansweredAction);
   return (
     <li className="border-line-soft border-t pt-4 first:border-t-0 first:pt-0">
       <p className="text-ink text-sm font-medium [overflow-wrap:anywhere]">{question.question}</p>
@@ -866,7 +920,7 @@ export function PlaybookForm({
 }
 
 function PlaybookEntry({ entry, draftEnabled }: { entry: PlaybookRow; draftEnabled: boolean }) {
-  const [state, action] = useActionState(savePlaybookAction, {});
+  const [state, action] = useSettingsAction(savePlaybookAction);
   const [problem, setProblem] = useState(entry.problem);
   const [why, setWhy] = useState(entry.why ?? '');
   const [checks, setChecks] = useState<string[]>([
@@ -964,7 +1018,7 @@ function PlaybookEntry({ entry, draftEnabled }: { entry: PlaybookRow; draftEnabl
             id={`pb-link-${entry.id}`}
             name="resource_url"
             type="url"
-            defaultValue={entry.resource_url ?? ''}
+            defaultValue={kept(state, 'resource_url', entry.resource_url ?? '')}
             placeholder="https://"
           />
         </Field>
