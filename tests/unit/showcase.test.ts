@@ -6,6 +6,7 @@ import {
   MAX_PDF_BYTES,
   ownShowcasePath,
   parseShowcaseUrl,
+  pdfDownloadUrl,
 } from '@/lib/profile/showcase';
 import { linkBodySchema, patchBodySchema, quoteBodySchema } from '@/lib/profile/showcase-schemas';
 
@@ -23,6 +24,42 @@ describe('checkShowcaseFile', () => {
   it.each(['JavaScript', 'JS', 'OpenAction', 'Launch'])('rejects PDFs with /%s names', (name) => {
     const bytes = new TextEncoder().encode(`%PDF-1.7\n<< /${name} null >>\n%%EOF`);
     expect(checkShowcaseFile(bytes)).toEqual({ ok: false, error: 'unsupported_file' });
+  });
+
+  const pdf = (text: string) => new TextEncoder().encode(text);
+
+  it('accepts a clean PDF whose stream bytes happen to contain /JS', () => {
+    const body = '\x00\x01/JS /OpenAction /Launch \xff\xfe';
+    const file = pdf(
+      `%PDF-1.7\n1 0 obj\n<< /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\n%%EOF`,
+    );
+    expect(checkShowcaseFile(file)).toMatchObject({ ok: true, file: { ext: 'pdf' } });
+  });
+
+  it('rejects hex-escaped action names', () => {
+    expect(checkShowcaseFile(pdf('%PDF-1.7\n<< /S /#4Aava#53cript >>\n%%EOF'))).toEqual({
+      ok: false,
+      error: 'unsupported_file',
+    });
+  });
+
+  it.each(['AA', 'EmbeddedFile', 'SubmitForm', 'GoToR', 'Encrypt'])('rejects /%s', (name) => {
+    expect(checkShowcaseFile(pdf(`%PDF-1.7\n<< /${name} 1 0 R >>\n%%EOF`))).toEqual({
+      ok: false,
+      error: 'unsupported_file',
+    });
+  });
+
+  it('does not reject names that merely start with an action name', () => {
+    expect(checkShowcaseFile(pdf('%PDF-1.7\n<< /JSON 1 /AAPL 2 /ObjStm >>\n%%EOF'))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it('builds a download URL for stored PDFs', () => {
+    expect(pdfDownloadUrl('https://s.example/showcase/u/a.pdf')).toBe(
+      'https://s.example/showcase/u/a.pdf?download=document.pdf',
+    );
   });
 
   it('accepts JPEG, PNG, WebP and PDF by their first bytes', () => {
