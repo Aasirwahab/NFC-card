@@ -32,7 +32,11 @@ vi.mock('@/lib/security/rate-limit', () => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 
-import { prospectContactAccess, prospectVisitAccess } from '@/lib/landing/contact';
+import {
+  prospectContactAccess,
+  prospectVisitAccess,
+  queueContactAlert,
+} from '@/lib/landing/contact';
 
 const prospect = (held: boolean) => ({
   audience: 'prospect',
@@ -74,4 +78,11 @@ it("the owner's own device is refused, and a signed-in rep is handed back for th
   state.jar = {};
   state.rep = { userId: 'other' };
   expect(await prospectVisitAccess('ABCDEFGH')).toMatchObject({ rep: { userId: 'other' } });
+});
+
+it('logs email_skipped, and queues nothing, when email is not configured', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  await queueContactAlert('s1', 'u1');
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"event":"email_skipped"'));
+  log.mockRestore();
 });

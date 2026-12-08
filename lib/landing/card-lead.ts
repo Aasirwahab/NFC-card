@@ -77,6 +77,12 @@ export async function saveCardLead(
   });
   if (error) return 'unavailable';
 
+  if (inserted && !notify) {
+    // The lead is saved but no alert job is made, so nothing downstream can log it.
+    console.log(
+      JSON.stringify({ event: 'email_skipped', kind: 'card_lead_alert', cardId: resolved.cardId }),
+    );
+  }
   if (inserted && notify) {
     after(async () => {
       try {

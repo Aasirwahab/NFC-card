@@ -130,7 +130,11 @@ export async function prospectVisitAccess(raw: string) {
 }
 
 export async function queueContactAlert(sessionId: string, userId: string) {
-  if (!emailConfigured()) return;
+  if (!emailConfigured()) {
+    // No job is made, so nothing downstream can log it: say so here.
+    console.log(JSON.stringify({ event: 'email_skipped', kind: 'contact_alert', sessionId }));
+    return;
+  }
   const { error } = await serviceClient().from('jobs').insert({
     type: 'notify_contact',
     session_id: sessionId,
