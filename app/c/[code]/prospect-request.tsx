@@ -102,6 +102,13 @@ export function ProspectRequest({
     else dialog.current?.close();
   }, [open]);
 
+  function choose(next: RequestKind) {
+    setKind(next);
+    setChannel(next === 'call' ? 'call' : 'email');
+    setContact('');
+    setChecked(false);
+    setError('');
+  }
   function show(next: RequestKind) {
     setKind(next);
     setChannel(
@@ -179,8 +186,11 @@ export function ProspectRequest({
   // Closed and nothing to report: no empty section or divider.
   if (!canAsk && !request) return null;
 
+  // The entry point is the page's one "Ask {first} to get in touch" action (ReplyAction);
+  // this section only reports what has happened to a request, and holds the sheet.
+  const hasStatus = Boolean(pending) || Boolean(request);
   return (
-    <section className={styles.section} aria-label="What would help next?">
+    <section className={hasStatus ? styles.section : undefined} aria-label="Your request">
       {pending ? (
         <>
           <p className={styles.rqLabel} role="status">
@@ -190,23 +200,7 @@ export function ProspectRequest({
             Update or cancel my request
           </button>
         </>
-      ) : !canAsk ? null : (
-        <>
-          <h2 className={styles.rqLabel}>What would help next?</h2>
-          <div className={styles.rqEntries}>
-            <button
-              type="button"
-              className={`${styles.rqPill} max-w-full wrap-anywhere whitespace-normal`}
-              onClick={() => show('call')}
-            >
-              Ask {first} to call me
-            </button>
-            <button type="button" className={styles.rqPill} onClick={() => show('details')}>
-              Send me the details
-            </button>
-          </div>
-        </>
-      )}
+      ) : null}
       {request?.status === 'withdrawn' ? <p role="status">Your request was cancelled.</p> : null}
       {request?.status === 'done' ? (
         <p role="status">{first} marked your request complete.</p>
@@ -229,7 +223,7 @@ export function ProspectRequest({
               Follow-up
             </p>
             <h2 id="request-title" className={styles.rqTitle}>
-              {kind === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+              Ask {first} to get in touch
             </h2>
           </div>
           <button
@@ -247,6 +241,22 @@ export function ProspectRequest({
             void submit();
           }}
         >
+          <fieldset disabled={busy || Boolean(pending)} className="mt-4">
+            <legend className={styles.rqLabel}>What would you like?</legend>
+            <div className={styles.rqChoices}>
+              {(['call', 'details'] as const).map((option) => (
+                <button
+                  type="button"
+                  key={option}
+                  aria-pressed={kind === option}
+                  className={styles.rqChoice}
+                  onClick={() => choose(option)}
+                >
+                  {option === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <fieldset disabled={busy} className="mt-4">
             <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
             <div className={styles.rqChoices}>

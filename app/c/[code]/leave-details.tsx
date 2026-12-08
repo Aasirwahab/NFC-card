@@ -73,7 +73,8 @@ export function LeaveDetails({
         </p>
       ) : (
         <p className={ui.shareIntro}>
-          Leave your details and {first} can follow up with you. Only {first} sees them.
+          Leave your details and {first} can follow up with you. Shared with {first} only. Stored
+          securely; see Privacy.
         </p>
       )}
       {!saved || canEdit ? (

@@ -24,12 +24,14 @@ export function choosePrimaryCta({
   return hasBooking ? 'book' : canReply ? 'reply' : 'save';
 }
 
+/** The one follow-up action: opens the request sheet, where the prospect picks how. */
 export function replyLabel(first: string): string {
-  return `Reply to ${first}`;
+  return `Ask ${first} to get in touch`;
 }
 
+/** The same action as a quiet second choice under Book. */
 export function replyInsteadLabel(first: string): string {
-  return `Or just reply to ${first}`;
+  return replyLabel(first);
 }
 
 /**
@@ -69,8 +71,8 @@ export function trustItems({
   website: string | null | undefined;
 }): TrustItem[] {
   const items: TrustItem[] = [
-    { kind: 'private', text: `Your details stay private to ${first}` },
-    { kind: 'privacy', text: 'Privacy', href: '/privacy' },
+    { kind: 'private', text: `Shared with ${first} only. Stored securely.` },
+    { kind: 'privacy', text: 'See Privacy', href: '/privacy' },
   ];
   const href = publicWebsiteHref(website);
   if (href) {
