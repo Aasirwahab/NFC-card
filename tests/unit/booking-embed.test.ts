@@ -26,6 +26,8 @@ const props = {
   link,
   label: bookLabel(link.calLink, 'Sam'),
   preview: false,
+  first: 'Sam',
+  booked: false,
 };
 
 describe('booking with a valid Cal.com link', () => {

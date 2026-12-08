@@ -303,7 +303,7 @@ describe('migrations', () => {
       'mark_followup_sent',
       'delete_session',
       'purge_expired_sessions',
-      'grandfather_pitch_approvals',
+      'enable_review_before_live',
     ];
     const { rows } = await db.query<{ fn: string; ok: boolean }>(
       `select p.proname as fn, has_function_privilege('service_role', p.oid, 'execute') as ok
@@ -1181,6 +1181,66 @@ describe('approve_pitch (review before it goes live)', () => {
       [sessionId],
     );
     expect(events.rows.map((r) => r.type)).toEqual(['pitch_approved', 'pitch_unapproved']);
+  });
+});
+
+describe('enable_review_before_live', () => {
+  it('keeps a live pitch live: review off, rev 2 published, review on', async () => {
+    const fx = await seedFixture(db);
+    const sessionId = crypto.randomUUID();
+    await db.query(`select * from public.register_card($1, $2, $3, $4, $5, $6)`, [
+      sessionId,
+      fx.codes[0]!,
+      fx.eventId,
+      fx.userId,
+      'Zaid',
+      null,
+    ]);
+    await db.query(`select public.complete_enrichment($1, $2::jsonb, $3, $4, null, $5)`, [
+      sessionId,
+      JSON.stringify({ facts: [] }),
+      'A pitch.',
+      'model-a',
+      'pitch-v1',
+    ]);
+    const rev1 = (
+      await db.query<{ details_revision: number }>(
+        `select details_revision from public.sessions where id = $1`,
+        [sessionId],
+      )
+    ).rows[0]!.details_revision;
+    await db.query(`select * from public.approve_pitch($1, $2, true, $3, 'completed')`, [
+      sessionId,
+      fx.userId,
+      rev1,
+    ]);
+    // Review is off: revision 2 goes live without anyone approving it.
+    await db.query(`update public.profiles set review_before_live = false where id = $1`, [
+      fx.userId,
+    ]);
+    await db.query(
+      `update public.sessions set details_revision = details_revision + 1 where id = $1`,
+      [sessionId],
+    );
+
+    const { rows: count } = await db.query<{ n: number }>(
+      `select public.enable_review_before_live($1) as n`,
+      [fx.userId],
+    );
+    expect(count[0]!.n).toBe(1);
+
+    const { rows } = await db.query<{
+      details_revision: number;
+      pitch_approved_revision: number | null;
+      on: boolean;
+    }>(
+      `select s.details_revision, s.pitch_approved_revision, p.review_before_live as on
+         from public.sessions s join public.profiles p on p.id = s.user_id where s.id = $1`,
+      [sessionId],
+    );
+    expect(rows[0]!.pitch_approved_revision).toBe(rows[0]!.details_revision);
+    expect(rows[0]!.details_revision).toBe(rev1 + 1);
+    expect(rows[0]!.on).toBe(true);
   });
 });
 

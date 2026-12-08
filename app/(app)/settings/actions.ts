@@ -58,27 +58,24 @@ export async function savePitchVoiceAction(
     .eq('id', rep.userId)
     .maybeSingle();
 
+  // Turning review ON must not pull pages that are already live back to the holding page,
+  // so the switch happens inside enable_review_before_live (approve what is live and set
+  // the flag in one transaction). Here only the voice is saved.
+  const turningOn = parsed.data.review_before_live && !!before && !before.review_before_live;
+  const { review_before_live: _wanted, ...voice } = parsed.data;
+  const row = turningOn ? voice : parsed.data;
+
   // Update, not upsert: a rep with no profile yet has nothing to attach a voice to.
-  const { data, error } = await db
-    .from('profiles')
-    .update(parsed.data)
-    .eq('id', rep.userId)
-    .select('id');
+  const { data, error } = await db.from('profiles').update(row).eq('id', rep.userId).select('id');
 
   if (error) return { error: 'Could not save your pitch voice.' };
   if (!data?.length) return { error: 'Save your name first, then set your voice.' };
 
-  // Turning review ON must not pull pages that are already live back to the holding
-  // page: every finished, unapproved pitch is approved as it stands. Only pitches
-  // produced from now on wait for the rep.
-  if (parsed.data.review_before_live && before && !before.review_before_live) {
-    const { error: grandfatherError } = await db.rpc('grandfather_pitch_approvals', {
+  if (turningOn) {
+    const { error: enableError } = await db.rpc('enable_review_before_live', {
       p_user_id: rep.userId,
     });
-    if (grandfatherError) {
-      await db.from('profiles').update({ review_before_live: false }).eq('id', rep.userId);
-      return { error: 'Could not turn review on. Nothing changed; try again.' };
-    }
+    if (enableError) return { error: 'Could not turn review on. Nothing changed; try again.' };
   }
 
   revalidatePath('/settings');

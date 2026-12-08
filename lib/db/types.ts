@@ -1474,7 +1474,7 @@ export type Database = {
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
-      grandfather_pitch_approvals: {
+      enable_review_before_live: {
         Args: { p_user_id: string };
         Returns: number;
       };
