@@ -121,3 +121,27 @@ describe('with no Redis configured (local, CI)', () => {
     expect(state.alert).not.toHaveBeenCalled();
   });
 });
+
+describe('a limiter that RESOLVES with reason timeout is an outage too', () => {
+  const timeout = { success: true, remaining: 99, reset: Date.now() + 1000, reason: 'timeout' };
+
+  it('refuses chat', async () => {
+    state.limit.mockReset().mockResolvedValue(timeout);
+    expect(await checkRateLimit('chat', 'ip-t1')).toMatchObject({ allowed: false, degraded: true });
+  });
+
+  it('refuses a daily budget', async () => {
+    state.limit.mockReset().mockResolvedValue(timeout);
+    expect(await checkDailyBudget('b-timeout', 'u1', 5)).toMatchObject({
+      allowed: false,
+      degraded: true,
+    });
+  });
+
+  it('counts a public limit in memory', async () => {
+    state.limit.mockReset().mockResolvedValue(timeout);
+    const results = [];
+    for (let i = 0; i < 4; i += 1) results.push(await checkRateLimit('landingEmail', 'ip-t2'));
+    expect(results.map((r) => r.allowed)).toEqual([true, true, true, false]);
+  });
+});

@@ -193,7 +193,10 @@ export async function checkRateLimit(name: LimitName, key: string): Promise<Rate
   if (!instance) return degradedLimit(name, key, 'redis_not_configured');
 
   try {
-    const { success, remaining, reset } = await instance.limit(key);
+    const { success, remaining, reset, reason } = await instance.limit(key);
+    // A slow Redis can RESOLVE with success: true and reason 'timeout': the limiter gave up
+    // and let the call through. That is an outage, not a healthy answer.
+    if (reason === 'timeout') throw new Error('rate limiter timed out');
     return {
       allowed: success,
       degraded: false,
@@ -246,7 +249,8 @@ export async function checkDailyBudget(
   }
 
   try {
-    const { success, remaining, reset } = await instance.limit(key);
+    const { success, remaining, reset, reason } = await instance.limit(key);
+    if (reason === 'timeout') throw new Error('rate limiter timed out');
     return {
       allowed: success,
       degraded: false,
