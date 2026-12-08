@@ -626,11 +626,7 @@ async function repFace(
   const db = serviceClient();
 
   const [profileRes, businessRes, showcase] = await Promise.all([
-    db
-      .from('profiles')
-      .select(REP_PROFILE_COLUMNS)
-      .eq('id', userId)
-      .maybeSingle<Row<'profiles'>>(),
+    db.from('profiles').select(REP_PROFILE_COLUMNS).eq('id', userId).maybeSingle<Row<'profiles'>>(),
     db
       .from('business_profiles')
       .select('company_name, tagline, logo_url, services, website')

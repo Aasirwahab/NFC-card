@@ -30,14 +30,19 @@ export function ProspectRequestInbox({
       : '/api/requests';
   useEffect(
     () =>
-      pollRequests<{ requests: RepRequest[] }>(path, (value) => {
-        setRequests(value.requests);
-        const ids = value.requests.map((r) => r.id).join(',');
-        if (lastIds.current !== ids) {
-          lastIds.current = ids;
-          router.refresh();
-        }
-      }),
+      pollRequests<{ requests: RepRequest[] }>(
+        path,
+        (value) => {
+          setRequests(value.requests);
+          const ids = value.requests.map((r) => r.id).join(',');
+          if (lastIds.current !== ids) {
+            lastIds.current = ids;
+            router.refresh();
+          }
+        },
+        // The server rendered `initial`: no read on mount, then a slow, backing-off poll.
+        { intervalMs: 30_000, immediate: false, backoff: 1.5, maxMs: 120_000 },
+      ),
     [path, router],
   );
 
