@@ -434,7 +434,7 @@
 }
 
 .heroCount .number {
-  font-size: min(6.5rem, 25vw, calc(100cqi / var(--digit-width)));
+  font-size: min(4.25rem, 18vw, calc(100cqi / var(--digit-width)));
 }
 
 .chart {
@@ -492,7 +492,7 @@
 
 .filters .number {
   margin-top: 0.25rem;
-  font-size: min(3rem, 12vw, calc((100cqi - var(--check-space, 0px)) / var(--digit-width)));
+  font-size: min(2.125rem, 9vw, calc((100cqi - var(--check-space, 0px)) / var(--digit-width)));
 }
 
 .filters [aria-current] .number {
@@ -665,7 +665,7 @@
 
 .stockNumber {
   margin-top: 0.25rem;
-  font-size: clamp(3.5rem, 18vw, 4.5rem);
+  font-size: clamp(2.75rem, 14vw, 3.5rem);
   line-height: 0.9;
 }
 
