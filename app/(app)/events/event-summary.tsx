@@ -1,7 +1,4 @@
-import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
 import { percent } from '@/lib/domain/event-results';
-import { boardHref } from '@/lib/rep/board';
 import { eventPhases, type eventCounts, type eventPhase } from '@/lib/rep/events';
 import styles from '../signal.module.css';
 
@@ -63,15 +60,5 @@ export function EventCounts({
         );
       })}
     </dl>
-  );
-}
-
-export function NeedsYouLink({ id, count }: { id: string; count: number }) {
-  if (!count) return null;
-  return (
-    <Link href={boardHref(id, 'to-fix')} className={styles.toFix}>
-      <span className={styles.checkBadge}>{count} to check</span>
-      <ChevronRight size={18} aria-hidden="true" />
-    </Link>
   );
 }

@@ -12,11 +12,13 @@ export function LeadList({
   leads,
   showing,
   controls,
+  attention,
   filtered,
 }: {
   leads: { id: string; searchText: string; card: ReactNode }[];
   showing: string;
   controls: ReactNode;
+  attention: ReactNode;
   filtered: boolean;
 }) {
   const [search, setSearch] = useState('');
@@ -31,9 +33,11 @@ export function LeadList({
         </h2>
         {controls}
       </div>
+      {attention}
       {leads.length > 0 || search !== '' ? (
         <input
           type="search"
+          enterKeyHint="search"
           className={styles.leadSearch}
           aria-label="Search leads by name or company"
           placeholder="Search name or company"

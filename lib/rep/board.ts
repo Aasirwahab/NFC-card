@@ -1,5 +1,6 @@
 import type { BoardSession } from '@/lib/db/rep';
 import { heldForReview } from '@/lib/domain/render-state';
+import { phoneHref } from '@/lib/landing/contact-links';
 
 export const boardFilters = [
   { key: 'follow-up', index: '02', label: 'Follow up' },
@@ -107,9 +108,9 @@ export function leadStatus(lead: LeadState): string {
   return 'Met';
 }
 
-export function whatsappHref(phone: string | null): string | null {
-  const digits = phone?.replace(/\D/g, '');
-  return digits ? `https://wa.me/${digits}` : null;
+export function whatsappHref(phone: string | null | undefined): string | null {
+  const tel = phoneHref(phone);
+  return tel ? `https://wa.me/${tel.replace(/\D/g, '')}` : null;
 }
 
 export function relativeTime(iso: string, now: Date): string {

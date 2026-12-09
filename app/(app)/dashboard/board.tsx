@@ -7,7 +7,7 @@ import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
   boardFilters,
-  boardDate,
+  boardDateContext,
   boardHref,
   boardLeadState,
   boardMatches,
@@ -16,8 +16,11 @@ import {
   whatsappHref,
   type LeadState,
 } from '@/lib/rep/board';
-import { eventPhase } from '@/lib/rep/events';
+import { eventPhase, leadAttentionCounts } from '@/lib/rep/events';
+import { LeadAttention } from '../lead-attention';
 import styles from '../signal.module.css';
+
+const graphemes = new Intl.Segmenter();
 
 export function Board({
   sessions,
@@ -39,16 +42,20 @@ export function Board({
   const selected =
     boardFilters.find(({ key }) => key === filter)?.key ?? (filter === 'to-fix' ? 'to-fix' : 'all');
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
-  const day = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: timezone });
+  const dateContext = boardDateContext(now, timezone);
+  const day = new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeZone: dateContext.timezone,
+  });
   const hour = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     hourCycle: 'h23',
-    timeZone: timezone,
+    timeZone: dateContext.timezone,
   });
   const today = day.format(now);
   const currentHour = Number(hour.format(now));
   const eventDate = events.find(({ id }) => id === eventId)?.event_date;
-  const eventLive = eventPhase(eventDate ?? null, boardDate(now, timezone)) === 'Live';
+  const eventLive = eventPhase(eventDate ?? null, dateContext.today) === 'Live';
   const hourly = Array<number>(24).fill(0);
   let metToday = 0;
 
@@ -63,10 +70,10 @@ export function Board({
     return { session, state };
   });
   const visible = leads.filter(({ state }) => boardMatches(selected, state));
-  const toFix = leads.filter(({ state }) => boardMatches('to-fix', state)).length;
+  const attention = leadAttentionCounts(leads.map(({ state }) => state));
   const showing =
     boardFilters.find(({ key }) => key === selected)?.label ??
-    (selected === 'to-fix' ? 'To check' : 'All leads');
+    (selected === 'to-fix' ? 'To fix' : 'All leads');
 
   return (
     <section className={styles.board} aria-label="Board">
@@ -152,19 +159,9 @@ export function Board({
         key={`${eventId ?? 'all'}:${selected}`}
         showing={showing}
         filtered={selected !== 'all'}
-        controls={
-          <>
-            {selected !== 'all' ? <Link href={boardHref(eventId)}>Show all</Link> : null}
-            {toFix > 0 ? (
-              <Link
-                className={styles.toFix}
-                href={boardHref(eventId, selected === 'to-fix' ? 'all' : 'to-fix')}
-                aria-current={selected === 'to-fix' ? 'true' : undefined}
-              >
-                <span className={styles.checkBadge}>{toFix} to check</span>
-              </Link>
-            ) : null}
-          </>
+        controls={selected !== 'all' ? <Link href={boardHref(eventId)}>Show all</Link> : null}
+        attention={
+          <LeadAttention eventId={eventId} counts={attention} selected={selected === 'to-fix'} />
         }
         leads={visible.map(({ session, state }) => {
           const name =
@@ -197,28 +194,39 @@ function HourlyDots({ hourly, currentHour }: { hourly: number[]; currentHour: nu
 
   return (
     <figure className={styles.chart}>
-      <svg
-        viewBox="0 0 144 40"
-        width="144"
-        height="40"
-        role="img"
-        aria-label={summary || 'No leads met today'}
-      >
+      <figcaption className={styles.label}>
+        By hour
+        <span className="sr-only">
+          {`. ${summary || 'No leads met today'}. Now ${String(currentHour).padStart(2, '0')}:00`}
+        </span>
+      </figcaption>
+      <svg viewBox="0 0 144 40" width="144" height="40" aria-hidden="true">
         {hourly.map((count, hour) => (
           <g key={hour} data-current={hour === currentHour}>
             <circle
               className={styles.hourTick}
               cx={hour * 6 + 3}
               cy="37"
-              r={hour === currentHour ? 1.8 : 1}
+              r={hour === currentHour ? 2.4 : 1.2}
             />
             {Array.from({ length: count ? Math.ceil((count * 5) / peak) : 0 }, (_, level) => (
-              <circle key={level} cx={hour * 6 + 3} cy={30 - level * 6} r="2" />
+              <circle key={level} cx={hour * 6 + 3} cy={30 - level * 6} r="2.4" />
             ))}
           </g>
         ))}
       </svg>
-      <figcaption className={styles.label}>By hour</figcaption>
+      <div className={`${styles.chartAxis} ${styles.label}`} aria-hidden="true">
+        <span
+          className={styles.chartNow}
+          style={
+            {
+              '--hour-position': `${((currentHour + 0.5) / hourly.length) * 100}%`,
+            } as CSSProperties
+          }
+        >
+          Now
+        </span>
+      </div>
     </figure>
   );
 }
@@ -241,12 +249,17 @@ function LeadCard({
       ?.trim()
       .split(/\s+/u)
       .slice(0, 2)
-      .map((word) => Array.from(word)[0])
+      .map((word) => {
+        const [first] = graphemes.segment(word);
+        return first?.segment;
+      })
       .join('')
       .toLocaleUpperCase() || '–';
-  const phone = session.prospect_phone?.trim() || session.prospect_submitted_phone?.trim() || null;
-  const whatsapp = whatsappHref(phone);
-  const call = phoneHref(session.prospect_phone) ?? phoneHref(session.prospect_submitted_phone);
+  const repCall = phoneHref(session.prospect_phone);
+  const call = repCall ?? phoneHref(session.prospect_submitted_phone);
+  const whatsapp = whatsappHref(
+    repCall ? session.prospect_phone : session.prospect_submitted_phone,
+  );
   const email = emailHref(session.prospect_email) ?? emailHref(session.prospect_submitted_email);
   const status = leadStatus(state);
   const open = `/sessions/${session.id}/${state.complete && boardMatches('to-fix', state) ? 'preview' : 'edit'}`;
@@ -260,14 +273,16 @@ function LeadCard({
         <div className="min-w-0">
           <h3 className="font-semibold wrap-anywhere">
             <Link className={styles.openLead} href={open}>
-              {name}
+              <bdi>{name}</bdi>
             </Link>
           </h3>
           {session.prospect_company ? (
-            <p className="wrap-anywhere">{session.prospect_company}</p>
+            <p className="wrap-anywhere">
+              <bdi>{session.prospect_company}</bdi>
+            </p>
           ) : null}
           <p className={styles.label}>
-            {event ? `${event} · ` : ''}
+            {event ? <bdi className={styles.leadEvent}>{event}</bdi> : null}
             <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
           </p>
         </div>
@@ -284,14 +299,14 @@ function LeadCard({
       ) : null}
       {whatsapp || call || email ? (
         <div className={styles.leadActions}>
-          {whatsapp ? (
-            <a className={styles.whatsapp} href={whatsapp} aria-label={`WhatsApp ${name}`}>
-              <MessageCircle size={16} aria-hidden="true" /> WhatsApp
+          {call ? (
+            <a className={styles.call} href={call} aria-label={`Call ${name}`}>
+              <Phone size={16} aria-hidden="true" /> Call
             </a>
           ) : null}
-          {call ? (
-            <a href={call} aria-label={`Call ${name}`}>
-              <Phone size={16} aria-hidden="true" /> Call
+          {whatsapp ? (
+            <a href={whatsapp} aria-label={`WhatsApp ${name}`}>
+              <MessageCircle size={16} aria-hidden="true" /> WhatsApp
             </a>
           ) : null}
           {email ? (

@@ -5,7 +5,8 @@ import { getProfile, listEventCountSessions, listEvents } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { activeBoardEvent, boardDate } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
-import { EventCounts, EventPhaseBar, NeedsYouLink } from './event-summary';
+import { EventCounts, EventPhaseBar } from './event-summary';
+import { LeadAttention } from '../lead-attention';
 import styles from '../signal.module.css';
 
 export const metadata = { title: 'Events' };
@@ -69,7 +70,7 @@ export default async function EventsPage() {
                 </p>
                 <EventPhaseBar phase={phase} />
                 <EventCounts counts={counts} />
-                <NeedsYouLink id={event.id} count={counts.needsYou} />
+                <LeadAttention eventId={event.id} counts={counts.attention} />
               </li>
             );
           })}

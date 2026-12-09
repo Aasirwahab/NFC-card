@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
+import Link from 'next/link';
+import { ChevronLeft } from 'lucide-react';
 import { parseRepTheme, REP_THEME_COOKIE } from '@/lib/rep/theme';
-import { BackLink } from '@/components/back-link';
 import styles from '../signal.module.css';
 
 export { ThemePicker as Appearance } from './theme-picker';
@@ -8,7 +9,9 @@ export { ThemePicker as Appearance } from './theme-picker';
 export function SetupHeading({ children }: { children: React.ReactNode }) {
   return (
     <header>
-      <BackLink href="/settings">Setup</BackLink>
+      <Link href="/settings" className={styles.cardControl}>
+        <ChevronLeft size={16} aria-hidden="true" /> Setup
+      </Link>
       <h1 className={styles.screenTitle}>{children}</h1>
     </header>
   );
@@ -27,7 +30,7 @@ export function PortfolioRing({ kept, total }: { kept: number; total: number }) 
             pathLength="100"
             strokeDasharray={`${100 / total - 2} 100`}
             transform={`rotate(${(360 * index) / total - 90} 40 40)`}
-            className={index < kept ? undefined : styles.ringTrack}
+            className={index < kept ? styles.ringDone : undefined}
           />
         ))}
       </svg>

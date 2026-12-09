@@ -6,6 +6,7 @@ import DashboardPage from '@/app/(app)/dashboard/page';
 import CardsPage from '@/app/(app)/cards/page';
 import EventsPage from '@/app/(app)/events/page';
 import EventResultsPage from '@/app/(app)/events/[id]/results/page';
+import { PortfolioRing } from '@/app/(app)/settings/setup-elements';
 import SettingsPage from '@/app/(app)/settings/page';
 import { verifyCardTap } from '@/lib/ops/verify';
 import {
@@ -141,12 +142,15 @@ describe('rep reads', () => {
       EventsPage(),
       EventResultsPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }),
     ]);
+    const resultsHtml = renderToStaticMarkup(pages[1]);
+    expect(resultsHtml).toContain(`class="${styles.cardControl}" href="/events"`);
     for (const page of pages) {
       const html = renderToStaticMarkup(page);
       expect(html).toContain(
-        `class="${styles.toFix}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
+        `class="${styles.toFix} ${styles.attention}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
       );
-      expect(html).toContain('1 to check');
+      expect(html).toContain('1 to fix');
+      expect(html).toContain('1 missing detail');
     }
   });
 
@@ -362,8 +366,9 @@ describe('rep reads', () => {
       }),
     );
     expect(/role="img" aria-label="Event live"/.test(html)).toBe(event.live);
-    expect(html).toMatch(/<svg[^>]*role="img" aria-label="No leads met today"/);
-    expect(html).toContain('>By hour<');
+    expect(html).toMatch(
+      /<figcaption[^>]*>By hour<span class="sr-only">\. No leads met today\. Now 12:00<\/span><\/figcaption>/,
+    );
   });
 
   it('reads physical cards past the page boundary and excludes erased leads on every page', async () => {
@@ -407,4 +412,12 @@ describe('staff tap verification', () => {
       'database unavailable',
     );
   });
+});
+
+it('renders seven decorative portfolio segments with only the two kept segments highlighted', () => {
+  const html = renderToStaticMarkup(createElement(PortfolioRing, { kept: 2, total: 7 }));
+  expect(html).toContain(`class="${styles.portfolioRing}" aria-hidden="true"`);
+  expect(html.match(/<circle\b/g)).toHaveLength(7);
+  expect(html.split(`class="${styles.ringDone}"`)).toHaveLength(3);
+  expect(html).toContain('>2/7</span>');
 });

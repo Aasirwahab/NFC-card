@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ChevronRight } from 'lucide-react';
 import { CardCodeLookup } from '@/components/card-code-lookup';
 import { ShowQr } from '@/components/show-qr';
 import { TapGuide } from '@/components/tap-guide';
@@ -171,12 +172,12 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   <Link
                     href={`/c/${card.code}`}
                     prefetch={false}
-                    className="font-mono font-semibold underline underline-offset-4"
+                    className={`${styles.cardControl} font-mono font-semibold`}
                   >
-                    {code}
+                    {code} <ChevronRight size={16} aria-hidden="true" />
                   </Link>
                   {!lost ? (
-                    <p className="text-ink-2">
+                    <p className="text-ink-2 wrap-anywhere">
                       {assigned
                         ? name
                           ? `Given to ${name}`
@@ -204,7 +205,8 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   {!lost ? (
                     <Button
                       type="button"
-                      variant="secondary"
+                      variant="ghost"
+                      className={styles.cardControl}
                       aria-label={`Mark lost: card ${code}`}
                       aria-describedby={leadUnavailable ? unavailableId : undefined}
                       disabled={busy || leadUnavailable}

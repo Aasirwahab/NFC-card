@@ -1,4 +1,10 @@
-import { boardLeadState, needsAttention, type LeadStateSession } from './board';
+import {
+  boardLeadState,
+  leadStatus,
+  needsAttention,
+  type LeadState,
+  type LeadStateSession,
+} from './board';
 
 export const eventPhases = ['Before', 'Live', 'Follow-up'] as const;
 
@@ -24,10 +30,32 @@ export function formatEventDate(date: string | null) {
   return Number.isFinite(timestamp) ? eventDateFormatter.format(timestamp) : 'No date set';
 }
 
+export function leadAttentionCounts(states: LeadState[]) {
+  const counts = { review: 0, missing: 0, safe: 0, booked: 0 };
+  for (const state of states) {
+    if (!needsAttention(state)) continue;
+    switch (leadStatus(state)) {
+      case 'Review note':
+        counts.review++;
+        break;
+      case 'Needs details':
+        counts.missing++;
+        break;
+      case 'Safe note':
+        counts.safe++;
+        break;
+      case 'Booked':
+        counts.booked++;
+        break;
+    }
+  }
+  return counts;
+}
+
 export function eventCounts(sessions: LeadStateSession[], reviewBeforeLive: boolean) {
-  const counts = { met: sessions.length, live: 0, viewed: 0, booked: 0, needsYou: 0 };
-  for (const session of sessions) {
-    const state = boardLeadState(session, reviewBeforeLive);
+  const states = sessions.map((session) => boardLeadState(session, reviewBeforeLive));
+  const counts = { met: sessions.length, live: 0, viewed: 0, booked: 0 };
+  for (const state of states) {
     if (
       state.complete &&
       !state.held &&
@@ -36,7 +64,6 @@ export function eventCounts(sessions: LeadStateSession[], reviewBeforeLive: bool
       counts.live++;
     if (state.viewed) counts.viewed++;
     if (state.booked) counts.booked++;
-    if (needsAttention(state)) counts.needsYou++;
   }
-  return counts;
+  return { ...counts, attention: leadAttentionCounts(states) };
 }

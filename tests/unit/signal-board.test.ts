@@ -137,7 +137,9 @@ describe('Signal board', () => {
 
   it.each([
     ['https://example.com/?text=hello', null],
-    ['+1 415 555 0132?text=hello', 'https://wa.me/14155550132'],
+    ['+1 415 555 0132?text=hello', null],
+    ['ext 12', null],
+    ['123456', null],
     ['+44 (7700) 900-456', 'https://wa.me/447700900456'],
     ['+1 415 555 0132', 'https://wa.me/14155550132'],
     ['   ', null],

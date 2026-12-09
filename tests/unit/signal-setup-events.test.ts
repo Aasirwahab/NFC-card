@@ -77,6 +77,7 @@ describe('event counts', () => {
       completed,
       { ...completed, has_rep_pitch: true, enrichment_status: 'failed' },
       { ...completed, enrichment_status: 'failed' },
+      { ...completed, enrichment_status: 'failed', bookings: [{ status: 'confirmed' }] },
       { ...completed, enrichment_status: 'failed', pitch_approved_revision: 2 },
       {
         ...completed,
@@ -87,19 +88,25 @@ describe('event counts', () => {
       { ...completed, enrichment_status: 'processing' },
     ];
     expect(eventCounts(sessions, true)).toEqual({
-      met: 7,
+      met: 8,
       live: 3,
       viewed: 1,
-      booked: 1,
-      needsYou: 3,
+      booked: 2,
+      attention: { review: 2, missing: 1, safe: 0, booked: 1 },
     });
     expect(eventCounts(sessions, false)).toEqual({
-      met: 7,
-      live: 5,
+      met: 8,
+      live: 6,
       viewed: 1,
-      booked: 1,
-      needsYou: 2,
+      booked: 2,
+      attention: { review: 0, missing: 1, safe: 1, booked: 1 },
     });
-    expect(eventCounts([], true)).toEqual({ met: 0, live: 0, viewed: 0, booked: 0, needsYou: 0 });
+    expect(eventCounts([], true)).toEqual({
+      met: 0,
+      live: 0,
+      viewed: 0,
+      booked: 0,
+      attention: { review: 0, missing: 0, safe: 0, booked: 0 },
+    });
   });
 });

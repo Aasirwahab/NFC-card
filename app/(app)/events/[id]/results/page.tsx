@@ -3,13 +3,13 @@ import { notFound } from 'next/navigation';
 import { requireRep } from '@/lib/db/server';
 import { resultsForEvent } from '@/lib/db/results';
 import { percent } from '@/lib/domain/event-results';
-import { BackLink } from '@/components/back-link';
 import { buttonStyles } from '@/components/ui/button';
-import { Download } from 'lucide-react';
+import { ChevronLeft, Download } from 'lucide-react';
 import { getProfile, listEventCountSessions } from '@/lib/db/rep';
 import { boardDate, boardHref } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
-import { EventCounts, EventPhaseBar, NeedsYouLink } from '../../event-summary';
+import { EventCounts, EventPhaseBar } from '../../event-summary';
+import { LeadAttention } from '../../../lead-attention';
 import styles from '../../../signal.module.css';
 import { isUuid } from '@/lib/domain/ids';
 
@@ -41,7 +41,9 @@ export default async function EventResultsPage({ params }: PageProps<'/events/[i
   return (
     <div className={styles.signalScreen}>
       <header>
-        <BackLink href="/events">Events</BackLink>
+        <Link href="/events" className={styles.cardControl}>
+          <ChevronLeft size={16} aria-hidden="true" /> Events
+        </Link>
         <h1 className={styles.screenTitle}>{event.name}</h1>
         <p className="text-ink-3 mt-1">{formatEventDate(event.event_date)}</p>
       </header>
@@ -51,7 +53,7 @@ export default async function EventResultsPage({ params }: PageProps<'/events/[i
           Results
         </h2>
         <EventCounts counts={counts} funnel />
-        <NeedsYouLink id={id} count={counts.needsYou} />
+        <LeadAttention eventId={id} counts={counts.attention} />
       </section>
       <div className="flex flex-wrap gap-2">
         <Link href={boardHref(id)} className={buttonStyles({ variant: 'secondary' })}>
