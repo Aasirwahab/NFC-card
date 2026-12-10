@@ -12,6 +12,8 @@ export type LeadState = {
   held: boolean;
   edited: boolean;
   approved: boolean;
+  /** The rep met them and has nothing to send: the follow-up is done. */
+  metInPerson?: boolean;
 };
 
 export type LeadStateSession = Pick<
@@ -24,6 +26,7 @@ export type LeadStateSession = Pick<
   | 'details_revision'
   | 'pitch_approved_revision'
   | 'bookings'
+  | 'followup_outcome'
 >;
 
 export function boardLeadState(session: LeadStateSession, reviewBeforeLive: boolean): LeadState {
@@ -35,6 +38,7 @@ export function boardLeadState(session: LeadStateSession, reviewBeforeLive: bool
     held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
     edited: session.has_rep_pitch,
     approved: session.pitch_approved_revision === session.details_revision,
+    metInPerson: session.followup_outcome === 'met_in_person',
   };
 }
 
@@ -139,6 +143,7 @@ export function leadGroup(
   if (lead.booked) return lead.complete ? 'waiting' : 'needs-you';
   if (hasOpenRequest) return 'reply-now';
   if (needsAttention(lead)) return 'needs-you';
+  if (lead.metInPerson) return 'saved';
   if (lead.viewed) return 'hot';
   if (
     !lead.held &&
@@ -152,6 +157,7 @@ export function leadStatus(lead: LeadState, cardFree = false): string {
   if (!lead.complete) return 'Needs conversation';
   if (cardFree) return 'Saved';
   if (lead.booked) return 'Booked';
+  if (lead.metInPerson) return 'Met in person';
   if (lead.held && needsAttention(lead)) return 'Review note';
   if (!lead.edited && lead.enrichment === 'failed') return 'Safe note';
   if (lead.viewed) return 'Viewed';

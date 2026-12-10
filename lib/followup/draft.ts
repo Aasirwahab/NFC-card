@@ -72,3 +72,47 @@ export function composeFollowupDraft(input: FollowupInput): string {
   if (input.businessName) lines.push(input.businessName.trim());
   return lines.join('\n');
 }
+
+/** LinkedIn connection notes are capped at 200 characters. */
+export const CONNECTION_NOTE_MAX = 200;
+
+/**
+ * Fit a draft into a connection note: keep whole sentences when enough survives, otherwise cut at
+ * a word boundary and add an ellipsis. Never ends mid-word.
+ */
+export function fitConnectionNote(text: string, max = CONNECTION_NOTE_MAX): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  let kept = '';
+  for (const sentence of flat.split(/(?<=[.!?])\s+/)) {
+    const next = kept ? `${kept} ${sentence}` : sentence;
+    if (next.length > max) break;
+    kept = next;
+  }
+  if (kept.length >= 40) return kept;
+  const cut = flat.slice(0, max - 1);
+  // The cut fell on a space only if the next character was one; otherwise drop the partial word.
+  const whole = flat[max - 1] === ' ' ? cut : cut.slice(0, Math.max(cut.lastIndexOf(' '), 1));
+  return `${whole.replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+export type ReachDraft = { text: string; subject: string | null };
+
+/**
+ * The follow-up text for one channel, from the same composer as the no-tap draft. Chat apps and
+ * LinkedIn get the short version (LinkedIn also fitted to 200); email gets the longer one.
+ * A call has nothing to prefill. The rep's private note is not an input, so it cannot appear.
+ */
+export function draftForChannel(
+  channel: 'linkedin' | 'whatsapp' | 'email' | 'call' | 'text',
+  input: Omit<FollowupInput, 'channel'>,
+): ReachDraft | null {
+  if (channel === 'call') return null;
+  if (channel === 'email')
+    return {
+      text: composeFollowupDraft({ ...input, channel: 'email' }),
+      subject: 'Good to meet you',
+    };
+  const text = composeFollowupDraft({ ...input, channel: 'linkedin' });
+  return { text: channel === 'linkedin' ? fitConnectionNote(text) : text, subject: null };
+}

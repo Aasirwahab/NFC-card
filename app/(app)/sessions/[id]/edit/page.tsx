@@ -7,6 +7,7 @@ import {
   getEvent,
   getSessionForRep,
   getProfile,
+  getBusinessProfile,
   listEvents,
   listPlaybookProblems,
 } from '@/lib/db/rep';
@@ -15,6 +16,13 @@ import { env } from '@/lib/env';
 import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
+import { ReachBy } from './reach-by';
+import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
+import { effectiveChannel, reachOptions } from '@/lib/domain/reach-by';
+import { primaryProblem, publicEventName } from '@/lib/domain/pitch';
+import { reachTargets } from '@/lib/rep/reach';
+import { draftForChannel } from '@/lib/followup/draft';
+import { requestChannels, type RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { MarkBooked } from './mark-booked';
 import { formatInZone } from '@/lib/booking/upcoming';
 import { parseBookingUrl } from '@/lib/booking/link';
@@ -52,6 +60,7 @@ export default async function EditSessionPage({
     requests,
     requestStatus,
     profile,
+    business,
     { data: bookings },
   ] = await Promise.all([
     getEvent(rep.userId, session.event_id),
@@ -70,6 +79,7 @@ export default async function EditSessionPage({
     listProspectRequests(rep.userId, id).catch(() => []),
     latestRequestStatus(rep.userId, id),
     getProfile(rep.userId),
+    getBusinessProfile(rep.userId),
     // Owned: getSessionForRep above already proved the session is this rep's.
     serviceClient()
       .from('bookings')
@@ -112,10 +122,43 @@ export default async function EditSessionPage({
           : 'date not set',
       }
     : null;
+  // The prospect's open ask names the channel; the rep's own choice and first channel follow.
+  const ask = requests[0] ?? null;
+  const first = session.prospect_name?.trim().split(/\s+/)[0] || 'They';
+  const prefs = parseFollowupPrefs(profile?.followup_prefs);
+  const preferred = requestChannels.find((c) => c === session.preferred_channel) ?? null;
+  const channel = effectiveChannel({ asked: ask?.channel ?? null, preferred, prefs });
+  const draftInput = {
+    prospectName: session.prospect_name,
+    repFullName: profile?.full_name?.trim() || 'the team',
+    eventName: publicEventName(event?.name),
+    problem: primaryProblem({
+      problems: session.problems,
+      customProblems: session.custom_problems,
+    }),
+    businessName: business?.company_name ?? null,
+  };
+  const reach = session.details_completed_at ? (
+    <ReachBy
+      sessionId={id}
+      first={first}
+      initial={channel}
+      asked={(ask?.channel ?? null) as RequestChannel | null}
+      options={reachOptions(prefs, ask?.channel ?? null, first)}
+      targets={reachTargets(
+        session,
+        ask ? { channel: ask.channel, contact: ask.contact } : null,
+        draftInput,
+      )}
+      metInPerson={session.followup_outcome === 'met_in_person'}
+      shareText={draftForChannel('whatsapp', draftInput)?.text ?? ''}
+    />
+  ) : null;
   return (
     <div>
       <div>
         <DetailsForm
+          reach={reach}
           session={session}
           niches={event?.niches ?? []}
           fallbackProblems={fallbackProblems}

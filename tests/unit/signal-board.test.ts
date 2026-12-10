@@ -60,7 +60,7 @@ describe('Signal board', () => {
         },
         true,
       ),
-    ).toEqual({ ...lead, viewed: true, booked: true, held: true });
+    ).toEqual({ ...lead, viewed: true, booked: true, held: true, metInPerson: false });
     expect(
       boardLeadState({ ...countSession, bookings: [{ status: 'cancelled' }] }, true),
     ).toMatchObject({ booked: false, held: true });
@@ -200,4 +200,21 @@ describe('Signal board', () => {
   ])('uses only digits in WhatsApp links for %s', (phone, href) => {
     expect(whatsappHref(phone)).toBe(href);
   });
+});
+
+it('treats a lead met in person as done for follow-up, but a new ask still reaches Reply now', () => {
+  const lead = {
+    viewed: false,
+    booked: false,
+    complete: true,
+    enrichment: 'completed',
+    held: false,
+    edited: false,
+    approved: true,
+    metInPerson: true,
+  };
+  expect(leadGroup(lead, false)).toBe('saved');
+  expect(leadGroup({ ...lead, viewed: true }, false)).toBe('saved');
+  expect(leadGroup(lead, true)).toBe('reply-now');
+  expect(leadStatus(lead)).toBe('Met in person');
 });

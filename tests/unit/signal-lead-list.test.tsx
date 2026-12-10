@@ -46,6 +46,7 @@ function boardMarkup(
   events: EventSummary[] = [],
   search = '',
   openDetails = false,
+  phoneOff = false,
 ) {
   useState.mockImplementation((initial: string | boolean) => [
     typeof initial === 'string' ? search : openDetails,
@@ -58,6 +59,7 @@ function boardMarkup(
       eventId={eventId}
       timezone={timezone}
       reviewBeforeLive={reviewBeforeLive}
+      phoneOff={phoneOff}
       now={now}
     />,
   );
@@ -130,7 +132,7 @@ it('puts explicit requests first by ask time, including requests from earlier ev
     ],
   );
   expect(html).toMatch(
-    /Reply now · 4.*sessions\/old-ask\/edit.*Message on WhatsApp · <time[^>]*>Yesterday 17:30.*sessions\/reply\/edit.*Call me · <time[^>]*>Today 05:00.*sessions\/text-ask\/edit.*Text me.*sessions\/email-ask\/edit.*Email me.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/booked\/edit.*sessions\/waiting\/edit.*Hot.*sessions\/viewed\/edit.*Saved.*sessions\/saved\/edit/,
+    /Reply now · 4.*sessions\/old-ask\/edit.*Message on WhatsApp · <time[^>]*>Yesterday 17:30.*sessions\/reply\/edit.*Asked to call · <time[^>]*>Today 05:00.*sessions\/text-ask\/edit.*Text me.*sessions\/email-ask\/edit.*Email me.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/booked\/edit.*sessions\/waiting\/edit.*Hot.*sessions\/viewed\/edit.*Saved.*sessions\/saved\/edit/,
   );
   expect(html).not.toContain('Lead filters');
 });
@@ -147,7 +149,7 @@ it('renders every Reply now request and puts unknown ask times last', () => {
   }));
   const html = boardMarkup(leads);
   expect(html.match(/<article/g)).toHaveLength(7);
-  expect(html).toMatch(/Reply now · 7.*ask-1.*ask-6.*ask-0.*Call me ·.*Unknown time/);
+  expect(html).toMatch(/Reply now · 7.*ask-1.*ask-6.*ask-0.*Asked to call ·.*Unknown time/);
   expect(html).not.toContain('Show all');
 });
 
@@ -353,4 +355,24 @@ it('searches conversation, private note, chosen problems and event across the bo
       'Container demurrage',
     );
   }
+});
+
+it('shows an asked-to-call badge, the best time when given, and the Phone-off line', () => {
+  const ask = (best_time: 'today' | null) =>
+    ({
+      ...incomplete,
+      id: 'diego',
+      prospect_name: 'Diego Alvarez',
+      cards: { code: 'STRS0001' },
+      openRequest: { channel: 'call', created_at: '2026-12-08T05:00:00Z', best_time },
+    }) as BoardSession;
+  const withTime = boardMarkup([ask('today')], undefined, 'UTC', true, [], '', false, true);
+  expect(withTime).toMatch(/Asked to call · <time[^>]*>Today 05:00.*Best time: Today/);
+  expect(withTime).toContain(
+    'Phone is off in your channels. Diego asked for a call, so it stays here.',
+  );
+  const bare = boardMarkup([ask(null)]);
+  expect(bare).toContain('Asked to call');
+  expect(bare).not.toContain('Best time');
+  expect(bare).not.toContain('Phone is off');
 });

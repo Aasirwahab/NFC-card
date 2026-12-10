@@ -24,6 +24,7 @@ import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
 import { Board } from './board';
+import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
 import signal from '../signal.module.css';
 
 export const metadata = { title: 'Board' };
@@ -93,6 +94,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         timezone={timezone}
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
+        phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
       />
       {steps ? <FirstRunChecklist steps={steps} /> : null}
 

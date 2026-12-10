@@ -1,6 +1,6 @@
 import 'server-only';
 import { parseBookingUrl } from '@/lib/booking/link';
-import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
+import type { BestTime, RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { readMany, readOne } from './read';
 import { serviceClient } from './service';
 import type { Row } from './types';
@@ -122,7 +122,13 @@ export type BoardSession = SessionListItem &
     | 'pitch_approved_revision'
   > & {
     has_rep_pitch: boolean;
-    openRequest: { channel: RequestChannel; created_at: string } | null;
+    /** 'met_in_person' closes the follow-up without a send. */
+    followup_outcome?: string | null;
+    openRequest: {
+      channel: RequestChannel;
+      created_at: string;
+      best_time?: BestTime | null;
+    } | null;
     bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'starts_at'>>)[];
   };
 
@@ -179,7 +185,7 @@ export async function listSessions(
     };
     const readPage = async (after?: string) => {
       let query = sessionsQuery(
-        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, rep_pitch, bookings(status, starts_at), prospect_requests(status, channel, created_at)`,
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, rep_pitch, bookings(status, starts_at), prospect_requests(status, channel, created_at, best_time)`,
       )
         .eq('prospect_requests.status', 'open')
         .order('id')
@@ -195,7 +201,11 @@ export async function listSessions(
         ...row,
         has_rep_pitch: Boolean(rep_pitch?.trim()),
         openRequest: openRequest
-          ? { channel: openRequest.channel, created_at: openRequest.created_at }
+          ? {
+              channel: openRequest.channel,
+              created_at: openRequest.created_at,
+              best_time: openRequest.best_time ?? null,
+            }
           : null,
       };
     });
@@ -320,6 +330,7 @@ export async function listFollowups(userId: string, eventId?: string): Promise<F
     .eq('sessions.status', 'active')
     .is('sessions.erasure_requested_at', null)
     .is('sessions.first_viewed_at', null)
+    .is('sessions.followup_outcome', null)
     .is('sent_at', null)
     .order('generated_at', { ascending: true });
 

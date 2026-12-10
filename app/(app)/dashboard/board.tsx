@@ -20,6 +20,8 @@ import {
   type LeadState,
 } from '@/lib/rep/board';
 import { eventPhase } from '@/lib/rep/events';
+import { bestTimeLabels } from '@/lib/domain/prospect-requests-view';
+import { askedCallLines } from '@/lib/rep/call-ask';
 import styles from '../signal.module.css';
 
 const graphemes = new Intl.Segmenter();
@@ -30,6 +32,7 @@ export function Board({
   eventId,
   timezone,
   reviewBeforeLive,
+  phoneOff = false,
   now,
 }: {
   sessions: BoardSession[];
@@ -37,6 +40,7 @@ export function Board({
   eventId?: string;
   timezone: string;
   reviewBeforeLive: boolean;
+  phoneOff?: boolean;
   now: Date;
 }) {
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
@@ -187,6 +191,7 @@ export function Board({
                 now={now}
                 event={event}
                 ask={ask}
+                phoneOff={phoneOff}
                 askTime={askTimestamp === undefined ? undefined : formatTimestamp(askTimestamp)}
                 bookingTime={Number.isFinite(bookedAt) ? formatTimestamp(bookedAt) : undefined}
               />
@@ -251,6 +256,7 @@ function LeadCard({
   now,
   ask,
   askTime,
+  phoneOff,
   bookingTime,
 }: {
   session: BoardSession;
@@ -260,6 +266,7 @@ function LeadCard({
   now: Date;
   ask: BoardSession['openRequest'];
   askTime?: string;
+  phoneOff?: boolean;
   bookingTime?: string;
 }) {
   const initials =
@@ -298,10 +305,23 @@ function LeadCard({
             <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
           </p>
           {ask ? (
-            <p className={`${styles.label} ${styles.requestAsk}`}>
-              {requestAskLabels[ask.channel]} ·{' '}
-              {askTime ? <time dateTime={ask.created_at}>{askTime}</time> : 'Unknown time'}
-            </p>
+            <>
+              <p className={`${styles.label} ${styles.requestAsk}`}>
+                {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]} ·{' '}
+                {askTime ? <time dateTime={ask.created_at}>{askTime}</time> : 'Unknown time'}
+              </p>
+              {ask.channel === 'call'
+                ? askedCallLines({
+                    bestTime: ask.best_time ? bestTimeLabels[ask.best_time] : null,
+                    phoneOff: Boolean(phoneOff),
+                    first: session.prospect_name?.trim().split(/\s+/)[0] || 'They',
+                  }).map((line) => (
+                    <p key={line} className={styles.label}>
+                      {line}
+                    </p>
+                  ))
+                : null}
+            </>
           ) : status === 'Booked' && bookingTime ? (
             <p className={`${styles.label} ${styles.requestAsk}`}>Meeting · {bookingTime}</p>
           ) : null}

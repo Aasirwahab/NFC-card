@@ -145,6 +145,14 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
+      mark_met_in_person: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      set_preferred_channel: {
+        Args: { p_session_id: string; p_user_id: string; p_channel: string | null };
+        Returns: boolean;
+      };
       replace_prospect_request: {
         Args: {
           p_session_id: string;

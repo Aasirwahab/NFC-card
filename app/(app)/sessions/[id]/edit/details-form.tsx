@@ -97,6 +97,7 @@ export function DetailsForm({
   scanEnabled,
   aiEnabled,
   justRegistered,
+  reach,
   children,
 }: {
   session: Session;
@@ -115,6 +116,8 @@ export function DetailsForm({
   scanEnabled: boolean;
   aiEnabled: boolean;
   justRegistered: boolean;
+  /** The "Reach by" follow-up block; when present it replaces the channel shortcut icons. */
+  reach?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   const router = useRouter();
@@ -674,6 +677,8 @@ export function DetailsForm({
 
   return (
     <div
+      data-reach-host
+      style={{ paddingBottom: 'var(--reach-bar-height, 0px)' }}
       className={`${signal.capture} [&_input]:scroll-mb-64 [&_select]:scroll-mb-64 [&_textarea]:scroll-mb-64`}
       // The keyboard goes away when the rep scrolls past it, taps a chip, or presses Enter
       // in a one-line field, so the form is never stuck half-covered.
@@ -716,13 +721,15 @@ export function DetailsForm({
           return true;
         }}
       />
-      <LeadContactActions
-        name={name || 'this lead'}
-        phone={phone}
-        email={email}
-        submittedPhone={session.prospect_submitted_phone}
-        submittedEmail={session.prospect_submitted_email}
-      />
+      {reach ?? (
+        <LeadContactActions
+          name={name || 'this lead'}
+          phone={phone}
+          email={email}
+          submittedPhone={session.prospect_submitted_phone}
+          submittedEmail={session.prospect_submitted_email}
+        />
+      )}
       {children}
       {cardCode ? (
         <div className={`${signal.tile} flex items-center gap-2`}>

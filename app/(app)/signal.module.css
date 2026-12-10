@@ -1101,7 +1101,8 @@
 .saveBar {
   position: sticky;
   z-index: 10;
-  bottom: 0;
+  /* Above the follow-up bar when this lead has one (set on the form by "Reach by"). */
+  bottom: var(--reach-bar-height, 0px);
   display: grid;
   gap: 6px;
   margin-inline: calc(-1 * var(--signal-gutter));

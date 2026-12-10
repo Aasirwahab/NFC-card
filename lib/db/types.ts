@@ -1025,6 +1025,7 @@ export type Database = {
           prospect_email: string | null;
           prospect_phone: string | null;
           linkedin_url: string | null;
+          preferred_channel: string | null;
           niche: string | null;
           problems: string[];
           custom_problems: string | null;
@@ -1079,6 +1080,7 @@ export type Database = {
           prospect_email?: string | null;
           prospect_phone?: string | null;
           linkedin_url?: string | null;
+          preferred_channel?: string | null;
           niche?: string | null;
           problems?: string[];
           custom_problems?: string | null;
@@ -1133,6 +1135,7 @@ export type Database = {
           prospect_email?: string | null;
           prospect_phone?: string | null;
           linkedin_url?: string | null;
+          preferred_channel?: string | null;
           niche?: string | null;
           problems?: string[];
           custom_problems?: string | null;
@@ -1418,6 +1421,14 @@ export type Database = {
       };
       mark_followup_sent: {
         Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      mark_met_in_person: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      set_preferred_channel: {
+        Args: { p_session_id: string; p_user_id: string; p_channel: string | null };
         Returns: boolean;
       };
       replace_prospect_request: {
