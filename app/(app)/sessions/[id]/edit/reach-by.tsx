@@ -99,7 +99,7 @@ export function ReachBy({
     return () => {
       token.current += 1;
     };
-  }, [sessionId, actionKey]);
+  }, [sessionId, actionKey, followActive]); // leaving Follow up also drops in-flight actions
   // Coming back from the other app asks "Did you send it?", once per hand-off.
   useEffect(() => {
     const onVisibility = () => {
