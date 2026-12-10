@@ -4,6 +4,7 @@ import {
   type CountryCode,
 } from 'libphonenumber-js';
 import { z } from 'zod';
+import { profileUrl } from '@/lib/lookup/linkedin';
 import { normaliseProspectContact } from './prospect-answers';
 import {
   isRequestMessageNumber,
@@ -16,6 +17,7 @@ export {
   REQUEST_CONSENT_VERSION,
   requestChannels,
   channelLabels,
+  channelField,
   bestTimeLabels,
   requestConsent,
   type RequestChannel,
@@ -32,6 +34,7 @@ export function normaliseRequestContact(
   if (/[\u0000-\u001f\u007f]/.test(value)) return null;
   if (channel === 'email') return normaliseProspectContact(value)?.email ?? null;
   if (channel === 'call') return normaliseProspectContact(value)?.phone ?? null;
+  if (channel === 'linkedin') return linkedinContact(value);
   if (!looksLikeRequestContact(channel, value)) return null;
 
   const number = value
@@ -40,6 +43,13 @@ export function normaliseRequestContact(
     .replace(/^00/, '+');
   const phone = parsePhoneNumberFromString(number, { defaultCountry, extract: false });
   return phone?.isPossible() && isRequestMessageNumber(phone.number) ? phone.number : null;
+}
+
+/** A pasted LinkedIn profile link, with or without the scheme, as the canonical /in/ URL. */
+function linkedinContact(value: string): string | null {
+  const trimmed = value.trim();
+  const url = profileUrl(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  return url && url.length <= 254 ? url : null;
 }
 
 /** Prefer the visitor’s explicit region. A language alone does not identify a country. */

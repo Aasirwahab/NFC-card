@@ -26,10 +26,12 @@ const rep: Owner['rep'] = {
   photoUrl: 'https://img.example/sam.jpg',
   bookingUrl: 'https://cal.com/sam/15min',
   linkedinUrl: 'https://www.linkedin.com/in/samcarter',
-  phone: null,
+  callPhone: null,
+  whatsappPhone: null,
   contactEmail: null,
   timezone: 'UTC',
   reviewBeforeLive: false,
+  followupPrefs: { v: 1, channels: ['whatsapp', 'email', 'call'], phone_off: false },
   contactForm: {
     enabled: true,
     title: 'Share your details with {first}',
@@ -115,8 +117,8 @@ describe('after a booking', () => {
   it('says the prospect is booked in and offers no call request', () => {
     expect(at(booked, 'booked in with')).toBeLessThan(at(booked, '</main>'));
     expect(booked).not.toContain('Book a meeting');
-    expect(booked).not.toContain('to call me');
-    expect(booked).not.toContain('Send me the details');
+    expect(booked).not.toContain('Ask Sam to message you');
+    expect(booked).not.toContain('How should Sam reach you?');
     expect(booked).not.toContain('closed to new requests');
   });
   it('shows booked status above the footer even if the rep removed their booking link', () => {
@@ -134,8 +136,24 @@ describe('after a booking', () => {
   });
   it('still offers the call request when nothing is booked', () => {
     const open = html(createElement(ProspectView, { resolved: prospect() }));
-    expect(open).toContain('to call me');
+    expect(open).toContain('Ask Sam to message you');
+    expect(open).toContain('How should Sam reach you?');
     expect(open).not.toContain('booked in with');
+  });
+  it('offers the rep’s channels only: Call appears when Phone is on, never when it is off', () => {
+    const on = html(createElement(ProspectView, { resolved: prospect() }));
+    expect(on).toMatch(/WhatsApp.*Email.*Call/);
+    const off = html(
+      createElement(ProspectView, {
+        resolved: prospect(
+          {},
+          { followupPrefs: { v: 1, channels: ['linkedin', 'email', 'call'], phone_off: true } },
+        ),
+      }),
+    );
+    expect(off).toMatch(/01<\/span>LinkedIn.*02<\/span>Email/);
+    expect(off).not.toContain('03</span>');
+    expect(off).not.toContain('>Call<');
   });
 });
 
@@ -201,14 +219,17 @@ describe('the full page', () => {
     expect(page).toContain('to message you');
     const withContact = html(
       createElement(ProspectView, {
-        resolved: prospect({}, { phone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' }),
+        resolved: prospect(
+          {},
+          { callPhone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' },
+        ),
       }),
     );
     expect(withContact).toContain('href="tel:+447700900123"');
     expect(withContact).toContain('href="mailto:sam@buildrite.co.uk"');
     const bad = html(
       createElement(ProspectView, {
-        resolved: prospect({}, { phone: 'soon', contactEmail: 'nope' }),
+        resolved: prospect({}, { callPhone: 'soon', whatsappPhone: 'soon', contactEmail: 'nope' }),
       }),
     );
     expect(bad).not.toContain('tel:');
@@ -287,7 +308,7 @@ describe('the held page', () => {
       createElement(ProspectView, {
         resolved: prospect(
           { held: true, view: { state: 'held' } as never },
-          { bookingUrl: null, phone: '+447700900123' },
+          { bookingUrl: null, whatsappPhone: '+447700900123' },
         ),
       }),
     );
@@ -356,7 +377,7 @@ describe('the portfolio extras', () => {
     expect(html(createElement(OwnerCard, { resolved: none }))).not.toContain('Contact directly');
     const page = html(
       createElement(OwnerCard, {
-        resolved: owner({}, { phone: '+447700900123', contactEmail: 'sam@buildrite.co.uk' }),
+        resolved: owner({}, { callPhone: '+447700900123', contactEmail: 'sam@buildrite.co.uk' }),
       }),
     );
     for (const t of ['tel:+447700900123', 'mailto:sam@buildrite.co.uk', 'LinkedIn', 'Website'])
@@ -423,7 +444,7 @@ it('offers WhatsApp first, or direct email as the primary fallback without booki
     createElement(ProspectView, {
       resolved: prospect(
         {},
-        { bookingUrl: null, phone: '07700 900123', contactEmail: 'sam@buildrite.co.uk' },
+        { bookingUrl: null, whatsappPhone: '07700 900123', contactEmail: 'sam@buildrite.co.uk' },
       ),
     }),
   );

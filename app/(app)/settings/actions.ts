@@ -8,6 +8,7 @@ import { requireRep } from '@/lib/db/server';
 import { blank, bookingUrlSchema, profileSchema } from '@/lib/schemas/profile';
 import { checkBookingLink } from '@/lib/booking/check';
 import { serviceClient } from '@/lib/db/service';
+import { buildFollowupPrefs } from '@/lib/domain/followup-prefs';
 
 /**
  * Business setup (spec §5.2, §6).
@@ -105,6 +106,39 @@ function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Check the form and try again.';
 }
 
+/**
+ * The booking link a form submitted, checked once for every form that carries one: unchanged
+ * (or absent) means no change, so a saved link is never re-checked or lost by an unrelated save.
+ */
+async function bookingChange(
+  db: ReturnType<typeof serviceClient>,
+  userId: string,
+  submitted: FormDataEntryValue | null,
+): Promise<{ error: string } | { bookingUrl: string | null | undefined }> {
+  if (submitted === null) return { bookingUrl: undefined };
+  const { data: stored, error } = await db
+    .from('profiles')
+    .select('booking_url')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) return { error: 'Could not save your profile.' };
+  if (submitted === (stored?.booking_url ?? '')) return { bookingUrl: undefined };
+
+  const booking = bookingUrlSchema.safeParse(submitted);
+  if (!booking.success) return { error: firstIssue(booking.error) };
+  const bookingUrl = booking.data;
+  const reach = bookingUrl ? await checkBookingLink(bookingUrl) : 'ok';
+  if (reach === 'own')
+    return { error: 'That link ends up back on this app. Paste your booking page link.' };
+  if (reach === 'missing') {
+    return {
+      error:
+        'That booking link does not open a page. Copy it again from your booking tool, then save.',
+    };
+  }
+  return { bookingUrl };
+}
+
 const settingsProfileSchema = profileSchema.omit({ booking_url: true });
 
 export async function saveProfileAction(
@@ -117,31 +151,9 @@ export async function saveProfileAction(
   if (!parsed.success) return { error: firstIssue(parsed.error) };
 
   const db = serviceClient();
-  const submitted = formData.get('booking_url');
-  let bookingUrl: string | null | undefined;
-  if (submitted !== null) {
-    const { data: stored, error } = await db
-      .from('profiles')
-      .select('booking_url')
-      .eq('id', rep.userId)
-      .maybeSingle();
-    if (error) return { error: 'Could not save your profile.' };
-
-    if (submitted !== (stored?.booking_url ?? '')) {
-      const booking = bookingUrlSchema.safeParse(submitted);
-      if (!booking.success) return { error: firstIssue(booking.error) };
-      bookingUrl = booking.data;
-      const reach = bookingUrl ? await checkBookingLink(bookingUrl) : 'ok';
-      if (reach === 'own')
-        return { error: 'That link ends up back on this app. Paste your booking page link.' };
-      if (reach === 'missing') {
-        return {
-          error:
-            'That booking link does not open a page. Copy it again from your booking tool, then save.',
-        };
-      }
-    }
-  }
+  const booking = await bookingChange(db, rep.userId, formData.get('booking_url'));
+  if ('error' in booking) return { error: booking.error };
+  const bookingUrl = booking.bookingUrl;
 
   const { error } = await db.from('profiles').upsert(
     {
@@ -362,6 +374,38 @@ export async function saveContactFormAction(
   if (error) return { error: 'Could not save your contact form.' };
   if (!data?.length) return { error: 'Save your name first, then set your contact form.' };
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  return { saved: true };
+}
+
+/** "How I follow up": the booking link (same checks as the profile) and up to 3 ordered channels. */
+export async function saveFollowupAction(
+  _previous: SettingsState,
+  formData: FormData,
+): Promise<SettingsState> {
+  const rep = await requireRep();
+  const picked = String(formData.get('channels') ?? '')
+    .split(',')
+    .filter(Boolean);
+  const prefs = buildFollowupPrefs(picked);
+  if (!prefs) return { error: 'Pick between 1 and 3 ways for people to reach you.' };
+
+  const db = serviceClient();
+  const booking = await bookingChange(db, rep.userId, formData.get('booking_url'));
+  if ('error' in booking) return { error: booking.error };
+
+  const { data, error } = await db
+    .from('profiles')
+    .update({
+      followup_prefs: prefs,
+      ...(booking.bookingUrl !== undefined ? { booking_url: booking.bookingUrl } : {}),
+    })
+    .eq('id', rep.userId)
+    .select('id');
+  if (error) return { error: 'Could not save how you follow up.' };
+  if (!data?.length) return { error: 'Save your name first, then set how you follow up.' };
+  revalidatePath('/settings');
+  revalidatePath('/settings/follow-up');
   revalidatePath('/settings/card');
   return { saved: true };
 }

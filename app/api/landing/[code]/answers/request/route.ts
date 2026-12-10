@@ -14,6 +14,7 @@ import {
   queueContactAlert,
   spendContactBucket,
 } from '@/lib/landing/contact';
+import { offeredChannels } from '@/lib/domain/followup-prefs';
 import { setProspectCookie } from '@/lib/landing/cookies';
 
 export const dynamic = 'force-dynamic';
@@ -45,6 +46,9 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     const country = requestCountry(request.headers.get('accept-language'), resolved.rep.timezone);
     const parsed = prospectRequestSchema(country).safeParse(await readJson(request));
     if (!parsed.success) return fail('invalid_request', 400);
+    // Only the channels this rep has switched on (never Call while Phone is off).
+    if (!(offeredChannels(resolved.rep.followupPrefs) as string[]).includes(parsed.data.channel))
+      return fail('channel_not_offered', 400);
     // Charged only now: a post that fails validation never spends the card's quota.
     const limited = await spendContactBucket(code);
     if (limited) return limited;

@@ -783,6 +783,7 @@ export type Database = {
           contact_form: Json | null;
           assistant_blocked_topics: string[];
           weekly_digest: boolean;
+          followup_prefs: Json | null;
         };
         Insert: {
           id: string;
@@ -806,6 +807,7 @@ export type Database = {
           contact_form?: Json | null;
           assistant_blocked_topics?: string[];
           weekly_digest?: boolean;
+          followup_prefs?: Json | null;
         };
         Update: {
           id?: string;
@@ -829,6 +831,7 @@ export type Database = {
           contact_form?: Json | null;
           assistant_blocked_topics?: string[];
           weekly_digest?: boolean;
+          followup_prefs?: Json | null;
         };
         Relationships: [
           {

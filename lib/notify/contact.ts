@@ -66,7 +66,7 @@ export function createNotifyContactHandler(deps: NotifyContactDeps): JobHandler 
           deps.log('contact_alert_skipped', { sessionId, reason: data.status, kind });
           continue;
         }
-        if (!data.to || !data.consentAt || (!data.email && !data.phone)) {
+        if (!data.to || !data.consentAt || (!data.email && !data.phone && !data.linkedin)) {
           deps.log('contact_alert_skipped', {
             sessionId,
             reason: !data.to ? 'no_rep_email' : 'no_contact',

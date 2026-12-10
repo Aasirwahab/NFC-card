@@ -1,3 +1,4 @@
+import { linkedinHref } from './linkedin';
 import { normaliseProspectContact } from './prospect-answers';
 import { isRequestMessageNumber, type RequestChannel } from './prospect-requests-view';
 
@@ -12,6 +13,11 @@ export function requestReplyLink(input: {
   pageUrl: string;
 }): { href: string; label: string } | null {
   if (/[\p{Cc}\p{Cf}]/u.test(input.contact)) return null;
+  if (input.channel === 'linkedin') {
+    // Their profile only: there is nothing to pre-fill, the rep writes the message in LinkedIn.
+    const href = linkedinHref(input.contact);
+    return href ? { href, label: 'LinkedIn profile' } : null;
+  }
   const parsed = normaliseProspectContact(input.contact);
   const contact = input.channel === 'email' ? parsed?.email : parsed?.phone;
   if (!contact) return null;

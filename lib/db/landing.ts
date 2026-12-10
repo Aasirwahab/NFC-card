@@ -3,6 +3,11 @@ import { boundedServices } from '@/lib/domain/services';
 import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
 import {
+  offeredChannels,
+  parseFollowupPrefs,
+  type FollowupPrefs,
+} from '@/lib/domain/followup-prefs';
+import {
   isHeld,
   isUnverifiedSticker,
   viewForSession,
@@ -113,13 +118,21 @@ export type RepProfile = {
   /** The rep's own LinkedIn profile, from Setup. */
   linkedinUrl: string | null;
   /** Direct contact, shown only when set and valid (see lib/landing/contact-links). */
-  phone: string | null;
+  /**
+   * The rep's number, split by what it may be used for: a Call link only while Phone is on,
+   * a direct WhatsApp link only while WhatsApp is one of their channels. Null when neither
+   * applies, so the number is then nowhere on the page.
+   */
+  callPhone: string | null;
+  whatsappPhone: string | null;
   contactEmail: string | null;
   /** IANA zone the rep works in; used to show "we met at HH:MM". */
   timezone: string;
   /** The rep reviews each pitch before a prospect sees it (Setup). */
   reviewBeforeLive: boolean;
   contactForm: ContactForm;
+  /** How this rep follows up: the channels a prospect may ask for, and whether Phone is off. */
+  followupPrefs: FollowupPrefs;
 };
 
 export type BusinessProfile = {
@@ -553,7 +566,7 @@ async function repFace(
     db
       .from('profiles')
       .select(
-        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone',
+        'full_name, title, photo_url, booking_url, linkedin_url, review_before_live, contact_form, phone, contact_email, timezone, followup_prefs',
       )
       .eq('id', userId)
       .maybeSingle(),
@@ -578,6 +591,7 @@ async function repFace(
   const business = readOne('rep business read', businessRes);
 
   if (!profile) return null;
+  const followupPrefs = parseFollowupPrefs(profile.followup_prefs);
 
   return {
     rep: {
@@ -586,11 +600,15 @@ async function repFace(
       photoUrl: profile.photo_url,
       bookingUrl: profile.booking_url,
       linkedinUrl: profile.linkedin_url,
-      phone: profile.phone ?? null,
+      callPhone: followupPrefs.phone_off ? null : (profile.phone ?? null),
+      whatsappPhone: offeredChannels(followupPrefs).includes('whatsapp')
+        ? (profile.phone ?? null)
+        : null,
       contactEmail: profile.contact_email ?? null,
       timezone: profile.timezone ?? 'UTC',
       reviewBeforeLive: profile.review_before_live,
       contactForm: parseContactForm(profile.contact_form),
+      followupPrefs,
     },
     business: business
       ? {
@@ -694,7 +712,7 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
   const [profileRes, businessRes, eventRes] = await Promise.all([
     db
       .from('profiles')
-      .select('full_name, title, phone, contact_email, linkedin_url')
+      .select('full_name, title, phone, contact_email, linkedin_url, followup_prefs')
       .eq('id', session.user_id)
       .maybeSingle(),
     db
@@ -715,7 +733,8 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     fullName: profile.full_name,
     title: profile.title,
     company: business?.company_name ?? null,
-    phone: profile.phone,
+    // Phone off also keeps the rep's number off the card a prospect saves.
+    phone: parseFollowupPrefs(profile.followup_prefs).phone_off ? null : profile.phone,
     email: profile.contact_email,
     linkedinUrl: profile.linkedin_url,
     website: publicWebsiteHref(business?.website),

@@ -10,7 +10,18 @@ import {
   type ContactForm,
 } from '@/lib/domain/contact-form';
 import { Button } from '@/components/ui/button';
+import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { parseBookingUrl } from '@/lib/booking/link';
+import {
+  DEFAULT_FOLLOWUP_PREFS,
+  FOLLOWUP_CHANNELS,
+  MAX_FOLLOWUP_CHANNELS,
+  moveChannel,
+  parseFollowupPrefs,
+  toggleChannel,
+  type FollowupChannel,
+} from '@/lib/domain/followup-prefs';
+import { channelLabels } from '@/lib/domain/prospect-requests-view';
 import { apiSend, dailyLimitMessage } from '@/lib/http/client';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { PhotoUpload } from './photo-upload';
@@ -21,6 +32,7 @@ import {
   dismissUnansweredAction,
   saveKnowledgeAction,
   savePlaybookAction,
+  saveFollowupAction,
   saveProfileAction,
   savePitchVoiceAction,
   type SettingsState,
@@ -161,7 +173,7 @@ export function ProfileForm({
 
         <Field
           label="Phone"
-          hint="Shown as a Call button on your prospect pages and on your contact card. Leave it blank to leave it off."
+          hint="Shown as a Call button on your prospect pages. It goes on your contact card only when Phone is on in How I follow up. Leave it blank to leave it off."
           htmlFor="phone"
         >
           <Input
@@ -1045,5 +1057,204 @@ function PlaybookEntry({ entry, draftEnabled }: { entry: PlaybookRow; draftEnabl
         </form>
       ) : null}
     </div>
+  );
+}
+
+const channelName = (channel: FollowupChannel) =>
+  channel === 'call' ? 'Phone' : channelLabels[channel];
+const ordinal = ['1st', '2nd', '3rd'];
+
+function MoreApps() {
+  return (
+    <details className="border-line rounded-xl border">
+      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3 py-2">
+        <span>
+          <span className="text-ink block font-medium">More apps</span>
+          <span className="text-ink-2 block text-sm">Other chat apps</span>
+        </span>
+        <ChevronRight size={18} aria-hidden="true" />
+      </summary>
+      <p className="text-ink-2 px-3 pb-3 text-sm">
+        WeChat, LINE, Telegram, SMS or any other chat app. You don’t connect them here.
+      </p>
+    </details>
+  );
+}
+
+const switchBase =
+  'relative h-8 w-14 shrink-0 rounded-full border transition-colors disabled:opacity-40 ' +
+  'after:absolute after:top-0.5 after:left-0.5 after:size-6 after:rounded-full after:bg-current ' +
+  'after:transition-transform';
+
+/** "How I follow up": the booking link, then up to 3 channels in order. Up/Down, no dragging. */
+export function FollowupForm({
+  profile,
+}: {
+  profile: { booking_url: string | null; followup_prefs: unknown } | null;
+}) {
+  const [state, action] = useSettingsAction(saveFollowupAction);
+  const [channels, setChannels] = useState<FollowupChannel[]>(
+    () => parseFollowupPrefs(profile?.followup_prefs).channels,
+  );
+  const full = channels.length >= MAX_FOLLOWUP_CHANNELS;
+  const rows = [...channels, ...FOLLOWUP_CHANNELS.filter((c) => !channels.includes(c))];
+
+  return (
+    <form action={action} className="flex flex-col gap-4">
+      <Panel title="01 Booking link">
+        <Field
+          label="Booking link · optional"
+          hint="Any https link where people can book time with you. Leave it empty if you don’t use one."
+          htmlFor="booking_url"
+        >
+          <Input
+            id="booking_url"
+            name="booking_url"
+            inputMode="url"
+            placeholder="https://calendly.com/you/intro"
+            defaultValue={kept(state, 'booking_url', profile?.booking_url ?? '')}
+          />
+        </Field>
+      </Panel>
+      <input type="hidden" name="channels" value={channels.join(',')} />
+      <Panel title="02 My channels">
+        <fieldset className="border-line rounded-xl border px-3">
+          <legend className="sr-only">Channels people can reach you on, in order</legend>
+          <p className="text-ink-2 py-2 text-sm" role="status">
+            {channels.length} of {MAX_FOLLOWUP_CHANNELS} on
+          </p>
+          {rows.map((channel) => {
+            const index = channels.indexOf(channel);
+            const on = index >= 0;
+            const name = channelName(channel);
+            return (
+              <div key={channel} className="border-line flex items-center gap-2 border-t py-2">
+                <div role="group" aria-label={`Reorder ${name}`} className="flex gap-1">
+                  {([-1, 1] as const).map((by) => (
+                    <button
+                      key={by}
+                      type="button"
+                      aria-label={`Move ${name} ${by < 0 ? 'up' : 'down'}`}
+                      disabled={!on || index + by < 0 || index + by >= channels.length}
+                      onClick={() => setChannels((current) => moveChannel(current, channel, by))}
+                      className="border-line flex size-11 items-center justify-center rounded-lg border disabled:opacity-30"
+                    >
+                      {by < 0 ? (
+                        <ChevronUp size={18} aria-hidden="true" />
+                      ) : (
+                        <ChevronDown size={18} aria-hidden="true" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+                <span className="min-w-0 grow">
+                  <span id={`ch-${channel}`} className="text-ink block font-medium">
+                    {name}
+                  </span>
+                  <span className="text-ink-2 block text-xs tracking-wide uppercase">
+                    {on ? `${ordinal[index]} choice` : 'Off'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-labelledby={`ch-${channel}`}
+                  aria-describedby="ch-help"
+                  disabled={!on && full}
+                  onClick={() => setChannels((current) => toggleChannel(current, channel))}
+                  className={`${switchBase} ${
+                    on
+                      ? 'bg-ink text-surface border-ink after:translate-x-6'
+                      : 'border-line text-ink-3 bg-transparent'
+                  }`}
+                />
+              </div>
+            );
+          })}
+        </fieldset>
+        <p id="ch-help" className="text-ink-2 text-sm">
+          Up to 3, in this order. Turn one off to add another. Phone off also hides your number from
+          Save contact. You still see Call on anyone who asks for one.
+        </p>
+        <MoreApps />
+      </Panel>
+      <Status state={state} />
+      <SaveButton />
+    </form>
+  );
+}
+
+/**
+ * The first card on Setup, until the rep answers or skips: the same two questions as
+ * "How I follow up", shorter. Answering or skipping stores prefs, which is what dismisses it.
+ */
+export function FollowupFirstCard({ bookingUrl }: { bookingUrl: string | null }) {
+  const [state, action] = useSettingsAction(saveFollowupAction);
+  const [skipState, skipAction] = useSettingsAction(saveFollowupAction);
+  const [channels, setChannels] = useState<FollowupChannel[]>(DEFAULT_FOLLOWUP_PREFS.channels);
+  const full = channels.length >= MAX_FOLLOWUP_CHANNELS;
+
+  return (
+    <section className="border-line bg-surface rounded-xl border p-4" aria-labelledby="fu-title">
+      <p className="text-ink-2 text-xs tracking-wide uppercase">Set up · 2 questions</p>
+      <form action={action} className="mt-2 flex flex-col gap-4">
+        <h2 id="fu-title" className="font-display text-ink text-xl font-semibold tracking-tight">
+          How do people book time with you?
+        </h2>
+        <Field label="Booking link · optional" htmlFor="fu_booking_url">
+          <Input
+            id="fu_booking_url"
+            name="booking_url"
+            inputMode="url"
+            placeholder="Paste any https booking link"
+            defaultValue={kept(state, 'booking_url', bookingUrl ?? '')}
+          />
+        </Field>
+        <input type="hidden" name="channels" value={channels.join(',')} />
+        <fieldset className="flex flex-col gap-2">
+          <legend className="font-display text-ink text-xl font-semibold tracking-tight">
+            Where do you prefer to message?
+          </legend>
+          <p className="text-ink-2 text-sm">Pick up to 3. People see only these.</p>
+          <div className="grid grid-cols-2 gap-2">
+            {FOLLOWUP_CHANNELS.map((channel) => {
+              const on = channels.includes(channel);
+              return (
+                <button
+                  key={channel}
+                  type="button"
+                  aria-pressed={on}
+                  aria-describedby="fu-limit"
+                  disabled={!on && full}
+                  onClick={() => setChannels((current) => toggleChannel(current, channel))}
+                  className={`min-h-11 rounded-xl border px-3 text-left disabled:opacity-40 ${
+                    on ? 'border-ink bg-surface-2 font-medium' : 'border-line'
+                  }`}
+                >
+                  {on ? '✓ ' : ''}
+                  {channelName(channel)}
+                </button>
+              );
+            })}
+          </div>
+          <p id="fu-limit" className="text-ink-2 text-sm" role="status">
+            {full
+              ? `${channels.length} of ${MAX_FOLLOWUP_CHANNELS} picked. Turn one off to pick another.`
+              : `${channels.length} of ${MAX_FOLLOWUP_CHANNELS} picked.`}
+          </p>
+        </fieldset>
+        <MoreApps />
+        <Status state={state} />
+        <SaveButton label="Continue" />
+      </form>
+      <form action={skipAction} className="mt-2">
+        <input type="hidden" name="channels" value={DEFAULT_FOLLOWUP_PREFS.channels.join(',')} />
+        <Status state={skipState} />
+        <button type="submit" className="text-ink-2 min-h-11 text-sm underline underline-offset-4">
+          Skip for now
+        </button>
+      </form>
+    </section>
   );
 }

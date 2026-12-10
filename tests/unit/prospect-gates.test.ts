@@ -48,6 +48,7 @@ vi.mock('@/lib/ai/models', () => ({
   modelFor: () => ({ model: 'test' }),
   enrichmentDisabled: () => false,
 }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => null }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => true, sendEmail: state.sendEmail }));
 vi.mock('@/lib/env', () => ({
@@ -110,6 +111,9 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ProspectView } from '@/app/c/[code]/prospect-view';
 import { screenSessionId } from '@/lib/cards/screen-access';
 import { contactForCode, pageGate, repliesOpen, resolveCode } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
@@ -256,6 +260,18 @@ describe('T-008 /c/[code]/contact', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Zaid H');
   });
+  it('omits the rep’s number from the saved contact while Phone is off, and keeps it when on', async () => {
+    set('ready');
+    const phone = '+447700900123';
+    const saved = async (prefs: unknown) => {
+      state.profile = { ...baseProfile, phone, followup_prefs: prefs };
+      return (await contact(new Request('https://example.com'), params)).text();
+    };
+    // Nothing stored (an existing rep) is Phone off.
+    expect(await saved(null)).not.toContain(phone);
+    expect(await saved({ v: 1, channels: ['email'], phone_off: true })).not.toContain(phone);
+    expect(await saved({ v: 1, channels: ['call', 'email'], phone_off: false })).toContain(phone);
+  });
   it.each(['ready', 'held', 'no details'])('still serves the contact when %s', async (name) => {
     set(name);
     const res = await contact(new Request('https://example.com'), params);
@@ -300,6 +316,48 @@ describe('prospect reply availability', () => {
       });
     },
   );
+});
+
+describe('the rep’s number on the prospect page follows their channels', () => {
+  const number = '+447700900123';
+  const page = async (prefs: unknown) => {
+    set('ready');
+    state.profile = { ...baseProfile, phone: number, followup_prefs: prefs };
+    const resolved = await resolveCode(CODE, null);
+    if (resolved.audience !== 'prospect') throw new Error('expected a prospect page');
+    const markup = renderToStaticMarkup(createElement(ProspectView, { resolved }));
+    const vcf = await (await contact(new Request('https://example.com'), params)).text();
+    return { markup, data: JSON.stringify(resolved), vcf };
+  };
+  const hasNumber = (text: string) => text.includes('7700900123') || text.includes('7700 900123');
+
+  it('(a) Phone off with WhatsApp on: wa.me link, no tel:, no number in the vcf', async () => {
+    const { markup, vcf } = await page({ v: 1, channels: ['whatsapp', 'email'], phone_off: true });
+    expect(markup).toContain('wa.me/447700900123');
+    expect(markup).not.toContain('tel:');
+    expect(hasNumber(vcf)).toBe(false);
+  });
+  it.each([
+    ['Phone off and WhatsApp off', { v: 1, channels: ['email'], phone_off: true }],
+    ['only LinkedIn and Email', { v: 1, channels: ['linkedin', 'email'], phone_off: true }],
+  ])('(b) %s: the number is nowhere', async (_name, prefs) => {
+    const { markup, data, vcf } = await page(prefs);
+    for (const text of [markup, data, vcf]) expect(hasNumber(text)).toBe(false);
+    expect(markup).not.toContain('tel:');
+    expect(markup).not.toContain('wa.me');
+  });
+  it('with nothing stored (default has WhatsApp, Phone off): wa.me only, no tel:, no vcf number', async () => {
+    const { markup, vcf } = await page(null);
+    expect(markup).toContain('wa.me/447700900123');
+    expect(markup).not.toContain('tel:');
+    expect(hasNumber(vcf)).toBe(false);
+  });
+  it('(c) Phone on: tel: link and the number in the vcf', async () => {
+    const { markup, vcf } = await page({ v: 1, channels: ['call', 'email'], phone_off: false });
+    expect(markup).toContain('tel:+447700900123');
+    expect(markup).not.toContain('wa.me');
+    expect(vcf).toContain('TEL;TYPE=CELL:+447700900123');
+  });
 });
 
 describe('T-028 resolveCode for a written-but-unverified card', () => {

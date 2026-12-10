@@ -5,6 +5,7 @@ const set = vi.hoisted(() => vi.fn());
 const jar = vi.hoisted(() => ({
   requests: undefined as string | undefined,
   answerHash: null as string | null,
+  prefs: { v: 1, channels: ['linkedin', 'whatsapp', 'email'], phone_off: true } as unknown,
 }));
 const spend = vi.hoisted(() => vi.fn(async () => null));
 const rpc = vi.hoisted(() =>
@@ -13,7 +14,7 @@ const rpc = vi.hoisted(() =>
       data: Record<string, string | null> | null;
       error: { code: string } | null;
     }> => ({
-      data: { id: 'r1', kind: 'details', channel: 'text', best_time: null, status: 'open' },
+      data: { id: 'r1', kind: 'details', channel: 'whatsapp', best_time: null, status: 'open' },
       error: null,
     }),
   ),
@@ -31,7 +32,12 @@ vi.mock('@/lib/landing/contact', () => ({
   prospectContactAccess: async () => ({
     resolved: {
       session: { id: 's1', user_id: 'u1' },
-      rep: { timezone: 'Europe/London' },
+      rep: {
+        timezone: 'Europe/London',
+        get followupPrefs() {
+          return jar.prefs;
+        },
+      },
       code: 'ABCDEFGH',
       screenQr: false,
     },
@@ -48,6 +54,7 @@ beforeEach(() => {
   set.mockReset();
   jar.requests = undefined;
   jar.answerHash = null;
+  jar.prefs = { v: 1, channels: ['linkedin', 'whatsapp', 'email'], phone_off: true };
   spend.mockClear();
   rpc.mockClear();
 });
@@ -59,7 +66,7 @@ it('scopes the requester cookie to the card path so /remove receives it too', as
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         kind: 'details',
-        channel: 'text',
+        channel: 'whatsapp',
         contact: '07712345678',
         consent: true,
       }),
@@ -100,7 +107,7 @@ it('saves the visitor’s regional number in E.164 for the selected channel', as
 });
 
 it('spends it for a valid post, and answers 429 when the quota is gone', async () => {
-  const valid = { kind: 'details', channel: 'text', contact: '07712345678', consent: true };
+  const valid = { kind: 'details', channel: 'whatsapp', contact: '07712345678', consent: true };
   expect((await post(valid)).status).toBe(200);
   expect(spend).toHaveBeenCalledWith('ABCDEFGH');
   spend.mockResolvedValueOnce(
@@ -117,7 +124,7 @@ it('reissues a request cookie seen from the old narrow path at the card path', a
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         kind: 'details',
-        channel: 'text',
+        channel: 'whatsapp',
         contact: '07712345678',
         consent: true,
       }),
@@ -136,7 +143,7 @@ const requestId = '11111111-1111-4111-8111-111111111111';
 const withdrawnRequest = {
   id: requestId,
   kind: 'details',
-  channel: 'text',
+  channel: 'whatsapp',
   best_time: null,
   status: 'withdrawn',
 };
@@ -213,4 +220,50 @@ it('accepts the answer proof alone without renewing a requester cookie', async (
     p_answer_token_hash: jar.answerHash,
   });
   expect(set).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['a channel the rep has not switched on', 'call', '+442079460958', ['linkedin', 'email'], false],
+  ['Call while Phone is off', 'call', '+442079460958', ['call', 'email'], true],
+  ['Text, which reps no longer offer', 'text', '07712345678', ['whatsapp', 'email'], true],
+  ['WhatsApp when the rep only offers email', 'whatsapp', '07712345678', ['email'], true],
+])(
+  'refuses %s with a clear 400 and spends no quota',
+  async (_n, channel, contact, channels, off) => {
+    jar.prefs = { v: 1, channels, phone_off: off };
+    const res = await post({
+      kind: channel === 'call' ? 'call' : 'details',
+      channel,
+      contact,
+      consent: true,
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'channel_not_offered' });
+    expect(spend).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  },
+);
+
+it('accepts Call once the rep has Phone on, and a LinkedIn link when LinkedIn is offered', async () => {
+  jar.prefs = { v: 1, channels: ['call', 'linkedin'], phone_off: false };
+  expect(
+    (await post({ kind: 'call', channel: 'call', contact: '+442079460958', consent: true })).status,
+  ).toBe(200);
+  expect(
+    (
+      await post({
+        kind: 'details',
+        channel: 'linkedin',
+        contact: 'linkedin.com/in/tom-hargreaves',
+        consent: true,
+      })
+    ).status,
+  ).toBe(200);
+  expect(rpc).toHaveBeenLastCalledWith(
+    'replace_prospect_request',
+    expect.objectContaining({
+      p_channel: 'linkedin',
+      p_contact_value: 'https://www.linkedin.com/in/tom-hargreaves',
+    }),
+  );
 });

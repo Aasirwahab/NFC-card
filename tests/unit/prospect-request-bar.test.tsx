@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { BookMeetingAction } from '@/app/c/[code]/booking';
 import { ProspectRequest } from '@/app/c/[code]/prospect-request';
+import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 import styles from '@/app/ui-slice.module.css';
 
 const useState = vi.hoisted(() => vi.fn());
@@ -11,9 +12,16 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useState };
 });
 
+let channels: RequestChannel[] = ['whatsapp', 'email', 'text'];
+
 function bar() {
   return renderToStaticMarkup(
-    <ProspectRequest code="ABCDEFGH" first="Sam" footer={<footer>Privacy</footer>}>
+    <ProspectRequest
+      code="ABCDEFGH"
+      first="Sam"
+      channels={channels}
+      footer={<footer>Privacy</footer>}
+    >
       <BookMeetingAction
         code="ABCDEFGH"
         link={{ kind: 'cal', calOrigin: 'https://cal.com', calLink: 'sam/15min' }}
@@ -55,4 +63,39 @@ it.each([
   expect(markup.indexOf(message)).toBeLessThan(markup.indexOf('<footer>'));
   expect(markup.indexOf('<footer>')).toBeLessThan(markup.indexOf(styles.stickyActionControl!));
   expect(markup).toContain('Ask Sam to message you');
+});
+
+function sheet() {
+  return bar().slice(bar().indexOf('<dialog'));
+}
+
+it('offers only the rep’s channels, in their order, and never Phone while it is off', () => {
+  channels = ['linkedin', 'whatsapp', 'email'];
+  const markup = sheet();
+  expect(markup).toMatch(/01<\/span>LinkedIn.*02<\/span>WhatsApp.*03<\/span>Email/);
+  expect(markup).not.toContain('>Call<');
+  expect(markup).not.toContain('Text<');
+  expect(markup).not.toContain('to call me');
+  // The first channel is selected, with its own field, hint and unticked consent.
+  expect(markup).toContain('Your LinkedIn profile URL');
+  expect(markup).toContain('Share profile → Copy link.');
+  expect(markup).toContain('I agree Sam may message me on LinkedIn about this request.');
+  expect(markup).not.toMatch(/type="checkbox"[^>]*checked/);
+});
+
+it('offers Call only when the rep has Phone on, and never more than 3 channels', () => {
+  channels = ['call', 'email', 'whatsapp'];
+  const markup = sheet();
+  expect(markup).toMatch(/01<\/span>Call.*02<\/span>Email.*03<\/span>WhatsApp/);
+  expect(markup).not.toContain('LinkedIn');
+  expect((markup.match(/class="[^"]*"[^>]*aria-pressed/g) ?? []).length).toBeLessThanOrEqual(3 + 3); // channel buttons plus the three best-time chips
+});
+
+it('shows the channel on the persistent strip for a LinkedIn request', () => {
+  channels = ['linkedin', 'email'];
+  useState.mockReturnValueOnce([
+    { id: 'r1', kind: 'details', channel: 'linkedin', status: 'open' },
+    vi.fn(),
+  ]);
+  expect(bar()).toMatch(/Request sent · LinkedIn.*Withdraw/);
 });

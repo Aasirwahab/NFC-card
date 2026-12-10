@@ -80,9 +80,46 @@ describe('prospect request validation and consent', () => {
     ).toBe(false);
   });
   it('pins the single-contact consent copy and its stored version', () => {
-    expect(REQUEST_CONSENT_VERSION).toBe('2026-11-14-v1');
+    expect(REQUEST_CONSENT_VERSION).toBe('2026-12-10-v2');
     expect(requestConsent('Sam', 'whatsapp')).toBe(
-      'Sam will contact you once by WhatsApp about this. Nothing else.',
+      'I agree Sam may message me on WhatsApp about this request.',
     );
+    expect(requestConsent('Sam', 'linkedin')).toBe(
+      'I agree Sam may message me on LinkedIn about this request.',
+    );
+    expect(requestConsent('Sam', 'call')).toBe('I agree Sam may call me about this request.');
+  });
+
+  it('accepts a LinkedIn request only as a canonical /in/ profile link', () => {
+    const canonical = 'https://www.linkedin.com/in/tom-hargreaves';
+    for (const pasted of [
+      canonical,
+      'linkedin.com/in/tom-hargreaves',
+      ' http://uk.linkedin.com/in/tom-hargreaves/ ',
+      'https://www.linkedin.com/in/tom-hargreaves?utm_source=share',
+    ]) {
+      expect(normaliseRequestContact('linkedin', pasted), pasted).toBe(canonical);
+    }
+    for (const bad of [
+      'https://www.linkedin.com/company/acme',
+      'https://www.linkedin.com/redir/redirect?url=https://evil.example',
+      'https://linkedin.com.evil.example/in/tom',
+      'https://example.com/in/tom',
+      'javascript:alert(1)',
+      'tom@example.com',
+      '07700 900123',
+      'https://www.linkedin.com/in/',
+      `https://www.linkedin.com/in/${'a'.repeat(260)}`,
+    ]) {
+      expect(normaliseRequestContact('linkedin', bad), bad).toBeNull();
+    }
+    expect(
+      prospectRequestSchema('GB').safeParse({
+        kind: 'details',
+        channel: 'linkedin',
+        contact: 'linkedin.com/in/tom-hargreaves',
+        consent: true,
+      }),
+    ).toMatchObject({ success: true, data: { contact: canonical } });
   });
 });

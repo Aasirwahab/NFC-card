@@ -7,6 +7,9 @@ import { serviceClient } from '@/lib/db/service';
 import { CardPreview } from './card-preview';
 import { loadPortfolio } from './portfolio-data';
 import { Appearance, PortfolioRing } from './setup-elements';
+import { FollowupFirstCard } from './settings-forms';
+import { offeredChannels, parseFollowupPrefs } from '@/lib/domain/followup-prefs';
+import { channelLabels } from '@/lib/domain/prospect-requests-view';
 import styles from '../signal.module.css';
 
 export const metadata = { title: 'Setup' };
@@ -53,6 +56,9 @@ export default async function SettingsPage() {
           <Link href="/settings/card#booking_url">Add a booking link</Link>
         </aside>
       ) : null}
+      {profile && profile.followup_prefs === null ? (
+        <FollowupFirstCard bookingUrl={profile.booking_url} />
+      ) : null}
       <Appearance />
       <div className={styles.setupTiles}>
         <SetupTile href="/settings/portfolio" title="01 Portfolio">
@@ -83,6 +89,13 @@ export default async function SettingsPage() {
         </SetupTile>
         <SetupTile href="/settings/privacy" title="04 Privacy & account">
           <p>{profile?.review_before_live ? 'Review before live' : 'Auto-publish'}</p>
+        </SetupTile>
+        <SetupTile href="/settings/follow-up" title="05 How I follow up">
+          <p>
+            {offeredChannels(parseFollowupPrefs(profile?.followup_prefs))
+              .map((channel) => channelLabels[channel])
+              .join(' · ') || 'Not set'}
+          </p>
         </SetupTile>
       </div>
     </div>

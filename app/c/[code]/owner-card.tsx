@@ -35,7 +35,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
   const booking = parseBookingUrl(rep.bookingUrl);
   const website = publicWebsiteHref(business?.website);
   const links = contactLinks({
-    phone: rep.phone,
+    phone: rep.callPhone,
     contactEmail: rep.contactEmail,
     linkedinUrl: rep.linkedinUrl,
     website: business?.website,

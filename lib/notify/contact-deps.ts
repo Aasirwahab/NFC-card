@@ -66,10 +66,11 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
             : null
           : session.prospect_submitted_email,
         phone: openRequest
-          ? openRequest.channel !== 'email'
+          ? openRequest.channel !== 'email' && openRequest.channel !== 'linkedin'
             ? openRequest.contact_value
             : null
           : session.prospect_submitted_phone,
+        linkedin: openRequest?.channel === 'linkedin' ? openRequest.contact_value : null,
         answers: openRequest ? [] : answers,
         consentAt: openRequest?.consent_at ?? session.prospect_consent_at,
         requestId: openRequest?.id,

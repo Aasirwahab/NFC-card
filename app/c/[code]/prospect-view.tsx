@@ -30,6 +30,7 @@ import { ProspectShell } from './prospect-shell';
 import { ChatWidget } from './chat-widget';
 import { EmailMe } from './email-me';
 import { linkedinHref } from '@/lib/domain/linkedin';
+import { offeredChannels } from '@/lib/domain/followup-prefs';
 import { LinkedInConnect } from './linkedin-connect';
 import { RemoveDetails } from './remove-details';
 import { VisitMark } from './visit-mark';
@@ -101,16 +102,19 @@ export function ProspectView({
 
   const first = firstName(rep.fullName);
   const tagline = business?.tagline?.trim() || null;
-  const directReply = bookingLink ? null : directReplyAction(rep, first);
+  const directReply = bookingLink
+    ? null
+    : directReplyAction({ phone: rep.whatsappPhone, contactEmail: rep.contactEmail }, first);
   const primaryCta = choosePrimaryCta({
     hasBooking: Boolean(bookingLink),
     canReply: !preview && resolved.repliesOpen,
   });
   const metaDate = publicEvent ? formatEventDate(eventDate) : null;
   // LinkedIn and the website already have their own place on this page: only direct contact is added.
-  const directContact = contactLinks({ phone: rep.phone, contactEmail: rep.contactEmail }).filter(
-    (link) => link.kind === 'call' || link.kind === 'email',
-  );
+  const directContact = contactLinks({
+    phone: rep.callPhone,
+    contactEmail: rep.contactEmail,
+  }).filter((link) => link.kind === 'call' || link.kind === 'email');
   const hasMore =
     Boolean(directReply) ||
     primaryCta !== 'save' ||
@@ -328,6 +332,7 @@ export function ProspectView({
         <ProspectRequest
           code={code}
           first={first}
+          channels={offeredChannels(rep.followupPrefs)}
           canAsk={resolved.repliesOpen}
           primary={primaryCta === 'reply' && !directReply}
           footer={footer}

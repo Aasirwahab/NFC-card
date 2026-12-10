@@ -145,7 +145,11 @@ function RequestRow({
         >
           {name}
         </Link>
-        {row.kind === 'call' ? ' asked you to call them' : ' asked you to send the details'}
+        {row.kind === 'call'
+          ? ' asked you to call them'
+          : row.channel === 'linkedin'
+            ? ' asked you to message them'
+            : ' asked you to send the details'}
         <span className="text-ink-2 font-normal">
           {' '}
           · {channelLabels[row.channel]}
@@ -167,8 +171,10 @@ function RequestRow({
               ? 'Email'
               : row.channel === 'whatsapp'
                 ? 'WhatsApp'
-                : 'Text'}{' '}
-          {row.contact}
+                : row.channel === 'linkedin'
+                  ? 'Open LinkedIn profile'
+                  : 'Text'}{' '}
+          {row.channel === 'linkedin' ? '' : row.contact}
         </button>
         {opened ? (
           <Button

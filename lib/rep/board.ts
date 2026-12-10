@@ -216,6 +216,7 @@ export function leadTitle(
 }
 
 export const requestAskLabels: Record<RequestChannel, string> = {
+  linkedin: 'Message on LinkedIn',
   call: 'Call me',
   text: 'Text me',
   whatsapp: 'Message on WhatsApp',

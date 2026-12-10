@@ -61,7 +61,7 @@ import {
 } from '@/lib/lookup/picker-state';
 import type { ProfileLookup } from '@/lib/lookup/linkedin';
 import { ApiError, apiSend, apiUpload, dailyLimitMessage, NetworkError } from '@/lib/http/client';
-import { linkedinHref } from '@/lib/domain/linkedin';
+import { linkedinProfileHref } from '@/lib/domain/linkedin';
 import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 import { printedCode } from '@/lib/cards/issue-batch';
@@ -483,7 +483,8 @@ export function DetailsForm({
 
   // The button to open their profile shows only for a real LinkedIn profile link.
   const profileLink = classifyLink(linkedin);
-  const connectHref = profileLink?.kind === 'linkedin' ? linkedinHref(profileLink.value) : null;
+  const connectHref =
+    profileLink?.kind === 'linkedin' ? linkedinProfileHref(profileLink.value) : null;
 
   const cardTick = (field: ReconciledField, label: string) =>
     sameValue(

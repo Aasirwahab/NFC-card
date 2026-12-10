@@ -5,9 +5,9 @@ import { ApiError, apiGet, apiSend } from '@/lib/http/client';
 import { pollRequests } from '@/lib/browser/request-poll';
 import {
   bestTimeLabels,
+  channelField,
   channelLabels,
   looksLikeRequestContact,
-  requestChannels,
   requestConsent,
   type BestTime,
   type RequestChannel,
@@ -33,6 +33,7 @@ type RequestStatus = {
 export function ProspectRequest({
   code,
   first,
+  channels,
   canAsk = true,
   primary = false,
   footer,
@@ -40,6 +41,8 @@ export function ProspectRequest({
 }: {
   code: string;
   first: string;
+  /** The ways this rep follows up, in their order (max 3). Empty: no request can be made. */
+  channels: RequestChannel[];
   /** False once the conversation is closed (e.g. a booking): new requests would be refused. */
   canAsk?: boolean;
   primary?: boolean;
@@ -49,8 +52,8 @@ export function ProspectRequest({
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const { bookRequests } = useCtaChain();
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<RequestKind>('details');
-  const [channel, setChannel] = useState<RequestChannel>('email');
+  const [channel, setChannel] = useState<RequestChannel>(channels[0] ?? 'email');
+  const kind: RequestKind = channel === 'call' ? 'call' : 'details';
   const [contact, setContact] = useState('');
   const [bestTime, setBestTime] = useState<BestTime | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,26 +100,18 @@ export function ProspectRequest({
     }
   }, [open, pendingId]);
 
-  function choose(next: RequestKind) {
-    setKind(next);
-    setChannel(next === 'call' ? 'call' : 'email');
+  function show() {
+    setChannel(channels[0] ?? 'email');
     setContact('');
     setChecked(false);
     setError('');
-  }
-  function show() {
-    choose('details');
     setBestTime(null);
     setOpen(true);
   }
 
   async function submit() {
     if (!checked || !looksLikeRequestContact(channel, contact)) {
-      setError(
-        channel === 'email'
-          ? 'Please enter your email address and confirm below.'
-          : 'Please enter your phone number, including the country code, and confirm below.',
-      );
+      setError(`Please enter your ${channelField[channel].sent} and confirm below.`);
       return;
     }
     setBusy(true);
@@ -138,11 +133,15 @@ export function ProspectRequest({
             : 'There may already be a request for this page. Close this and check again.'
           : caught instanceof ApiError && caught.status === 429
             ? 'Too many attempts. Please try again later.'
-            : caught instanceof ApiError && caught.status === 400
-              ? channel === 'email'
-                ? 'Please check your email address and try again.'
-                : 'Please check your phone number and include + and the country code.'
-              : 'Could not save just now. Please try again in a moment.',
+            : caught instanceof ApiError && caught.message === 'channel_not_offered'
+              ? 'That way of reaching you is not offered any more. Close this and choose again.'
+              : caught instanceof ApiError && caught.status === 400
+                ? channel === 'email'
+                  ? 'Please check your email address and try again.'
+                  : channel === 'linkedin'
+                    ? 'Please check your LinkedIn link. It should look like linkedin.com/in/your-name.'
+                    : 'Please check your phone number and include + and the country code.'
+                : 'Could not save just now. Please try again in a moment.',
       );
     } finally {
       setBusy(false);
@@ -194,7 +193,7 @@ export function ProspectRequest({
                 Withdraw
               </button>
             </div>
-          ) : canAsk ? (
+          ) : canAsk && channels.length > 0 ? (
             <button
               ref={askButton}
               id="page-action-reply"
@@ -248,11 +247,12 @@ export function ProspectRequest({
             <p className="mt-4">
               {pending.channel === 'call'
                 ? `We’ve asked ${first} to call you.`
-                : `We’ve asked ${first} to message you by ${channelLabels[pending.channel]}.`}
+                : pending.channel === 'linkedin' || pending.channel === 'whatsapp'
+                  ? `We’ve asked ${first} to message you on ${channelLabels[pending.channel]}.`
+                  : `We’ve asked ${first} to contact you by ${channelLabels[pending.channel]}.`}
             </p>
             <p className="mt-2 text-sm">
-              Only your choice, your{' '}
-              {pending.channel === 'email' ? 'email address' : 'phone number'}
+              Only your choice and your {channelField[pending.channel].sent}
               {pending.best_time
                 ? `, and your best time (${bestTimeLabels[pending.best_time]})`
                 : ''}
@@ -288,55 +288,47 @@ export function ProspectRequest({
             }}
           >
             <fieldset disabled={busy} className="mt-4">
-              <legend className={styles.rqLabel}>What would you like?</legend>
+              <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
               <div className={styles.rqChoices}>
-                {(['call', 'details'] as const).map((option) => (
+                {channels.map((option, index) => (
                   <button
                     type="button"
                     key={option}
-                    aria-pressed={kind === option}
+                    aria-pressed={channel === option}
                     className={styles.rqChoice}
-                    onClick={() => choose(option)}
+                    onClick={() => {
+                      setChannel(option);
+                      setChecked(false);
+                      setError('');
+                      if (channelField[option].label !== channelField[channel].label)
+                        setContact('');
+                    }}
                   >
-                    {option === 'call' ? `Ask ${first} to call me` : 'Send me the details'}
+                    <span className={styles.rqNum} aria-hidden="true">
+                      {String(index + 1).padStart(2, '0')}
+                    </span>
+                    {channelLabels[option]}
                   </button>
                 ))}
               </div>
-            </fieldset>
-            <fieldset disabled={busy} className="mt-4">
-              <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
-              <div className={styles.rqChoices}>
-                {requestChannels
-                  .filter((option) => (kind === 'call' ? option === 'call' : option !== 'call'))
-                  .map((option, index) => (
-                    <button
-                      type="button"
-                      key={option}
-                      aria-pressed={channel === option}
-                      className={styles.rqChoice}
-                      onClick={() => {
-                        setChannel(option);
-                        setChecked(false);
-                        setError('');
-                        if (option === 'email' || channel === 'email') setContact('');
-                      }}
-                    >
-                      <span className={styles.rqNum} aria-hidden="true">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
-                      {channelLabels[option]}
-                    </button>
-                  ))}
-              </div>
               <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
-                {channel === 'email' ? 'Email address' : 'Phone number'}
+                {channelField[channel].label}
               </label>
               <input
                 id="request-contact"
                 className={styles.rqInput}
-                type={channel === 'email' ? 'email' : 'tel'}
-                autoComplete={channel === 'email' ? 'email' : 'tel'}
-                placeholder={channel === 'email' ? undefined : '+ Country code and number'}
+                type={channel === 'email' ? 'email' : channel === 'linkedin' ? 'text' : 'tel'}
+                inputMode={channel === 'linkedin' ? 'url' : undefined}
+                autoComplete={
+                  channel === 'email' ? 'email' : channel === 'linkedin' ? 'off' : 'tel'
+                }
+                placeholder={
+                  channel === 'email'
+                    ? undefined
+                    : channel === 'linkedin'
+                      ? 'linkedin.com/in/your-name'
+                      : '+ Country code and number'
+                }
                 autoCapitalize="none"
                 spellCheck={false}
                 required
@@ -345,8 +337,15 @@ export function ProspectRequest({
                 onChange={(event) => {
                   setContact(event.target.value);
                 }}
-                aria-describedby="request-consent"
+                aria-describedby={
+                  channelField[channel].hint ? 'request-hint request-consent' : 'request-consent'
+                }
               />
+              {channelField[channel].hint ? (
+                <p id="request-hint" className="mt-2 text-sm">
+                  {channelField[channel].hint}
+                </p>
+              ) : null}
             </fieldset>
             <fieldset disabled={busy} className="mt-4">
               <legend className={styles.rqLabel}>
