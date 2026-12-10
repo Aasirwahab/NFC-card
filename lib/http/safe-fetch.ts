@@ -36,7 +36,8 @@ export type SafeFetchFailure =
   | 'too_large'
   | 'timeout'
   | 'network'
-  | 'blocked_site';
+  | 'blocked_site'
+  | 'refused_host';
 
 export class SafeFetchError extends Error {
   constructor(
@@ -62,6 +63,8 @@ export type SafeFetchOptions = {
   timeoutMs?: number;
   maxBytes?: number;
   maxRedirects?: number;
+  /** Refuse (refused_host) any hop, the first URL or a redirect, whose hostname this accepts. */
+  refuseHost?: (hostname: string) => boolean;
 };
 
 const DEFAULTS = { timeoutMs: 8_000, maxBytes: 2 * 1024 * 1024, maxRedirects: 3 };
@@ -275,6 +278,7 @@ export async function safeFetch(
   fetchImpl: FetchLike = defaultFetch,
 ): Promise<SafeFetchResult> {
   const { timeoutMs, maxBytes, maxRedirects } = { ...DEFAULTS, ...options };
+  const { refuseHost } = options;
 
   // One deadline for the whole redirect chain, not per hop.
   const controller = new AbortController();
@@ -284,6 +288,9 @@ export async function safeFetch(
     let url = validateUrl(input);
 
     for (let hop = 0; ; hop++) {
+      if (refuseHost?.(url.hostname)) {
+        throw new SafeFetchError('refused_host', `${url.hostname} is not allowed here`);
+      }
       let response: Response;
       try {
         response = await fetchImpl(url.toString(), {
@@ -303,6 +310,16 @@ export async function safeFetch(
       const location = response.headers.get('location');
       if (response.status >= 300 && response.status < 400 && location) {
         await response.body?.cancel().catch(() => {});
+        // Refuse a forbidden target before the hop limit or URL validation can mask it.
+        let next: URL | null = null;
+        try {
+          next = new URL(location, url);
+        } catch {
+          next = null;
+        }
+        if (next && refuseHost?.(next.hostname)) {
+          throw new SafeFetchError('refused_host', `${next.hostname} is not allowed here`);
+        }
         if (hop >= maxRedirects) {
           throw new SafeFetchError('too_many_redirects', `more than ${maxRedirects} redirects`);
         }

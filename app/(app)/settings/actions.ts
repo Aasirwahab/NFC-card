@@ -131,10 +131,13 @@ export async function saveProfileAction(
       const booking = bookingUrlSchema.safeParse(submitted);
       if (!booking.success) return { error: firstIssue(booking.error) };
       bookingUrl = booking.data;
-      if (bookingUrl && (await checkBookingLink(bookingUrl)) === 'missing') {
+      const reach = bookingUrl ? await checkBookingLink(bookingUrl) : 'ok';
+      if (reach === 'own')
+        return { error: 'That link ends up back on this app. Paste your booking page link.' };
+      if (reach === 'missing') {
         return {
           error:
-            'That booking link does not open a calendar. Copy it again from Cal.com, then save.',
+            'That booking link does not open a page. Copy it again from your booking tool, then save.',
         };
       }
     }

@@ -14,7 +14,10 @@ vi.mock('react', async (importOriginal) => {
 function bar() {
   return renderToStaticMarkup(
     <ProspectRequest code="ABCDEFGH" first="Sam" footer={<footer>Privacy</footer>}>
-      <BookMeetingAction code="ABCDEFGH" />
+      <BookMeetingAction
+        code="ABCDEFGH"
+        link={{ kind: 'cal', calOrigin: 'https://cal.com', calLink: 'sam/15min' }}
+      />
     </ProspectRequest>,
   );
 }

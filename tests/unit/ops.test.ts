@@ -132,7 +132,10 @@ describe('shared profile schema (rep settings and ops edit)', () => {
         .success,
     ).toBe(false);
     expect(
-      profileSchema.safeParse({ full_name: 'Adam', booking_url: 'https://cal.eu/adam' }).success,
+      profileSchema.safeParse({
+        full_name: 'Adam',
+        booking_url: 'https://user:pw@calendly.com/adam',
+      }).success,
     ).toBe(false);
     expect(profileSchema.safeParse({ full_name: 'Adam', contact_email: 'nope' }).success).toBe(
       false,

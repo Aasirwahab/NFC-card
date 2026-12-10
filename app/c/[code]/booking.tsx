@@ -5,7 +5,7 @@ import styles from '@/app/ui-slice.module.css';
 import Cal, { getCalApi } from '@calcom/embed-react';
 import { useRouter } from 'next/navigation';
 import { Video } from 'lucide-react';
-import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
+import { SESSION_METADATA_KEY, type BookingLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
 import { scheduleBookingRefresh } from '@/lib/booking/refresh';
 import { useCtaChain } from './cta-chain';
@@ -31,7 +31,7 @@ export function Booking({
 }: {
   sessionId: string;
   prospectName: string | null;
-  link: CalLink | null;
+  link: BookingLink | null;
   preview: boolean;
   /** The rep's first name, for the confirmation. */
   first: string;
@@ -54,7 +54,7 @@ export function Booking({
     bookedRef.current = booked;
   }, [booked]);
   useEffect(() => {
-    if (!open || preview || booked) return;
+    if (!open || preview || booked || link?.kind !== 'cal') return;
     let live = true;
     let cancel: (() => void) | undefined;
     void getCalApi()
@@ -76,7 +76,7 @@ export function Booking({
       live = false;
       cancel?.();
     };
-  }, [open, preview, booked, router]);
+  }, [open, preview, booked, link?.kind, router]);
 
   if (preview && link) {
     return (
@@ -95,7 +95,8 @@ export function Booking({
     );
   }
 
-  if (!open || !link) return null;
+  // External providers open as a plain link (BookMeetingAction), never an embed.
+  if (!open || link?.kind !== 'cal') return null;
 
   // parseBookingUrl limits the embed to Cal.com's cloud origins.
   return (
@@ -118,8 +119,29 @@ export function Booking({
   );
 }
 
-export function BookMeetingAction({ code }: { code: string }) {
+export function BookMeetingAction({ code, link }: { code: string; link: BookingLink }) {
   const { bookRequests, requestBook } = useCtaChain();
+  // A count, not a gate: a failure here must never stop anyone booking.
+  const count = () => apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
+
+  if (link.kind === 'external') {
+    return (
+      <>
+        <a
+          id="page-action-book"
+          href={link.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => void count()}
+          className={`${styles.primaryAction} ${styles.bookAction}`}
+        >
+          <Video className="h-5 w-5" aria-hidden="true" />
+          {BOOK_MEETING_LABEL}
+        </a>
+        <p className="text-ink-3 mt-1 text-center text-[12px] wrap-anywhere">Opens {link.host}</p>
+      </>
+    );
+  }
   if (bookRequests > 0) return null;
 
   return (
@@ -128,8 +150,7 @@ export function BookMeetingAction({ code }: { code: string }) {
       type="button"
       onClick={() => {
         requestBook();
-        // A count, not a gate: a failure here must never stop anyone booking.
-        apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
+        void count();
       }}
       className={`${styles.primaryAction} ${styles.bookAction}`}
     >

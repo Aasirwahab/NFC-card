@@ -1401,6 +1401,18 @@ export type Database = {
         Args: { p_session_id: string; p_channel: string; p_text: string };
         Returns: boolean;
       };
+      count_booked_sessions: {
+        Args: { p_session_ids: string[] };
+        Returns: number;
+      };
+      mark_session_booked: {
+        Args: { p_session_id: string; p_user_id: string; p_starts_at?: string };
+        Returns: string;
+      };
+      unmark_session_booked: {
+        Args: { p_session_id: string; p_user_id: string; p_booking_id: string };
+        Returns: boolean;
+      };
       mark_followup_sent: {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;

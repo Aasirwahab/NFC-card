@@ -24,6 +24,7 @@ function builder(table: string) {
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     from: builder,
+    rpc: (name: string) => Promise.resolve(tables[name] ?? { data: 0, error: null }),
     auth: { admin: { getUserById: async () => userResult } },
   }),
 }));
@@ -104,9 +105,16 @@ describe('follow-up and alert jobs: a failed read throws so the queue retries', 
       sessions: ok([
         { id: 's1', card_id: 'c1', first_viewed_at: null, details_completed_at: null },
       ]),
-      bookings: failed,
+      count_booked_sessions: failed,
     };
     await expect(deps.load('e', 'u')).rejects.toBeInstanceOf(DbReadError);
+    // The count comes from the database, which counts distinct booked leads.
+    tables = {
+      events: ok({ name: 'Expo' }),
+      sessions: ok([{ ...SESSION_ROW, id: 's1', card_id: 'c1' }]),
+      count_booked_sessions: ok(1),
+    };
+    await expect(deps.load('e', 'u')).resolves.toMatchObject({ booked: 1 });
     tables = { events: ok(null) };
     await expect(deps.load('e', 'u')).resolves.toBeNull();
   });

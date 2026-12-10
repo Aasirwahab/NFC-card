@@ -156,7 +156,7 @@ export function ProspectView({
   }
 
   const primaryAction = bookingLink ? (
-    <BookMeetingAction code={code} />
+    <BookMeetingAction code={code} link={bookingLink} />
   ) : directReply ? (
     <a className={styles.primaryAction} href={directReply.href}>
       {directReply.label}
@@ -270,7 +270,8 @@ export function ProspectView({
                     repName={first}
                     preview={preview}
                     bookLabel={
-                      offerBookAfterSave({ hasBooking: Boolean(bookingLink) }) && !resolved.booked
+                      offerBookAfterSave({ hasBooking: bookingLink?.kind === 'cal' }) &&
+                      !resolved.booked
                         ? BOOK_MEETING_LABEL
                         : undefined
                     }

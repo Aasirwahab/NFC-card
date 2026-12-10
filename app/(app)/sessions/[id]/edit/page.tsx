@@ -15,6 +15,9 @@ import { env } from '@/lib/env';
 import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
+import { MarkBooked } from './mark-booked';
+import { formatInZone } from '@/lib/booking/upcoming';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { isUuid } from '@/lib/domain/ids';
 import { boardDateContext, relativeTime } from '@/lib/rep/board';
 
@@ -41,25 +44,41 @@ export default async function EditSessionPage({
   const session = await getSessionForRep(rep.userId, id);
   if (!session) notFound();
 
-  const [event, events, { data: card }, playbookProblems, requests, requestStatus, profile] =
-    await Promise.all([
-      getEvent(rep.userId, session.event_id),
-      listEvents(rep.userId),
-      session.card_id
-        ? serviceClient()
-            .from('cards')
-            .select('code')
-            .eq('id', session.card_id)
-            .eq('user_id', rep.userId)
-            .maybeSingle()
-        : { data: null },
-      // Fetched alongside the rest rather than after: whether it is needed depends on
-      // the event, and a wasted small query costs less than a second round trip.
-      listPlaybookProblems(rep.userId),
-      listProspectRequests(rep.userId, id).catch(() => []),
-      latestRequestStatus(rep.userId, id),
-      getProfile(rep.userId),
-    ]);
+  const [
+    event,
+    events,
+    { data: card },
+    playbookProblems,
+    requests,
+    requestStatus,
+    profile,
+    { data: bookings },
+  ] = await Promise.all([
+    getEvent(rep.userId, session.event_id),
+    listEvents(rep.userId),
+    session.card_id
+      ? serviceClient()
+          .from('cards')
+          .select('code')
+          .eq('id', session.card_id)
+          .eq('user_id', rep.userId)
+          .maybeSingle()
+      : { data: null },
+    // Fetched alongside the rest rather than after: whether it is needed depends on
+    // the event, and a wasted small query costs less than a second round trip.
+    listPlaybookProblems(rep.userId),
+    listProspectRequests(rep.userId, id).catch(() => []),
+    latestRequestStatus(rep.userId, id),
+    getProfile(rep.userId),
+    // Owned: getSessionForRep above already proved the session is this rep's.
+    serviceClient()
+      .from('bookings')
+      .select('id, provider, starts_at')
+      .eq('session_id', id)
+      .in('status', ['confirmed', 'rescheduled'])
+      .order('created_at')
+      .limit(1),
+  ]);
 
   // No problems on the event (Unsorted, or none set up): offer the rep's playbook problems instead.
   const fallbackProblems = eventHasProblems(event?.niches ?? []) ? [] : playbookProblems;
@@ -80,6 +99,19 @@ export default async function EditSessionPage({
     : session.registered_by === 'manual'
       ? 'Linked'
       : `Linked ${relativeTime(session.registered_at, now)}`;
+  // Cal.com tells us about its own bookings. Anyone else (or no link) marks a lead booked by hand.
+  const activeBooking = bookings?.[0] ?? null;
+  const linkKind = parseBookingUrl(profile?.booking_url)?.kind;
+  const showBooking = linkKind !== 'cal' || activeBooking?.provider === 'manual';
+  const booked = activeBooking
+    ? {
+        id: activeBooking.id,
+        manual: activeBooking.provider === 'manual',
+        label: activeBooking.starts_at
+          ? formatInZone(activeBooking.starts_at, timezone)
+          : 'date not set',
+      }
+    : null;
   return (
     <div>
       <div>
@@ -97,6 +129,7 @@ export default async function EditSessionPage({
           aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
         >
+          {showBooking ? <MarkBooked sessionId={id} booked={booked} /> : null}
           <ProspectRequestInbox initial={requests} sessionId={id} />
           {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
             <p className="text-ink-2 my-3 text-sm">

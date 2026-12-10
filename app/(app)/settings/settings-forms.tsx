@@ -176,8 +176,8 @@ export function ProfileForm({
           label="Booking link"
           hint={
             profile?.booking_url && !parseBookingUrl(profile.booking_url)
-              ? 'To enable booking on your prospect page, replace your saved link with a Cal.com link.'
-              : 'Use a Cal.com link to let prospects book from their page. Leave it blank to hide booking.'
+              ? 'Your saved link is not a valid https link, so booking is off. Replace it to turn booking on.'
+              : "Any https link where people can book time with you. Leave it empty if you don't use one."
           }
           htmlFor="booking_url"
         >
@@ -185,7 +185,7 @@ export function ProfileForm({
             id="booking_url"
             name="booking_url"
             inputMode="url"
-            placeholder="https://cal.com/you/15min"
+            placeholder="https://calendly.com/you/intro"
             defaultValue={kept(state, 'booking_url', profile?.booking_url ?? '')}
           />
         </Field>

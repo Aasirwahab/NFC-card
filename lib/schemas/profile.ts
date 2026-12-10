@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseBookingUrl } from '@/lib/booking/link';
+import { MAX_BOOKING_URL, parseBookingUrl } from '@/lib/booking/link';
 import { ASCII_CONTROL } from '@/lib/domain/text';
 
 const singleLine = z
@@ -24,10 +24,10 @@ function knownTimezone(value: string): string {
   }
 }
 
-// The rep's Cal.com event, embedded on every prospect page (§19.1).
-export const bookingUrlSchema = blank(300, singleLine).refine(
+// The rep's booking link, shown on every prospect page (§19.1).
+export const bookingUrlSchema = blank(MAX_BOOKING_URL, singleLine).refine(
   (v) => v === null || parseBookingUrl(v) !== null,
-  'Paste your Cal.com link, e.g. https://cal.com/you/15min. Only cal.com and app.cal.com links are supported.',
+  'Enter a full https link where people can book time with you, or leave it empty.',
 );
 
 export const profileSchema = z.object({

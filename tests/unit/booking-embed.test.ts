@@ -32,9 +32,9 @@ describe('booking with a valid Cal.com link', () => {
     requests = 0;
     const markup = renderToStaticMarkup(createElement(Booking, props));
     expect(markup).toBe('');
-    expect(renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH' }))).toContain(
-      'Book a meeting',
-    );
+    expect(
+      renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH', link })),
+    ).toContain('Book a meeting');
     expect(calProps).toHaveLength(0);
   });
   it('opens the embed on the rep’s path with the library default origin', () => {
@@ -42,6 +42,28 @@ describe('booking with a valid Cal.com link', () => {
     renderToStaticMarkup(createElement(Booking, props));
     expect(calProps[0]).toMatchObject({ calLink: 'demo-rep/15min' });
     expect(calProps[0]).not.toHaveProperty('calOrigin');
-    expect(renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH' }))).toBe('');
+    expect(renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH', link }))).toBe(
+      '',
+    );
+  });
+});
+
+describe('booking with an external link', () => {
+  const external = parseBookingUrl('https://calendly.com/demo-rep/30min')!;
+  it('renders a plain new-tab link and never loads the embed', () => {
+    requests = 1;
+    calProps.length = 0;
+    const action = renderToStaticMarkup(
+      createElement(BookMeetingAction, { code: 'ABCDEFGH', link: external }),
+    );
+    expect(action).toContain('<a ');
+    expect(action).toContain('href="https://calendly.com/demo-rep/30min"');
+    expect(action).toContain('target="_blank"');
+    expect(action).toContain('rel="noopener noreferrer"');
+    expect(action).not.toContain('<iframe');
+    // The prospect sees where the link goes.
+    expect(action).toContain('Opens calendly.com');
+    expect(renderToStaticMarkup(createElement(Booking, { ...props, link: external }))).toBe('');
+    expect(calProps).toHaveLength(0);
   });
 });

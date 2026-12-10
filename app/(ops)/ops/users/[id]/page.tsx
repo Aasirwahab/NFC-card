@@ -81,7 +81,7 @@ export default async function OpsUser({ params, searchParams }: PageProps<'/ops/
         {error ? (
           <p className="text-crit mt-2 text-[13px]" role="alert">
             {error === 'invalid'
-              ? 'Check the fields: name needs two letters, booking must be a Cal.com link, email must be valid.'
+              ? 'Check the fields: name needs two letters, booking must be an https link, email must be valid.'
               : 'Could not save.'}
           </p>
         ) : null}
@@ -96,7 +96,7 @@ export default async function OpsUser({ params, searchParams }: PageProps<'/ops/
             value={profile?.contact_email}
           />
           <Field name="linkedin_url" label="LinkedIn URL" value={profile?.linkedin_url} />
-          <Field name="booking_url" label="Cal.com link" value={profile?.booking_url} />
+          <Field name="booking_url" label="Booking link" value={profile?.booking_url} />
           <Field name="timezone" label="Timezone" value={profile?.timezone ?? 'UTC'} />
           <label className="text-ink-3 flex flex-col gap-1 text-[12px]">
             Language

@@ -332,6 +332,17 @@ describe('the portfolio', () => {
     expect(page).toContain('UK GDPR');
     expect(page).toMatch(/<a href="\/privacy">privacy notice<\/a>/);
   });
+  it('shows the owner where an external booking link goes', () => {
+    const page = html(
+      createElement(OwnerCard, {
+        resolved: owner({}, { bookingUrl: 'https://calendly.com/sam/intro' }),
+      }),
+    );
+    expect(page).toContain('href="https://calendly.com/sam/intro"');
+    expect(page).toContain('Opens calendly.com');
+    expect(html(createElement(OwnerCard, { resolved: owner() }))).not.toContain('Opens ');
+  });
+
   it('with no calendar, the contact is the dominant action', () => {
     const noCal = html(createElement(OwnerCard, { resolved: owner({}, { bookingUrl: null }) }));
     expect(noCal).toContain('Save Sam’s contact');

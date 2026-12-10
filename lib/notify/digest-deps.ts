@@ -40,19 +40,17 @@ export function productionEventDigestDeps(): EventDigestDeps {
 
       const ids = rows.map((s) => s.id);
       const [bookedRes, profileRes, userRes] = await Promise.all([
+        // Counted in SQL as distinct booked leads, so duplicate rows cannot inflate it or hit
+        // the API row limit.
         ids.length
-          ? db
-              .from('bookings')
-              .select('id', { count: 'exact', head: true })
-              .in('session_id', ids)
-              .eq('status', 'confirmed')
-          : Promise.resolve({ count: 0, error: null }),
+          ? db.rpc('count_booked_sessions', { p_session_ids: ids })
+          : Promise.resolve({ data: 0, error: null }),
         db.from('profiles').select('full_name').eq('id', userId).maybeSingle(),
         // The rep's own sign-in address: the digest is private to them.
         db.auth.admin.getUserById(userId),
       ]);
       if (bookedRes.error) throw new DbReadError('digest bookings read', bookedRes.error.message);
-      const booked = bookedRes.count;
+      const booked = bookedRes.data ?? 0;
       const profile = readOne('digest profile read', profileRes);
       const user = readOne('digest user read', userRes);
 

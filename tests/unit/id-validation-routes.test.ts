@@ -25,6 +25,7 @@ vi.mock('@/lib/jobs/kick', () => ({ kickWorkers: async () => ({}) }));
 import { DELETE as sessionDelete } from '@/app/api/sessions/[id]/route';
 import { POST as voidPost } from '@/app/api/sessions/[id]/void/route';
 import { POST as releasePost } from '@/app/api/sessions/[id]/release/route';
+import { POST as bookedPost, DELETE as bookedDelete } from '@/app/api/sessions/[id]/booked/route';
 import { POST as sentPost } from '@/app/api/sessions/[id]/followup/sent/route';
 import { PUT as pitchPut, DELETE as pitchDelete } from '@/app/api/sessions/[id]/pitch/route';
 import { POST as approvePost } from '@/app/api/sessions/[id]/pitch/approve/route';
@@ -47,6 +48,8 @@ const routes: [string, (r: Request, c: ReturnType<typeof ctx>) => Promise<Respon
   ['void', voidPost as never, 'POST'],
   ['release', releasePost as never, 'POST'],
   ['followup sent', sentPost as never, 'POST'],
+  ['mark booked', bookedPost as never, 'POST'],
+  ['unmark booked', bookedDelete as never, 'DELETE'],
   ['pitch PUT', pitchPut as never, 'PUT'],
   ['pitch DELETE', pitchDelete as never, 'DELETE'],
   ['pitch approve', approvePost as never, 'POST'],
