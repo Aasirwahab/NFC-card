@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Board } from '@/app/(app)/dashboard/board';
 import DashboardPage from '@/app/(app)/dashboard/page';
 import CardsPage from '@/app/(app)/cards/page';
 import EventsPage from '@/app/(app)/events/page';
@@ -189,7 +188,7 @@ describe('rep reads', () => {
     for (const page of pages) {
       const html = renderToStaticMarkup(page);
       expect(html).toContain(
-        `class="${styles.toFix} ${styles.attention}" href="/dashboard?event=${id}#needs-you"`,
+        `class="${styles.toFix} ${styles.attention}" href="/people?event=${id}#needs-you"`,
       );
       expect(html).toContain('1 to fix');
       expect(html).toContain('1 missing conversation');
@@ -323,11 +322,10 @@ describe('rep reads', () => {
         params: Promise.resolve({}),
       }),
     );
-    expect(html).toContain('No leads for this event yet.');
+    expect(html).toContain('Needs you · 1');
     expect(html).not.toContain('Three steps to your first lead');
     expect(from).not.toHaveBeenCalledWith('business_profiles');
     expect(board.eq).not.toHaveBeenCalledWith('event_id', event);
-    expect(html).toContain('placeholder="Search people or notes"');
     expect(board.eq).toHaveBeenCalledWith('status', 'active');
     expect(board.is).toHaveBeenCalledWith('erasure_requested_at', null);
   });
@@ -347,7 +345,7 @@ describe('rep reads', () => {
       expect(html).not.toContain('Three steps to your first lead');
       expect(html.includes('Add a booking link')).toBe(warning);
       if (warning)
-        expect(html.indexOf('Add a booking link')).toBeLessThan(html.indexOf('aria-label="Board"'));
+        expect(html.indexOf('Add a booking link')).toBeLessThan(html.indexOf('aria-label="Today"'));
       expect(from).not.toHaveBeenCalledWith('business_profiles');
       expect(from).not.toHaveBeenCalledWith('playbook_entries');
       expect(from.mock.calls.filter(([table]) => table === 'sessions')).toHaveLength(1);
@@ -417,37 +415,6 @@ describe('rep reads', () => {
       message: 'rep live card read failed: database unavailable',
     });
   });
-
-  it.each([
-    { date: '2026-12-08', live: true },
-    { date: '2026-12-07', live: false },
-  ])(
-    'sets the Board live-dot visibility to $live on $date on the compact zero-lead line',
-    (event) => {
-      const html = renderToStaticMarkup(
-        createElement(Board, {
-          sessions: [],
-          events: [
-            {
-              id: 'event',
-              name: 'Conference',
-              event_date: event.date,
-              location: null,
-              next_card_sequence: 1,
-              target_cards: null,
-            },
-          ],
-          eventId: 'event',
-          timezone: 'UTC',
-          reviewBeforeLive: false,
-          now: new Date('2026-12-08T12:00:00Z'),
-        }),
-      );
-      expect(/role="img" aria-label="Event live"/.test(html)).toBe(event.live);
-      expect(html).toContain('Today · 0 people met');
-      expect(html).not.toContain('By hour');
-    },
-  );
 
   it('reads physical cards past the page boundary and excludes erased leads on every page', async () => {
     const fullPage = Array.from({ length: 1000 }, (_, index) => ({

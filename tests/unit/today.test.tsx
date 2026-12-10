@@ -1,0 +1,187 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { Today } from '@/app/(app)/dashboard/today';
+import { RepNav, tabs } from '@/app/(app)/rep-nav';
+import { People } from '@/app/(app)/people/people-board';
+import type { BoardSession, EventSummary } from '@/lib/db/rep';
+import { todayMode, todaySections, type TodayLead } from '@/lib/rep/today';
+
+const pathname = vi.hoisted(() => ({ value: '/dashboard' }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => pathname.value,
+  useRouter: () => ({ push: () => {} }),
+}));
+
+const now = new Date('2026-12-08T18:00:00Z');
+const day = 86_400_000;
+
+function session(id: string, over: Partial<BoardSession> = {}): BoardSession {
+  return {
+    id,
+    event_id: 'summit',
+    event_sequence_number: 1,
+    colour_tag: 'orange',
+    prospect_name: `Person ${id}`,
+    prospect_company: `Co ${id}`,
+    registered_at: now.toISOString(),
+    details_completed_at: now.toISOString(),
+    enrichment_status: 'completed',
+    first_viewed_at: null,
+    linkedin_url: null,
+    prospect_email: null,
+    prospect_submitted_email: null,
+    prospect_phone: null,
+    prospect_submitted_phone: null,
+    cards: { code: 'STRS0001' },
+    problems: ['Delivery'],
+    custom_problems: null,
+    openRequest: null,
+    memorable_info: null,
+    details_revision: 1,
+    pitch_approved_revision: null,
+    has_rep_pitch: true,
+    bookings: [],
+    ...over,
+  } as BoardSession;
+}
+
+const summit = (event_date: string | null): EventSummary =>
+  ({ id: 'summit', name: 'Fleet Summit', event_date }) as EventSummary;
+
+const asked = (channel: string) =>
+  ({
+    id: 'r',
+    channel,
+    created_at: now.toISOString(),
+    best_time: null,
+  }) as BoardSession['openRequest'];
+
+function today(sessions: BoardSession[], events: EventSummary[]) {
+  return renderToStaticMarkup(
+    <Today sessions={sessions} events={events} timezone="UTC" reviewBeforeLive={false} now={now} />,
+  );
+}
+
+describe('Today sections', () => {
+  const leads = (): BoardSession[] => [
+    session('ask', { openRequest: asked('call') }),
+    session('needs', { details_completed_at: null, problems: [] }),
+    session('fresh'),
+  ];
+
+  it('live event: strip with Details, queue, then Just met today and See all', () => {
+    const html = today(leads(), [summit('2026-12-08')]);
+    expect(html).toContain('Fleet Summit</bdi> · 3 met');
+    expect(html).toContain('href="/events/summit/results"');
+    expect(html).toContain('Reply now · 1');
+    expect(html).toContain('Call Person');
+    expect(html).toContain('Needs you · 1');
+    expect(html).toContain('Just met today');
+    expect(html).toContain('See all 3 in People');
+    expect(html).not.toContain('New this week');
+    expect(html).not.toContain('Nobody is waiting on you.');
+  });
+
+  it('event just over: shows Event over and no third list', () => {
+    const html = today(leads(), [summit('2026-12-07')]);
+    expect(html).toContain('Event over');
+    expect(html).toContain('Reply now · 1');
+    expect(html).not.toContain('Just met today');
+    expect(html).not.toContain('New this week');
+  });
+
+  it('quiet week: no strip, Needs you and New this week, latest first', () => {
+    const old = session('old', { registered_at: new Date(now.getTime() - 9 * day).toISOString() });
+    const html = today([...leads(), old], [summit('2026-11-20')]);
+    expect(html).not.toContain(' met</span>');
+    expect(html).not.toContain('Details');
+    expect(html).toContain('New this week · 3');
+    expect(html).not.toContain('Person old');
+    expect(html).not.toContain('Just met today');
+  });
+
+  it('empty queue shows the all-clear tile', () => {
+    const html = today([session('fresh')], [summit('2026-12-08')]);
+    expect(html).toContain('Nobody is waiting on you.');
+    expect(html).not.toContain('Reply now');
+    expect(html).not.toContain('Needs you');
+  });
+
+  it('keeps the private note and review states out of Today rows but not off the cards', () => {
+    expect(today(leads(), [])).toContain('data-status="Needs conversation"');
+  });
+});
+
+describe('todaySections', () => {
+  const lead = (id: string, over: Partial<TodayLead>): TodayLead => ({
+    id,
+    eventId: 'e',
+    group: null,
+    askedAt: Infinity,
+    registeredAt: 0,
+    ...over,
+  });
+
+  it('sorts Reply now by ask time, unknown last, and Needs you oldest first', () => {
+    const s = todaySections(
+      [
+        lead('late', { group: 'reply-now', askedAt: 20 }),
+        lead('unknown', { group: 'reply-now' }),
+        lead('early', { group: 'reply-now', askedAt: 10 }),
+        lead('n2', { group: 'needs-you', registeredAt: 2 }),
+        lead('n1', { group: 'needs-you', registeredAt: 1 }),
+      ],
+      { mode: 'quiet', now: 5, isToday: () => false },
+    );
+    expect(s.replyNow.map((l) => l.id)).toEqual(['early', 'late', 'unknown']);
+    expect(s.needsYou.map((l) => l.id)).toEqual(['n1', 'n2']);
+    expect(s.allClear).toBe(false);
+  });
+
+  it('caps Just met today at three and counts the rest', () => {
+    const rows = [1, 2, 3, 4].map((n) => lead(`l${n}`, { registeredAt: n }));
+    const s = todaySections(rows, { mode: 'live', eventId: 'e', now: 5, isToday: () => true });
+    expect(s.justMet.shown.map((l) => l.id)).toEqual(['l4', 'l3', 'l2']);
+    expect(s.justMet.total).toBe(4);
+  });
+
+  it('chooses the mode from the event window and phase', () => {
+    const events = [{ name: 'A', event_date: '2026-12-08' }];
+    expect(todayMode(events, '2026-12-08').mode).toBe('live');
+    expect(todayMode(events, '2026-12-09').mode).toBe('over');
+    expect(todayMode(events, '2026-12-20').mode).toBe('quiet');
+  });
+});
+
+describe('navigation', () => {
+  it('has four tabs and marks the current one', () => {
+    expect(tabs.map((t) => t.label)).toEqual(['Today', 'People', 'Events', 'Setup']);
+    pathname.value = '/people';
+    const html = renderToStaticMarkup(<RepNav />);
+    expect(html.match(/<a /g)).toHaveLength(4);
+    expect(html).toMatch(/aria-current="page" href="\/people"/);
+    expect(html).toContain('id="dock-slot"');
+  });
+
+  it('leaves the dock empty on Events', () => {
+    pathname.value = '/events';
+    expect(renderToStaticMarkup(<RepNav />)).not.toContain('dock-slot');
+  });
+});
+
+describe('People', () => {
+  it('lists every lead with the search box', () => {
+    const html = renderToStaticMarkup(
+      <People
+        sessions={[session('a'), session('b', { openRequest: asked('email') })]}
+        events={[]}
+        timezone="UTC"
+        reviewBeforeLive={false}
+        now={now}
+      />,
+    );
+    expect(html).toContain('<h1');
+    expect(html).toContain('placeholder="Search people or notes"');
+    expect(html.match(/<article/g)).toHaveLength(2);
+  });
+});

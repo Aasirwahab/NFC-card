@@ -6,7 +6,7 @@ import { percent } from '@/lib/domain/event-results';
 import { buttonStyles } from '@/components/ui/button';
 import { ChevronLeft, Download } from 'lucide-react';
 import { getProfile, listEventCountSessions } from '@/lib/db/rep';
-import { boardDate, boardHref } from '@/lib/rep/board';
+import { boardDate, peopleHref } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
 import { EventCounts, EventPhaseBar } from '../../event-summary';
 import { LeadAttention } from '../../../lead-attention';
@@ -56,7 +56,7 @@ export default async function EventResultsPage({ params }: PageProps<'/events/[i
         <LeadAttention eventId={id} counts={counts.attention} />
       </section>
       <div className="flex flex-wrap gap-2">
-        <Link href={boardHref(id)} className={buttonStyles({ variant: 'secondary' })}>
+        <Link href={peopleHref(id)} className={buttonStyles({ variant: 'secondary' })}>
           All leads
         </Link>
         <a href={`/api/events/${id}/export`} className={buttonStyles()}>

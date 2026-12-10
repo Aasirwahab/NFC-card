@@ -702,7 +702,7 @@ export function DetailsForm({
       }}
     >
       <header className={signal.captureHeader}>
-        <Link href="/dashboard" aria-label="Back to Board">
+        <Link href="/dashboard" aria-label="Back to Today">
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
         <h1 className="min-w-0 wrap-anywhere">{title}</h1>

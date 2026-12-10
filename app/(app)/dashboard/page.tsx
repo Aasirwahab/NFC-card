@@ -23,11 +23,13 @@ import { requireRep } from '@/lib/db/server';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
-import { Board } from './board';
+import { todayMode } from '@/lib/rep/today';
+import { DockActions } from '../dock-actions';
+import { Today } from './today';
 import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
 import signal from '../signal.module.css';
 
-export const metadata = { title: 'Board' };
+export const metadata = { title: 'Today' };
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage({ searchParams }: PageProps<'/dashboard'>) {
@@ -87,15 +89,15 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
           <Link href="/settings/card#booking_url">Add a booking link</Link>
         </aside>
       ) : null}
-      <Board
+      <Today
         sessions={sessions}
         events={events}
-        eventId={eventId}
         timezone={timezone}
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
         phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
       />
+      <DockActions mode={todayMode(events, today).mode === 'live' ? 'dock' : 'fab'} />
       {steps ? <FirstRunChecklist steps={steps} /> : null}
 
       <EmailAlertsNotice />

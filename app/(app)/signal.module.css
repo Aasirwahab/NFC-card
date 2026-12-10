@@ -154,8 +154,12 @@
   padding: 0.5rem var(--signal-gutter) 1rem;
 }
 
-.shell:has(.dock > .boardActions) .main {
+.shell:has(.dock .boardActions) .main {
   padding-bottom: var(--signal-dock-fade);
+}
+
+.shell:has(.dock .fab) .main {
+  padding-bottom: 5.5rem;
 }
 
 .main:has(.capture) {
@@ -239,7 +243,7 @@
   background: var(--signal-ground);
 }
 
-.dock:has(> .boardActions)::before {
+.dock:has(.boardActions)::before {
   position: absolute;
   inset-inline: 0;
   bottom: 100%;
@@ -366,12 +370,12 @@
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   padding: 6px 8px 0;
 }
 
-.boardActions + .tabs {
+.dock:has(.boardActions) .tabs {
   border-top: 1px solid var(--signal-hair);
 }
 
@@ -1525,4 +1529,171 @@ details[open] > .portfolioSummary svg {
   border-radius: var(--signal-control-radius);
   font-weight: 600;
   text-decoration: underline;
+}
+
+.pageTitle {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 0.5rem;
+}
+
+.sectionHead h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.queueDot,
+.stripDot,
+.stripDotLive {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+}
+
+.queueDot {
+  background: var(--signal-orange);
+}
+
+.stripDotLive {
+  background: var(--signal-live);
+}
+
+.stripDot {
+  box-shadow: inset 0 0 0 2px var(--signal-muted);
+}
+
+.eventStrip {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0.875rem;
+}
+
+.eventStrip > :nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+
+.eventStrip a {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 2px;
+  color: var(--signal-ink);
+}
+
+.allClear {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0.875rem;
+  font-size: 1.125rem;
+}
+
+.personRows {
+  display: grid;
+  margin: 0;
+  padding: 0 0.875rem;
+  list-style: none;
+}
+
+.personRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 64px;
+  align-items: center;
+  gap: 10px;
+  padding: 0.5rem 0;
+}
+
+.personRow + .personRow {
+  border-top: 1px solid var(--signal-hair);
+}
+
+.personRow .avatar {
+  width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.personCompany {
+  color: var(--signal-muted);
+}
+
+.personMeta {
+  display: grid;
+  justify-items: end;
+  text-align: end;
+}
+
+.seeAll {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  color: var(--signal-ink);
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.fab {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: max(var(--signal-gutter), calc((100% - 42rem) / 2 + var(--signal-gutter)));
+  bottom: calc(100% + 1rem);
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--signal-orange-top), var(--signal-orange-bottom));
+  box-shadow:
+    inset 0 1px 0 var(--signal-orange-edge),
+    var(--signal-halo);
+  color: var(--signal-on-orange);
+}
+
+.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 42rem);
+  max-width: none;
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid var(--signal-hair);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: var(--signal-tile);
+  color: var(--signal-ink);
+}
+
+.sheet::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.sheetActions {
+  display: grid;
+  gap: 10px;
+  padding: 1.25rem var(--signal-gutter) max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+.shell .sheetActions > button {
+  min-height: 56px;
+  border-radius: var(--signal-control-radius);
+  text-transform: uppercase;
 }

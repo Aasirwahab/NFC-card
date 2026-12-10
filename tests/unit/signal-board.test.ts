@@ -5,7 +5,7 @@ import {
   boardBookingStart,
   boardDate,
   boardDateContext,
-  boardHref,
+  peopleHref,
   boardLeadState,
   boardTimestamp,
   leadGroup,
@@ -15,7 +15,7 @@ import {
   relativeTime,
   whatsappHref,
 } from '@/lib/rep/board';
-import { filterLeads } from '@/app/(app)/dashboard/lead-list';
+import { filterLeads } from '@/app/(app)/people/lead-list';
 
 const countSession = {
   first_viewed_at: null,
@@ -46,8 +46,8 @@ describe('Signal board', () => {
   });
 
   it('links to a selected event or the full board', () => {
-    expect(boardHref('event-id')).toBe('/dashboard?event=event-id');
-    expect(boardHref()).toBe('/dashboard?event=all');
+    expect(peopleHref('event-id')).toBe('/people?event=event-id');
+    expect(peopleHref()).toBe('/people');
   });
 
   it('derives lead state from the current revision, the rep edit and booking statuses', () => {

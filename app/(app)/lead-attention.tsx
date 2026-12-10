@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
-import { boardHref } from '@/lib/rep/board';
+import { peopleHref } from '@/lib/rep/board';
 import type { leadAttentionCounts } from '@/lib/rep/events';
 import styles from './signal.module.css';
 
@@ -27,7 +27,7 @@ export function LeadAttention({
   return (
     <Link
       className={`${styles.toFix} ${styles.attention}`}
-      href={`${boardHref(eventId)}#needs-you`}
+      href={`${peopleHref(eventId)}#needs-you`}
     >
       <span className={styles.checkBadge}>{total} to fix</span>
       <span className={styles.attentionReasons}>{breakdown}</span>

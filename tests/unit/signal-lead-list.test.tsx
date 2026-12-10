@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { Board } from '@/app/(app)/dashboard/board';
+import { People } from '@/app/(app)/people/people-board';
 import { LeadAttention } from '@/app/(app)/lead-attention';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 
@@ -53,7 +53,7 @@ function boardMarkup(
     () => {},
   ]);
   return renderToStaticMarkup(
-    <Board
+    <People
       sessions={sessions}
       events={events}
       eventId={eventId}
@@ -215,8 +215,6 @@ it('renders only the five newest of 300 rows before expansion', () => {
 
 it('handles an empty list and a single row without expansion', () => {
   expect(boardMarkup([])).not.toContain('<article');
-  expect(boardMarkup([])).toContain('Today · 0 people met');
-  expect(boardMarkup([])).not.toContain('By hour');
   const html = boardMarkup([incomplete]);
   expect(html.match(/<article/g)).toHaveLength(1);
   expect(html).not.toContain('Show all (');
@@ -273,27 +271,6 @@ it('clamps negative attention counts before displaying the badge and breakdown',
   expect(html).toContain('2 missing conversations');
   expect(html).not.toContain('review note');
   expect(html).not.toContain('safe note');
-});
-
-it('names the chart once and includes the current hour even without leads that hour', () => {
-  const html = boardMarkup([{ ...incomplete, registered_at: '2026-12-08T10:15:00Z' }]);
-  expect(html).toMatch(
-    /<figcaption[^>]*>By hour<span class="sr-only">\. 10:00, 1 met\. Now 12:00<\/span><\/figcaption>/,
-  );
-  expect(html).toMatch(/<svg[^>]*viewBox="0 0 144 40"[^>]*aria-hidden="true"/);
-  expect(html).toMatch(/data-current="true"><circle[^>]*cx="75"[^>]*r="2\.4"/);
-  expect(html).toMatch(/aria-hidden="true"><span[^>]*style="--hour-position:52\.083[^"]+%">Now/);
-});
-
-it.each([
-  ['Etc/GMT+12', '00', 3, '2.083'],
-  ['Pacific/Midway', '01', 9, '6.25'],
-  ['Pacific/Noumea', '23', 141, '97.916'],
-])('positions the clamped Now label for %s at %s:00', (timezone, hour, x, percent) => {
-  const html = boardMarkup([incomplete], undefined, timezone);
-  expect(html).toContain(`Now ${hour}:00</span>`);
-  expect(html).toMatch(new RegExp(`data-current="true"><circle[^>]*cx="${x}"`));
-  expect(html).toContain(`style="--hour-position:${percent}`);
 });
 
 it('falls back to UTC for dates and hours when the stored timezone is invalid', () => {

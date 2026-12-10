@@ -1,0 +1,216 @@
+import Link from 'next/link';
+import { ArrowRight, ChevronRight } from 'lucide-react';
+import { buildLead } from '../lead-card';
+import type { BoardSession, EventSummary } from '@/lib/db/rep';
+import { boardDateContext, boardTimestamp, peopleHref } from '@/lib/rep/board';
+import { todayMode, todaySections } from '@/lib/rep/today';
+import styles from '../signal.module.css';
+
+type Lead = ReturnType<typeof buildLead>;
+
+export function Today({
+  sessions,
+  events,
+  timezone,
+  reviewBeforeLive,
+  phoneOff = false,
+  now,
+}: {
+  sessions: BoardSession[];
+  events: EventSummary[];
+  timezone: string;
+  reviewBeforeLive: boolean;
+  phoneOff?: boolean;
+  now: Date;
+}) {
+  const dateContext = boardDateContext(now, timezone);
+  const zone = dateContext.timezone;
+  const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: zone });
+  const date = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+    .format(now)
+    .replace(',', '');
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short' });
+  const context = {
+    eventNames: new Map(events.map(({ id, name }) => [id, name])),
+    timezone: zone,
+    formatTimestamp: boardTimestamp(dateContext),
+    reviewBeforeLive,
+    phoneOff,
+    now,
+  };
+  const { mode, event } = todayMode(events, dateContext.today);
+  const sections = todaySections(
+    sessions.map((session) => buildLead(session, context)),
+    {
+      mode,
+      eventId: event?.id,
+      now: now.getTime(),
+      isToday: (lead) => localDay.format(lead.registeredAt) === dateContext.today,
+    },
+  );
+  const { replyNow, needsYou, justMet, thisWeek } = sections;
+
+  return (
+    <section className={styles.board} aria-label="Today">
+      <div className={styles.boardHeader}>
+        <h1 className={styles.pageTitle}>Today</h1>
+        <time className={styles.label} dateTime={now.toISOString()}>
+          {date}
+        </time>
+      </div>
+
+      {event ? (
+        <div className={`${styles.tile} ${styles.eventStrip}`}>
+          <span
+            className={mode === 'live' ? styles.stripDotLive : styles.stripDot}
+            aria-hidden="true"
+          />
+          <span className={styles.label}>
+            <bdi>{event.name}</bdi> · {sections.metCount} met
+          </span>
+          {mode === 'live' ? (
+            <Link className={styles.label} href={`/events/${event.id}/results`}>
+              Details <ChevronRight size={16} aria-hidden="true" />
+            </Link>
+          ) : (
+            <span className={styles.label}>Event over</span>
+          )}
+        </div>
+      ) : null}
+
+      {replyNow.length ? (
+        <section id="reply-now" className={styles.leadGroup} aria-labelledby="today-reply-now">
+          <SectionHead
+            id="today-reply-now"
+            title={`Reply now · ${replyNow.length}`}
+            note="Asked for you"
+            alert
+          />
+          {replyNow.map(({ id, card }) => (
+            <div key={id}>{card}</div>
+          ))}
+        </section>
+      ) : null}
+
+      {needsYou.length ? (
+        <section id="needs-you" className={styles.leadGroup} aria-labelledby="today-needs-you">
+          <SectionHead
+            id="today-needs-you"
+            title={`Needs you · ${needsYou.length}`}
+            note="Oldest first"
+          />
+          {needsYou.map(({ id, card }) => (
+            <div key={id}>{card}</div>
+          ))}
+        </section>
+      ) : null}
+
+      {sections.allClear ? (
+        <p className={`${styles.tile} ${styles.allClear}`}>
+          <span className={styles.stripDotLive} aria-hidden="true" />
+          Nobody is waiting on you.
+        </p>
+      ) : null}
+
+      {mode === 'live' && justMet.total ? (
+        <section className={styles.leadGroup} aria-labelledby="today-just-met">
+          <SectionHead
+            id="today-just-met"
+            title={`Just met today · ${
+              justMet.shown.length < justMet.total
+                ? `${justMet.shown.length} of ${justMet.total}`
+                : justMet.total
+            }`}
+            note="Latest first"
+          />
+          <PersonRows leads={justMet.shown} when={(lead) => clock.format(lead.registeredAt)} />
+        </section>
+      ) : null}
+      {mode === 'live' && event && sections.metCount ? (
+        <Link className={styles.seeAll} href={peopleHref(event.id)}>
+          See all {sections.metCount} in People <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      ) : null}
+
+      {mode === 'quiet' && thisWeek.total ? (
+        <section className={styles.leadGroup} aria-labelledby="today-this-week">
+          <SectionHead
+            id="today-this-week"
+            title={`New this week · ${thisWeek.total}`}
+            note="Latest first"
+          />
+          <PersonRows leads={thisWeek.shown} when={(lead) => weekday.format(lead.registeredAt)} />
+          {thisWeek.total > thisWeek.shown.length ? (
+            <Link className={styles.seeAll} href={peopleHref()}>
+              See all {thisWeek.total} in People <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          ) : null}
+        </section>
+      ) : null}
+    </section>
+  );
+}
+
+function SectionHead({
+  id,
+  title,
+  note,
+  alert = false,
+}: {
+  id: string;
+  title: string;
+  note: string;
+  alert?: boolean;
+}) {
+  return (
+    <div className={styles.sectionHead}>
+      <h2 id={id} className={styles.label}>
+        {alert ? <span className={styles.queueDot} aria-hidden="true" /> : null}
+        {title}
+      </h2>
+      <p className={styles.label}>{note}</p>
+    </div>
+  );
+}
+
+function PersonRows({ leads, when }: { leads: Lead[]; when: (lead: Lead) => string }) {
+  return (
+    <ul className={`${styles.tile} ${styles.personRows}`}>
+      {leads.map((lead) => (
+        <li key={lead.id} className={styles.personRow}>
+          <span className={styles.avatar} aria-hidden="true">
+            {lead.initials}
+          </span>
+          <div className="min-w-0">
+            <p className="font-semibold wrap-anywhere">
+              <Link className={styles.openLead} href={`/sessions/${lead.id}/edit`}>
+                <bdi>{lead.name}</bdi>
+              </Link>
+            </p>
+            {lead.company ? (
+              <p className={styles.personCompany}>
+                <bdi>{lead.company}</bdi>
+              </p>
+            ) : null}
+          </div>
+          <div className={styles.personMeta}>
+            <time className={styles.label} dateTime={new Date(lead.registeredAt).toISOString()}>
+              {when(lead)}
+            </time>
+            <p className={styles.label}>{lead.status}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}

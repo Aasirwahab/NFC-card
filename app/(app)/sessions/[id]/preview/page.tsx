@@ -61,7 +61,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   const header = (
     <>
       <header className={signal.captureHeader}>
-        <Link href="/dashboard" aria-label="Back to Board">
+        <Link href="/dashboard" aria-label="Back to Today">
           ←
         </Link>
         <h1 className="min-w-0 wrap-anywhere">{title}</h1>

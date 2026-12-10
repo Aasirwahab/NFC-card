@@ -64,9 +64,8 @@ export function boardBookingStart(bookings: BoardSession['bookings'], now: numbe
   );
 }
 
-export function boardHref(eventId?: string): string {
-  const query = new URLSearchParams({ event: eventId ?? 'all' });
-  return `/dashboard?${query}`;
+export function peopleHref(eventId?: string): string {
+  return eventId ? `/people?${new URLSearchParams({ event: eventId })}` : '/people';
 }
 
 export function boardDate(now: Date, timeZone: string): string {
