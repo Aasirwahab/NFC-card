@@ -2,8 +2,8 @@ import { expect, it } from 'vitest';
 import { parseRepTheme, repThemeCookie } from '@/lib/rep/theme';
 
 it('defaults to Auto when the cookie is absent or invalid', () => {
-  expect(parseRepTheme(undefined)).toBe('auto');
-  expect(parseRepTheme('invalid')).toBe('auto');
+  expect(parseRepTheme(undefined)).toBe('dark');
+  expect(parseRepTheme('invalid')).toBe('dark');
 });
 
 it.each(['light', 'dark', 'auto'] as const)('round-trips the %s preference', (theme) => {
