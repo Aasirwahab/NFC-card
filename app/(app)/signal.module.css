@@ -928,6 +928,7 @@
 .capture {
   display: grid;
   gap: 8px;
+  padding-bottom: var(--save-bar-height, calc(73px + env(safe-area-inset-bottom, 0px)));
 }
 
 :global(body):has(.capture) :global([data-app-chrome]) {
@@ -1481,4 +1482,42 @@ details[open] > .portfolioSummary svg {
 
 .onboardingNumber:has(svg) {
   color: var(--signal-success);
+}
+
+.leadTabs {
+  display: flex;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.leadTabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 14px;
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  white-space: nowrap;
+}
+
+.leadTabs a[aria-current='page'] {
+  background: var(--signal-raised);
+  font-weight: 600;
+}
+
+.bookingWarning {
+  margin-block-end: 10px;
+}
+
+.bookingWarning a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 12px;
+  color: inherit;
+  background: var(--signal-tile);
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  font-weight: 600;
+  text-decoration: underline;
 }

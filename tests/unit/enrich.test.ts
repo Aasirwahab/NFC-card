@@ -7,6 +7,7 @@ import {
   pageNamesCompany,
 } from '@/lib/enrich/domain';
 import { htmlToText } from '@/lib/enrich/html';
+import { qualityGate } from '@/lib/enrich/gate';
 import { pitchPrompt, researchPrompt } from '@/lib/enrich/prompts';
 import { verifyFacts } from '@/lib/enrich/research';
 import type { Brief } from '@/lib/enrich/brief';
@@ -238,6 +239,37 @@ describe('the rep style request', () => {
     eventName: null,
     cta: 'Book 15 minutes',
   };
+
+  it('does not infer plant hire for a shipping company at a plant-hire event', () => {
+    const shipping = {
+      ...base,
+      prospect: { firstName: null, company: 'North Sea Shipping' },
+      niche: 'plant hire',
+      eventName: 'Plant Hire Expo',
+      primaryProblem: 'Customs delays',
+      customProblem: 'Container clearances at the port',
+      problems: [],
+      facts: ['North Sea Shipping operates container ships.'],
+    };
+    const prompt = pitchPrompt(shipping);
+    expect(prompt.prompt).not.toContain('"niche"');
+    expect(prompt.instructions).toContain('Never infer their industry from it.');
+    expect(
+      qualityGate('Customs delays are one I hear often in plant hire.', shipping).failures,
+    ).toContainEqual({
+      check: 'unsupported_claim',
+      detail: 'generalises about an industry instead of discussing their issue',
+    });
+    const areaFailure = 'uses the event area without support from their company or conversation';
+    expect(
+      qualityGate('Customs delays are common in plant hire.', shipping).failures,
+    ).toContainEqual({ check: 'unsupported_claim', detail: areaFailure });
+    expect(
+      qualityGate('Good to meet at Plant Hire Expo.', shipping).failures.some(
+        ({ detail }) => detail === areaFailure,
+      ),
+    ).toBe(false);
+  });
 
   it('is passed as a style request and framed as never a source of facts', () => {
     const withGuidance = pitchPrompt({ ...base, guidance: 'Shorter. Warmer' });

@@ -98,7 +98,7 @@ describe('GET /api/health (T-020)', () => {
     state.orFilter = null;
     await GET();
     expect(state.orFilter).toBe(
-      'last_error.is.null,last_error.not.in.(removal_requested,session_voided,card_released,daily_budget)',
+      'last_error.is.null,last_error.not.in.(removal_requested,session_voided,card_released,daily_budget,no_conversation)',
     );
   });
 

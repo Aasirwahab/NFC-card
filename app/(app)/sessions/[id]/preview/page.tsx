@@ -2,6 +2,10 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ProspectView } from '@/app/c/[code]/prospect-view';
 import { previewForRep, shownPitch } from '@/lib/db/landing';
+import { getEvent, getProfile, getSessionForRep } from '@/lib/db/rep';
+import { boardDateContext, leadTitle } from '@/lib/rep/board';
+import { LeadTabs } from '../lead-tabs';
+import { ConnectCard } from '../connect-card';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import type { Research } from '@/lib/enrich/research';
@@ -32,32 +36,75 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
-  // Read separately from the prospect loader: research never goes near the
-  // prospect's page, only the rep's question about a guessed site does. Scoped by
-  // user_id, so it can start alongside the ownership-checked load.
-  const [resolved, { data: stored }] = await Promise.all([
-    previewForRep(rep.userId, id),
-    serviceClient()
-      .from('sessions')
-      .select('research')
-      .eq('id', id)
-      .eq('user_id', rep.userId)
-      .maybeSingle(),
+  const stored = await getSessionForRep(rep.userId, id);
+  if (!stored || stored.status !== 'active') notFound();
+
+  const [resolved, event, profile, { data: rating }] = await Promise.all([
+    stored.card_id ? previewForRep(rep.userId, id) : null,
+    getEvent(rep.userId, stored.event_id),
+    getProfile(rep.userId),
+    stored.generated_pitch
+      ? serviceClient()
+          .from('pitch_ratings')
+          .select('rating, reason')
+          .eq('session_id', id)
+          .eq('user_id', rep.userId)
+          .eq('pitch', stored.generated_pitch)
+          .maybeSingle()
+      : { data: null },
   ]);
+  const title = leadTitle(
+    stored,
+    event?.name,
+    boardDateContext(new Date(), profile?.timezone ?? 'UTC').timezone,
+  );
+  const header = (
+    <>
+      <header className={signal.captureHeader}>
+        <Link href="/dashboard" aria-label="Back to Board">
+          ←
+        </Link>
+        <h1 className="min-w-0 wrap-anywhere">{title}</h1>
+      </header>
+      <LeadTabs id={id} current="preview" />
+    </>
+  );
+
+  if (!stored.card_id) {
+    const pitch = stored.rep_pitch || stored.generated_pitch || '';
+    return (
+      <div className="pb-4">
+        {header}
+        <ConnectCard id={id} title={title} label="Connect a card to share" />
+        {hasConversation(stored) ? (
+          <>
+            <h2 className="mt-5 text-lg font-semibold">Draft pitch</h2>
+            {pitch ? <p className="mt-2 wrap-anywhere whitespace-pre-wrap">{pitch}</p> : null}
+            <PitchTools
+              sessionId={id}
+              shownPitch={pitch}
+              edited={Boolean(stored.rep_pitch)}
+              safeNoteLive={false}
+              unapprovedSafeNoteRevision={null}
+              canRate={Boolean(stored.generated_pitch)}
+              rating={rating}
+              draft
+            />
+          </>
+        ) : (
+          <p className="mt-2">{CONVERSATION_REQUIRED}</p>
+        )}
+      </div>
+    );
+  }
   if (!resolved) notFound();
 
   const { session } = resolved;
   if (!hasConversation(session)) {
     return (
       <div className="pb-4">
-        <h1 className="text-lg font-semibold">Lead review</h1>
+        {header}
         <p className="mt-2">{CONVERSATION_REQUIRED}</p>
-        <Link
-          className="mt-2 inline-flex min-h-11 items-center underline"
-          href={`/sessions/${id}/edit`}
-        >
-          Edit conversation
-        </Link>
       </div>
     );
   }
@@ -67,17 +114,6 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   const awaitingApproval =
     !session.rep_pitch && heldForReview(resolved.rep.reviewBeforeLive, session);
   const safeNoteLive = resolved.view.state === 'failed' && !awaitingApproval;
-
-  // The rep's judgement of the pitch the model wrote, if they have given one.
-  const { data: rating } = session.generated_pitch
-    ? await serviceClient()
-        .from('pitch_ratings')
-        .select('rating, reason')
-        .eq('session_id', session.id)
-        .eq('user_id', rep.userId)
-        .eq('pitch', session.generated_pitch)
-        .maybeSingle()
-    : { data: null };
 
   const research = (stored?.research ?? null) as Partial<Research> | null;
   const guessedSite =
@@ -91,15 +127,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
 
   return (
     <div className="pb-4">
-      <header className={signal.captureHeader}>
-        <Link href={`/sessions/${session.id}/edit`} aria-label="Back to lead details">
-          ←
-        </Link>
-        <h1>Lead review</h1>
-      </header>
-      {session.prospect_name?.trim() ? (
-        <p className="mt-1 text-xl font-semibold wrap-anywhere">{session.prospect_name}</p>
-      ) : null}
+      {header}
       {session.prospect_company ? (
         <p className="text-ink-2 wrap-anywhere">{session.prospect_company}</p>
       ) : null}

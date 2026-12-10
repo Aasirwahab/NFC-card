@@ -1,11 +1,57 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DetailsForm } from '@/app/(app)/sessions/[id]/edit/details-form';
+import { LeadTabs } from '@/app/(app)/sessions/[id]/lead-tabs';
+import { sameDraft } from '@/lib/capture/draft';
+import { apiSend } from '@/lib/http/client';
 import type { Row } from '@/lib/db/types';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('@/app/(app)/sessions/[id]/lead-tabs', { spy: true });
+vi.mock('@/lib/capture/draft', { spy: true });
+vi.mock('@/lib/http/client', { spy: true });
 
-const session = { id: 'capture-test', event_sequence_number: 1 } as Row<'sessions'>;
+const session: Partial<Row<'sessions'>> = {
+  id: 'capture-test',
+  card_id: null,
+  problems: [],
+  registered_at: '2026-12-10T09:00:00Z',
+  event_sequence_number: 1,
+};
+
+afterEach(() => vi.clearAllMocks());
+
+it('saves a dirty carded lead with a conversation before showing Their page', async () => {
+  vi.mocked(sameDraft).mockReturnValueOnce(false).mockReturnValueOnce(false);
+  vi.mocked(apiSend).mockResolvedValueOnce({});
+  renderToStaticMarkup(
+    <DetailsForm
+      session={
+        { ...session, card_id: 'card', custom_problems: 'Late deliveries' } as Row<'sessions'>
+      }
+      niches={[]}
+      fallbackProblems={[]}
+      eventName={null}
+      cardCode="ABCDEFGH"
+      events={[]}
+      lookupEnabled={false}
+      scanEnabled={false}
+      aiEnabled={false}
+      timeZone="UTC"
+      justRegistered={false}
+    />,
+  );
+  const preview = vi.mocked(LeadTabs).mock.calls[0]?.[0].onPreview;
+  expect(preview?.()).toBe(true);
+  expect(apiSend).toHaveBeenCalledWith(
+    '/api/sessions/capture-test',
+    'PATCH',
+    expect.objectContaining({ custom_problems: 'Late deliveries' }),
+    expect.any(Object),
+  );
+  await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/sessions/capture-test/preview'));
+});
 
 describe('capture scanner', () => {
   it.each([
@@ -14,7 +60,7 @@ describe('capture scanner', () => {
   ])('offers the scan types available when card reading is %s', (scanEnabled, label) => {
     const html = renderToStaticMarkup(
       <DetailsForm
-        session={session}
+        session={session as Row<'sessions'>}
         niches={[]}
         fallbackProblems={[]}
         eventName={null}
@@ -23,10 +69,15 @@ describe('capture scanner', () => {
         lookupEnabled={false}
         scanEnabled={scanEnabled}
         aiEnabled={false}
+        timeZone="UTC"
         justRegistered={false}
       />,
     );
     expect(html).toContain(label);
     expect(html).toContain('capture="environment"');
+    expect(html).toMatch(
+      /Details<\/a>.*Their page<\/a>.*Connect a card.*Their name.*Company.*WhatsApp or phone.*What did they raise\?.*Private · Only you.*Shown to them/,
+    );
+    expect(html).toContain('Met 09:00 · Unsorted');
   });
 });

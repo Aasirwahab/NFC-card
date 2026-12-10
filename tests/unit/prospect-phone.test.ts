@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { normalisePhone, normaliseProspectContact } from '@/lib/domain/prospect-answers';
 import { normaliseCardLead } from '@/lib/domain/card-lead';
 
@@ -6,6 +6,7 @@ describe('normalisePhone', () => {
   it.each([
     ['07700 900123', '+447700900123'],
     ['020 7946 0958', '+442079460958'],
+    ['020\u00a07946\u202f0958', '+442079460958'],
     ['+44 (0)20 7946-0958', '+442079460958'],
     ['00353 1 234 5678', '+35312345678'],
     ['+1 415 555 0123', '+14155550123'],
@@ -16,7 +17,7 @@ describe('normalisePhone', () => {
     expect(normalisePhone(input)).toBe(out);
   });
 
-  it.each(['12345', '1234567890123456', '07700 900 abc', '+44+7700900123', '', '07700\n900123'])(
+  it.each(['12345', '1234567890123456', '07700 900 abc', '+44+7700900123', ''])(
     'rejects %j',
     (input) => {
       expect(normalisePhone(input)).toBeNull();
@@ -25,11 +26,26 @@ describe('normalisePhone', () => {
 
   it('still reads an email first', () => {
     expect(normaliseProspectContact('A@b.co')).toEqual({ email: 'a@b.co', phone: null });
+    expect(normaliseProspectContact('07700\n900123')).toBeNull();
     expect(normaliseProspectContact('020 7946 0958')).toEqual({
       email: null,
       phone: '+442079460958',
     });
   });
+});
+
+it('can build a prospect WhatsApp link without loading Zod', async () => {
+  vi.resetModules();
+  vi.doMock('zod', () => {
+    throw new Error('Zod must stay out of prospect contact links');
+  });
+  try {
+    const { whatsappHref } = await import('@/lib/landing/contact-links');
+    expect(whatsappHref('07700 900123')).toBe('https://wa.me/447700900123');
+  } finally {
+    vi.doUnmock('zod');
+    vi.resetModules();
+  }
 });
 
 describe('card lead phone', () => {

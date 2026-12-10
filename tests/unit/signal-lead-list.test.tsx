@@ -31,6 +31,9 @@ const incomplete: BoardSession = {
   problems: [],
   custom_problems: null,
   has_open_reply: false,
+  last_reply_at: null,
+  last_viewed_at: null,
+  memorable_info: null,
   details_revision: 1,
   pitch_approved_revision: null,
   has_rep_pitch: false,
@@ -62,28 +65,54 @@ function boardMarkup(
   );
 }
 
-it('groups missing conversations, failures, review notes and new replies ahead of opened leads', () => {
+it('puts booked leads and recent activity above Needs you, including earlier events', () => {
   const complete = {
     ...incomplete,
+    cards: { code: 'STRS0001' },
     problems: ['Delivery'],
     details_completed_at: now.toISOString(),
   };
-  const html = boardMarkup([
-    incomplete,
-    { ...complete, id: 'review', enrichment_status: 'completed' },
-    { ...complete, id: 'failed', enrichment_status: 'failed' },
-    { ...complete, id: 'reply', has_open_reply: true, first_viewed_at: now.toISOString() },
-    { ...complete, id: 'waiting', enrichment_status: 'completed', pitch_approved_revision: 1 },
-    {
-      ...complete,
-      id: 'hot',
-      enrichment_status: 'completed',
-      pitch_approved_revision: 1,
-      bookings: [{ status: 'confirmed' }],
-    },
-  ]);
+  const html = boardMarkup(
+    [
+      incomplete,
+      { ...complete, id: 'review', enrichment_status: 'completed' },
+      { ...complete, id: 'failed', enrichment_status: 'failed' },
+      { ...complete, id: 'reply', has_open_reply: true, last_reply_at: '2026-12-08T05:00:00Z' },
+      {
+        ...complete,
+        id: 'viewed',
+        event_id: 'older',
+        last_viewed_at: '2026-12-08T11:00:00Z',
+        prospect_phone: '+447700900123',
+      },
+      { ...complete, id: 'waiting', enrichment_status: 'completed', pitch_approved_revision: 1 },
+      { ...complete, id: 'booked', bookings: [{ status: 'confirmed' }] },
+      { ...complete, id: 'saved', cards: null, enrichment_status: 'failed' },
+    ],
+    undefined,
+    'UTC',
+    true,
+    [
+      {
+        id: 'event',
+        name: 'STRESS Expo 2',
+        event_date: '2026-12-08',
+        location: null,
+        target_cards: null,
+        next_card_sequence: 10,
+      },
+      {
+        id: 'older',
+        name: 'STRESS Expo 1',
+        event_date: '2026-12-07',
+        location: null,
+        target_cards: null,
+        next_card_sequence: 2,
+      },
+    ],
+  );
   expect(html).toMatch(
-    /Needs you.*sessions\/missing\/edit.*sessions\/review\/preview.*sessions\/failed\/preview.*sessions\/reply\/edit.*Waiting on them.*sessions\/waiting\/edit.*Hot.*sessions\/hot\/edit/,
+    /Call now.*sessions\/booked\/edit.*sessions\/viewed\/edit.*tel:\+447700900123.*wa.me\/447700900123.*sessions\/reply\/edit.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/waiting\/edit.*Saved.*sessions\/saved\/edit/,
   );
   expect(html).not.toContain('Lead filters');
 });
@@ -100,7 +129,7 @@ it('renders only the five newest of 300 rows before expansion', () => {
   expect(html.match(/<article/g)).toHaveLength(5);
   expect(html).toMatch(/lead-299.*lead-298.*lead-297.*lead-296.*lead-295/);
   expect(html).toContain('A'.repeat(120));
-  expect(html).toContain('Card 1');
+  expect(html).toContain('Met 12:04 · Unsorted');
   expect(html).toContain('Show all (300)');
   const expanded = boardMarkup(
     Array.from({ length: 6 }, (_, i) => ({ ...incomplete, id: `item-${i}` })),
@@ -118,6 +147,8 @@ it('renders only the five newest of 300 rows before expansion', () => {
 
 it('handles an empty list and a single row without expansion', () => {
   expect(boardMarkup([])).not.toContain('<article');
+  expect(boardMarkup([])).toContain('Today · 0 people met');
+  expect(boardMarkup([])).not.toContain('By hour');
   const html = boardMarkup([incomplete]);
   expect(html.match(/<article/g)).toHaveLength(1);
   expect(html).not.toContain('Show all (');
@@ -191,7 +222,7 @@ it.each([
   ['Pacific/Midway', '01', 9, '6.25'],
   ['Pacific/Noumea', '23', 141, '97.916'],
 ])('positions the clamped Now label for %s at %s:00', (timezone, hour, x, percent) => {
-  const html = boardMarkup([], undefined, timezone);
+  const html = boardMarkup([incomplete], undefined, timezone);
   expect(html).toContain(`Now ${hour}:00</span>`);
   expect(html).toMatch(new RegExp(`data-current="true"><circle[^>]*cx="${x}"`));
   expect(html).toContain(`style="--hour-position:${percent}`);
@@ -206,7 +237,7 @@ it('renders Call first and uses the same validated rep or submitted phone for Wh
     {
       ...incomplete,
       prospect_name: 'Rep Phone',
-      prospect_phone: '+44 20 7946 0958',
+      prospect_phone: '+44\u00a020 7946 0958',
       prospect_submitted_phone: '+1 202 555 0100',
     },
     {
@@ -231,4 +262,29 @@ it('renders Call first and uses the same validated rep or submitted phone for Wh
   );
   expect(html).not.toContain('aria-label="Call Missing Details"');
   expect(html).not.toContain('aria-label="WhatsApp Missing Details"');
+});
+
+it('searches conversation, private note, chosen problems and event across the board', () => {
+  const lead = {
+    ...incomplete,
+    prospect_name: null,
+    problems: ['Container demurrage'],
+    custom_problems: 'Customs delays',
+    memorable_info: 'Renewal next month',
+  };
+  const events = [
+    {
+      id: 'event',
+      name: 'Shipping Expo',
+      location: null,
+      event_date: null,
+      target_cards: null,
+      next_card_sequence: 2,
+    },
+  ];
+  for (const query of ['customs DELAYS', 'renewal', 'demurrage', 'shipping expo']) {
+    expect(boardMarkup([lead], undefined, 'UTC', true, events, query)).toContain(
+      'Container demurrage',
+    );
+  }
 });

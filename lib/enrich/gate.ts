@@ -368,6 +368,13 @@ export function echoesVerbatim(
 
 export function qualityGate(body: string, brief: Brief): GateResult {
   const failures: GateFailure[] = [];
+  if (/\bI (?:often hear|hear [^.!?]{0,35}often) (?:in|among|across)\b/i.test(body)) {
+    failures.push({
+      check: 'unsupported_claim',
+      detail: 'generalises about an industry instead of discussing their issue',
+    });
+  }
+
   const fail = (check: GateCheck, detail: string) => failures.push({ check, detail });
 
   const trimmed = body.trim();
@@ -375,6 +382,36 @@ export function qualityGate(body: string, brief: Brief): GateResult {
 
   if (!trimmed) {
     return { pass: false, failures: [{ check: 'empty', detail: 'the pitch is empty' }], words: 0 };
+  }
+
+  const areas =
+    brief.niche
+      ?.split('|')
+      .map(normWords)
+      .filter((area) => area.length > 0) ?? [];
+  if (areas.length) {
+    const evidence = ` ${normWords(
+      [brief.prospect.company, brief.customProblem, ...brief.problems, ...brief.facts]
+        .filter(Boolean)
+        .join(' '),
+    ).join(' ')} `;
+    let copy = ` ${normWords(trimmed).join(' ')} `;
+    // Names of the meeting and the rep's stated services do not identify the prospect's sector.
+    for (const label of [brief.eventName, brief.business.tagline, ...brief.business.services]) {
+      const phrase = label ? normWords(label).join(' ') : '';
+      if (phrase) copy = copy.replaceAll(` ${phrase} `, ' ');
+    }
+    if (
+      areas.some((area) => {
+        const name = ` ${area.join(' ')} `;
+        return copy.includes(name) && !evidence.includes(name);
+      })
+    ) {
+      fail(
+        'unsupported_claim',
+        'uses the event area without support from their company or conversation',
+      );
+    }
   }
 
   // What the prospect reads: the page's greeting, then this body.

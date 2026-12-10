@@ -43,6 +43,8 @@ export const POST = withRep(async (rep, request, context: Context) => {
     p_seen_status: parsed.data.seenStatus ?? null,
   });
   if (error) {
+    if (error.message === 'card_required')
+      return fail('card_required', 409, { message: 'Connect a card to share.' });
     if ((error.message ?? '').includes('pitch_changed')) return fail('pitch_changed', 409);
     if ((error.message ?? '').includes('session_not_found')) return fail('session_not_found', 404);
     throw new Error(`approve_pitch failed: ${error.message}`);

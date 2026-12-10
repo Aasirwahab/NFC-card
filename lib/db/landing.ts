@@ -628,10 +628,10 @@ export async function previewForRep(
       .eq('status', 'active')
       // A prospect who asked for removal is hidden from the rep until restored.
       .is('erasure_requested_at', null)
-      .maybeSingle<ProspectSession & { card_id: string }>(),
+      .maybeSingle<ProspectSession & { card_id: string | null }>(),
   );
 
-  if (!session) return null;
+  if (!session?.card_id) return null;
 
   const card = readOne(
     'preview card read',

@@ -118,7 +118,7 @@ describe('Signal board', () => {
   it('groups by next action, with unfinished drafts separate until live', () => {
     expect(leadGroup(lead, false)).toBe('waiting');
     expect(leadGroup({ ...lead, viewed: true }, false)).toBe('hot');
-    expect(leadGroup({ ...lead, booked: true }, false)).toBe('hot');
+    expect(leadGroup({ ...lead, booked: true }, false)).toBe('call-now');
     expect(leadGroup({ ...lead, viewed: true }, true)).toBe('needs-you');
     expect(leadGroup({ ...lead, enrichment: 'processing', held: true }, false)).toBeNull();
   });

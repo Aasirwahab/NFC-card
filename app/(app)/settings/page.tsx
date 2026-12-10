@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { requireRep } from '@/lib/db/server';
+import { parseBookingUrl } from '@/lib/booking/link';
 import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { CardPreview } from './card-preview';
@@ -47,6 +48,11 @@ export default async function SettingsPage() {
           </span>
         ) : null}
       </header>
+      {!parseBookingUrl(profile?.booking_url) ? (
+        <aside className={styles.bookingWarning}>
+          <Link href="/settings/card#booking_url">Add a booking link</Link>
+        </aside>
+      ) : null}
       <Appearance />
       <div className={styles.setupTiles}>
         <SetupTile href="/settings/portfolio" title="01 Portfolio">

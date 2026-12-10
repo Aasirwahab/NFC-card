@@ -546,6 +546,6 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v7');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v8');
   });
 });

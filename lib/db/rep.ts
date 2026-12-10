@@ -101,7 +101,7 @@ export type SessionListItem = Pick<
   | 'prospect_submitted_email'
   | 'prospect_submitted_phone'
 > & {
-  /** The card this lead belongs to: its printed code is the handle for the lead. */
+  /** The linked card, when this lead has one. */
   cards: { code: string } | null;
 };
 
@@ -116,12 +116,15 @@ export type BoardSession = SessionListItem &
     | 'prospect_phone'
     | 'problems'
     | 'custom_problems'
+    | 'memorable_info'
+    | 'last_viewed_at'
     | 'details_revision'
     | 'pitch_approved_revision'
   > & {
     has_rep_pitch: boolean;
     has_open_reply: boolean;
-    bookings: Pick<Row<'bookings'>, 'status'>[];
+    last_reply_at: string | null;
+    bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'created_at'>>)[];
   };
 
 export type SessionFilter = {
@@ -171,15 +174,15 @@ export async function listSessions(
   };
 
   if (filter.board) {
-    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'has_open_reply'> & {
+    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'has_open_reply' | 'last_reply_at'> & {
       rep_pitch: string | null;
-      prospect_requests: { status: string }[];
+      prospect_requests: { status: string; created_at: string }[];
     };
     const readPage = async (after?: string) => {
       let query = sessionsQuery(
-        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, details_revision, pitch_approved_revision, rep_pitch, bookings(status), prospect_requests(status)`,
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, last_viewed_at, details_revision, pitch_approved_revision, rep_pitch, bookings(status, created_at), prospect_requests(status, created_at)`,
       )
-        .eq('prospect_requests.status', 'open')
+        .order('created_at', { referencedTable: 'prospect_requests', ascending: false })
         .order('id')
         .limit(SESSION_PAGE_SIZE);
       if (after) query = query.gt('id', after);
@@ -187,11 +190,15 @@ export async function listSessions(
     };
 
     const rows = await readSessionPages(readPage);
-    return rows.map(({ rep_pitch, prospect_requests, ...row }) => ({
-      ...row,
-      has_rep_pitch: Boolean(rep_pitch?.trim()),
-      has_open_reply: prospect_requests.length > 0,
-    }));
+    return rows.map(({ rep_pitch, prospect_requests, ...row }) => {
+      const openReply = prospect_requests.find(({ status }) => status === 'open');
+      return {
+        ...row,
+        has_rep_pitch: Boolean(rep_pitch?.trim()),
+        has_open_reply: Boolean(openReply),
+        last_reply_at: openReply?.created_at ?? null,
+      };
+    });
   }
 
   const query = sessionsQuery(SESSION_LIST_COLUMNS).order('registered_at', { ascending: false });
@@ -204,7 +211,7 @@ export async function listEventCountSessions(userId: string, eventId?: string) {
     let query = db
       .from('sessions')
       .select(
-        'id, event_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
+        'id, event_id, card_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
       )
       .eq('user_id', userId)
       .eq('status', 'active')
@@ -253,13 +260,13 @@ export async function liveRepSession(
   sessionId: string,
 ): Promise<Pick<
   Row<'sessions'>,
-  'id' | 'details_completed_at' | 'problems' | 'custom_problems'
+  'id' | 'card_id' | 'details_completed_at' | 'problems' | 'custom_problems'
 > | null> {
   return readOne(
     'live session read',
     await serviceClient()
       .from('sessions')
-      .select('id, details_completed_at, problems, custom_problems')
+      .select('id, card_id, details_completed_at, problems, custom_problems')
       .eq('id', sessionId)
       .eq('user_id', userId)
       .eq('status', 'active')

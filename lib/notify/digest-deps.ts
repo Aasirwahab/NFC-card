@@ -34,6 +34,7 @@ export function productionEventDigestDeps(): EventDigestDeps {
           .eq('user_id', userId)
           .eq('status', 'active')
           .is('erasure_requested_at', null)
+          .not('card_id', 'is', null)
           .order('event_sequence_number', { ascending: true }),
       );
 

@@ -68,6 +68,9 @@ const PITCH_RULES = [
   '- You may use up to two of the public facts about their company, only as stated.',
   '  Never say how you know them — no "I looked at your website", no "I noticed".',
   '- Never mention competitors or other companies.',
+  '- A meeting or event name is only where you met. Never infer their industry from it.',
+  '  Name their industry only if their company facts or their words establish it.',
+  '  Discuss their own issue and skip industry generalisations such as "I hear that often in".',
   '- Claim only what the business actually offers, as described. Never state a price,',
   '  a percentage or a credential that is not given in the brief.',
   '- Never mention AI, never use placeholders or brackets, and no stock openers such',
@@ -119,7 +122,7 @@ const NO_PROBLEM_RULES = [
  * Recorded with every pitch, so rep ratings (§14.5) can be grouped by prompt as
  * well as by model. Bump it whenever PITCH_RULES or the prompt layout changes.
  */
-export const PITCH_PROMPT_VERSION = 'pitch-v7';
+export const PITCH_PROMPT_VERSION = 'pitch-v8';
 
 /**
  * @param failures  on the stricter second attempt (§14.2), what the first
@@ -155,7 +158,6 @@ export function pitchPrompt(brief: Brief, failures: GateFailure[] = []): Prompt 
           problem_they_raised: brief.primaryProblem,
           other_problems: brief.problems,
           in_their_words: brief.customProblem,
-          niche: brief.niche,
           public_facts_about_their_company: brief.facts,
           salesperson: brief.rep,
           salesperson_voice: {

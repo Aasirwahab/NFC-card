@@ -239,7 +239,11 @@ describe('the happy path', () => {
   it('does not call the model for a legacy queued job without a conversation', async () => {
     const pitchModel = scriptedPitchModel(['mock']);
     const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
-    const { sessionId, jobId } = await prospect({ problems: [], custom_problems: null });
+    const { sessionId, jobId } = await prospect({});
+    await db.query(
+      "update public.sessions set problems = '{}', custom_problems = null where id = $1",
+      [sessionId],
+    );
     await drain(runner(web), 5);
     expect((await job(jobId)).status).toBe('dead');
     expect((await session(sessionId)).generated_pitch).toBeNull();
@@ -606,7 +610,7 @@ describe('an edit mid-run (the stale-edit race from Phase 3)', () => {
       const job = await claimed(worker, types);
       if (job) {
         await db.query(
-          `select public.save_session_details($1, $2, '{"prospect_name":"Anna"}', false)`,
+          `select public.save_session_details($1, $2, '{"prospect_name":"Anna","problems":["Idle machine tracking"]}', false)`,
           [sessionId, userId],
         );
       }

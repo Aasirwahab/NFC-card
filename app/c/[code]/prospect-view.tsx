@@ -4,7 +4,12 @@ import { ChevronRight } from 'lucide-react';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
-import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
+import {
+  bookLabel,
+  choosePrimaryCta,
+  directReplyAction,
+  offerBookAfterSave,
+} from '@/lib/landing/cta';
 import { contactLinks } from '@/lib/landing/contact-links';
 import { formatEventDate, greetingName } from '@/lib/landing/meta';
 import { openingLine } from '@/lib/chat/assistant';
@@ -97,6 +102,7 @@ export function ProspectView({
 
   const first = firstName(rep.fullName);
   const tagline = business?.tagline?.trim() || null;
+  const directReply = bookingLink ? null : directReplyAction(rep, first);
   const primaryCta = choosePrimaryCta({
     hasBooking: Boolean(bookingLink),
     canReply: !preview && resolved.repliesOpen,
@@ -107,6 +113,7 @@ export function ProspectView({
     (link) => link.kind === 'call' || link.kind === 'email',
   );
   const hasMore =
+    Boolean(directReply) ||
     primaryCta !== 'save' ||
     Boolean(linkedin) ||
     directContact.length > 0 ||
@@ -128,9 +135,16 @@ export function ProspectView({
           </p>
           <div className={styles.cta}>
             <StickyAction enabled={!preview}>
-              <SaveContact code={code} repName={first} primary />
+              {directReply ? (
+                <a className={styles.primaryAction} href={directReply.href}>
+                  {directReply.label}
+                </a>
+              ) : (
+                <SaveContact code={code} repName={first} primary />
+              )}
             </StickyAction>
             <div className={styles.quietActions}>
+              {directReply ? <SaveContact code={code} repName={first} preview={preview} /> : null}
               {linkedin ? (
                 <LinkedInConnect code={code} href={linkedin} repName={first} preview={preview} />
               ) : null}
@@ -230,6 +244,12 @@ export function ProspectView({
               first={first}
               booked={resolved.booked}
             />
+          ) : directReply ? (
+            <StickyAction enabled={!preview}>
+              <a className={styles.primaryAction} href={directReply.href}>
+                {directReply.label}
+              </a>
+            </StickyAction>
           ) : primaryCta === 'reply' ? (
             // No calendar: the rep replying personally is the one action, docked in thumb reach.
             <StickyAction>
@@ -240,14 +260,14 @@ export function ProspectView({
               <SaveContact code={code} repName={first} primary />
             </StickyAction>
           )}
-          {primaryCta === 'book' && !preview && resolved.repliesOpen ? (
+          {(primaryCta === 'book' || directReply) && !preview && resolved.repliesOpen ? (
             <ReplyAction first={first} quiet />
           ) : null}
           {hasMore ? (
             <details className={styles.moreWays}>
               <summary>More ways to connect</summary>
               <div className={styles.quietActions}>
-                {primaryCta !== 'save' ? (
+                {primaryCta !== 'save' || directReply ? (
                   <SaveContact
                     code={code}
                     repName={first}

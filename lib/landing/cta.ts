@@ -1,13 +1,17 @@
+import { emailHref, whatsappHref } from './contact-links';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 
-/**
- * What the prospect page leads with. PURE and dependency-light: the prospect page's
- * browser bundle imports it, and the page has a two-second budget.
- *
- * One dominant action. A calendar, when the rep has one, beats everything; with none,
- * saving the rep's contact is the action. LinkedIn, sharing details and email are
- * secondary and never compete with it.
- */
+/** Direct contact takes priority when the rep has no booking link. */
+export function directReplyAction(
+  rep: { phone?: string | null; contactEmail?: string | null },
+  first: string,
+) {
+  const phone = whatsappHref(rep.phone);
+  if (phone) return { href: phone, label: 'Reply on WhatsApp' };
+  const email = emailHref(rep.contactEmail);
+  return email ? { href: email, label: `Email ${first}` } : null;
+}
+
 export type PrimaryCta = 'book' | 'reply' | 'save';
 
 /**

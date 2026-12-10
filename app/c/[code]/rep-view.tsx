@@ -7,6 +7,12 @@ import { Wordmark } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
 import { apiSend } from '@/lib/http/client';
+import {
+  clearCardConnection,
+  connectLeadCard,
+  pendingCardConnection,
+  type CardConnectionIntent,
+} from '@/lib/capture/connect-card';
 import type { Resolved } from '@/lib/db/landing';
 
 /**
@@ -193,6 +199,8 @@ function RegisterCard({ code, registeredBy }: { code: string; registeredBy: stri
   // One id per visit: a retry after a timeout must land on the same session, not
   // ask the server to claim the card a second time.
   const sessionId = useRef(crypto.randomUUID());
+  const [connection, setConnection] = useState<CardConnectionIntent | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const register = useCallback(async () => {
@@ -216,10 +224,61 @@ function RegisterCard({ code, registeredBy }: { code: string; registeredBy: stri
   // Tapping an unused card IS registering it: no form between the tap and the
   // handover. The ref stops React's dev double-mount from registering twice.
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void register();
+    let active = true;
+    queueMicrotask(() => {
+      if (!active || started.current) return;
+      started.current = true;
+      const intent = pendingCardConnection();
+      if (intent) setConnection(intent);
+      else void register();
+    });
+    return () => {
+      active = false;
+    };
   }, [register]);
+
+  if (connection) {
+    return (
+      <div className="flex flex-col gap-3">
+        <h1 className="text-xl font-semibold wrap-anywhere">
+          Connect card {code} to <bdi>{connection.title}</bdi>?
+        </h1>
+        <Button
+          disabled={connecting}
+          onClick={async () => {
+            setConnecting(true);
+            setError(null);
+            try {
+              await connectLeadCard(connection.id, code);
+              router.replace(`/sessions/${connection.id}/edit`);
+            } catch (caught) {
+              setError(caught instanceof Error ? caught.message : 'Could not connect the card.');
+            } finally {
+              setConnecting(false);
+            }
+          }}
+        >
+          {connecting ? 'Connecting…' : 'Connect to lead'}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={connecting}
+          onClick={() => {
+            clearCardConnection(connection.id);
+            setConnection(null);
+            void register();
+          }}
+        >
+          Register as a new lead
+        </Button>
+        {error ? (
+          <p className="text-crit" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div>

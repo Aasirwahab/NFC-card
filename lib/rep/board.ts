@@ -1,7 +1,7 @@
 import type { BoardSession } from '@/lib/db/rep';
 import { hasConversation } from '@/lib/domain/pitch';
 import { heldForReview } from '@/lib/domain/render-state';
-import { phoneHref } from '@/lib/landing/contact-links';
+export { whatsappHref } from '@/lib/landing/contact-links';
 
 export type LeadState = {
   viewed: boolean;
@@ -75,16 +75,24 @@ export function needsAttention(lead: LeadState): boolean {
 }
 
 export const leadGroups = [
+  { key: 'call-now', label: 'Call now' },
   { key: 'needs-you', label: 'Needs you' },
   { key: 'waiting', label: 'Waiting on them' },
   { key: 'hot', label: 'Hot' },
+  { key: 'saved', label: 'Saved' },
 ] as const;
 
 export type LeadGroup = (typeof leadGroups)[number]['key'];
 
-export function leadGroup(lead: LeadState, hasReply: boolean): LeadGroup | null {
+export function leadGroup(
+  lead: LeadState,
+  hasReply: boolean,
+  { cardFree = false, recentActivity = false } = {},
+): LeadGroup | null {
+  if (cardFree) return lead.complete ? 'saved' : 'needs-you';
+  if (recentActivity || lead.booked) return 'call-now';
   if (hasReply || needsAttention(lead)) return 'needs-you';
-  if (lead.viewed || lead.booked) return 'hot';
+  if (lead.viewed) return 'hot';
   if (
     !lead.held &&
     (lead.edited || lead.enrichment === 'completed' || lead.enrichment === 'failed')
@@ -93,8 +101,9 @@ export function leadGroup(lead: LeadState, hasReply: boolean): LeadGroup | null 
   return null;
 }
 
-export function leadStatus(lead: LeadState): string {
+export function leadStatus(lead: LeadState, cardFree = false): string {
   if (!lead.complete) return 'Needs conversation';
+  if (cardFree) return 'Saved';
   if (lead.booked) return 'Booked';
   if (lead.held && needsAttention(lead)) return 'Review note';
   if (!lead.edited && lead.enrichment === 'failed') return 'Safe note';
@@ -102,11 +111,6 @@ export function leadStatus(lead: LeadState): string {
   if (!lead.held && (lead.edited || lead.enrichment === 'completed')) return 'Page live';
   if (lead.enrichment === 'processing' || lead.enrichment === 'queued') return 'Writing note';
   return 'Met';
-}
-
-export function whatsappHref(phone: string | null | undefined): string | null {
-  const tel = phoneHref(phone);
-  return tel ? `https://wa.me/${tel.replace(/\D/g, '')}` : null;
 }
 
 export function relativeTime(iso: string, now: Date): string {
@@ -149,4 +153,36 @@ export function nearestBoardEvent<T extends { name: string; event_date: string |
       return event.name !== 'Unsorted' && Number.isFinite(offset) ? [{ event, offset }] : [];
     })
     .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
+}
+
+export function leadTitle(
+  session: Pick<BoardSession, 'prospect_name' | 'problems' | 'registered_at'>,
+  event: string | null | undefined,
+  timeZone: string,
+): string {
+  const name = session.prospect_name?.trim();
+  const problem = session.problems.find((value) => value.trim())?.trim();
+  if (name) return name;
+  if (problem) return problem;
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
+  return `Met ${time.format(new Date(session.registered_at))} · ${event || 'Unsorted'}`;
+}
+
+export function boardActivity(session: BoardSession, now: Date) {
+  const date = (value?: string | null) => Date.parse(value ?? '') || 0;
+  const lastContact = Math.max(
+    date(session.last_viewed_at),
+    date(session.first_viewed_at),
+    date(session.last_reply_at),
+  );
+  const lastBooking = Math.max(
+    0,
+    ...session.bookings
+      .filter(({ status }) => status === 'confirmed' || status === 'rescheduled')
+      .map(({ created_at }) => date(created_at)),
+  );
+  return {
+    recent: lastContact >= now.getTime() - 86_400_000 && lastContact <= now.getTime(),
+    timestamp: Math.max(lastContact, lastBooking),
+  };
 }

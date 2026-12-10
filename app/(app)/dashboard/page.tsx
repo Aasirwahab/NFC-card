@@ -9,7 +9,6 @@ import { listProspectRequests } from '@/lib/db/requests';
 import { listProspectRemovals } from '@/lib/db/removals';
 import { z } from 'zod';
 import Link from 'next/link';
-import styles from '@/app/ui-slice.module.css';
 import { EmailAlertsNotice } from '@/components/email-alerts-notice';
 import { FirstRunChecklist } from '@/components/first-run-checklist';
 import { FollowupCard } from '@/components/followup-card';
@@ -25,6 +24,7 @@ import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
 import { Board } from './board';
+import signal from '../signal.module.css';
 
 export const metadata = { title: 'Board' };
 export const dynamic = 'force-dynamic';
@@ -81,6 +81,11 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
 
   return (
     <div>
+      {!hasBooking ? (
+        <aside className={signal.bookingWarning}>
+          <Link href="/settings/card#booking_url">Add a booking link</Link>
+        </aside>
+      ) : null}
       <Board
         sessions={sessions}
         events={events}
@@ -169,14 +174,6 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
             ))}
           </ul>
         </section>
-      ) : null}
-
-      {!firstRun && !hasBooking ? (
-        <aside className={styles.bookingWarning}>
-          <Link href="/settings/card#booking_url">
-            Add a booking link before you hand out cards
-          </Link>
-        </aside>
       ) : null}
 
       {followups.length > 0 ? (

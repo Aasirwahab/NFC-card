@@ -1,20 +1,20 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
-import { emailHref, phoneHref } from '@/lib/landing/contact-links';
+import { ChevronDown } from 'lucide-react';
+import { LeadContactActions } from '../lead-contact-actions';
 import { LeadList } from './lead-list';
 import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
+  boardActivity,
   boardDateContext,
   boardHref,
   boardLeadState,
   leadGroup,
   leadStatus,
+  leadTitle,
   nearestBoardEvent,
-  needsAttention,
   relativeTime,
-  whatsappHref,
   type LeadState,
 } from '@/lib/rep/board';
 import { eventPhase } from '@/lib/rep/events';
@@ -114,21 +114,32 @@ export function Board({
         </time>
       </div>
 
-      <section className={`${styles.tile} ${styles.hero}`} aria-labelledby="people-met">
-        <h2 id="people-met" className={styles.label}>
-          01 Today · People met
-        </h2>
-        {eventLive ? <span className={styles.liveDot} role="img" aria-label="Event live" /> : null}
-        <div className={styles.heroCount}>
-          <p
-            className={styles.number}
-            style={{ '--count-digits': String(metToday).length } as CSSProperties}
-          >
-            {metToday}
-          </p>
-        </div>
-        <HourlyDots hourly={hourly} currentHour={currentHour} />
-      </section>
+      {metToday === 0 ? (
+        <p className={`${styles.tile} ${styles.label} relative flex items-center justify-between`}>
+          Today · 0 people met
+          {eventLive ? (
+            <span className={styles.liveDot} role="img" aria-label="Event live" />
+          ) : null}
+        </p>
+      ) : (
+        <section className={`${styles.tile} ${styles.hero}`} aria-labelledby="people-met">
+          <h2 id="people-met" className={styles.label}>
+            01 Today · People met
+          </h2>
+          {eventLive ? (
+            <span className={styles.liveDot} role="img" aria-label="Event live" />
+          ) : null}
+          <div className={styles.heroCount}>
+            <p
+              className={styles.number}
+              style={{ '--count-digits': String(metToday).length } as CSSProperties}
+            >
+              {metToday}
+            </p>
+          </div>
+          <HourlyDots hourly={hourly} currentHour={currentHour} />
+        </section>
+      )}
 
       <LeadList
         key={eventId ?? 'all'}
@@ -136,23 +147,30 @@ export function Board({
         earlierEvents={earlierEvents}
         leads={leads.map((session) => {
           const state = boardLeadState(session, reviewBeforeLive);
-          const name =
-            session.prospect_name?.trim() ||
-            `Card ${session.cards ? printedCode(session.cards.code) : session.event_sequence_number}`;
+          const event = eventNames.get(session.event_id);
+          const name = leadTitle(session, event, dateContext.timezone);
+          const activity = boardActivity(session, now);
           return {
             id: session.id,
             eventId: session.event_id,
-            group: leadGroup(state, session.has_open_reply),
-            searchText: [name, session.prospect_company].join(' '),
-            card: (
-              <LeadCard
-                session={session}
-                name={name}
-                state={state}
-                now={now}
-                event={eventNames.get(session.event_id)}
-              />
-            ),
+            group: leadGroup(state, session.has_open_reply, {
+              cardFree: !session.cards,
+              recentActivity: activity.recent,
+            }),
+            booked: state.booked,
+            activity: activity.timestamp,
+            searchText: [
+              name,
+              session.prospect_company,
+              session.custom_problems,
+              session.memorable_info,
+              ...session.problems,
+              event,
+              session.cards && printedCode(session.cards.code),
+            ]
+              .filter(Boolean)
+              .join(' '),
+            card: <LeadCard session={session} name={name} state={state} now={now} event={event} />,
           };
         })}
       />
@@ -229,15 +247,9 @@ function LeadCard({
       })
       .join('')
       .toLocaleUpperCase() || '–';
-  const repCall = phoneHref(session.prospect_phone);
-  const call = repCall ?? phoneHref(session.prospect_submitted_phone);
-  const whatsapp = whatsappHref(
-    repCall ? session.prospect_phone : session.prospect_submitted_phone,
-  );
-  const email = emailHref(session.prospect_email) ?? emailHref(session.prospect_submitted_email);
-  const status = session.has_open_reply ? 'New reply' : leadStatus(state);
-  const review = !session.has_open_reply && state.complete && needsAttention(state);
-  const open = `/sessions/${session.id}/${review ? 'preview' : 'edit'}`;
+  const status =
+    !state.booked && session.has_open_reply ? 'New reply' : leadStatus(state, !session.cards);
+  const open = `/sessions/${session.id}/edit`;
 
   return (
     <article className={`${styles.tile} ${styles.lead}`}>
@@ -272,25 +284,13 @@ function LeadCard({
           ))}
         </ul>
       ) : null}
-      {whatsapp || call || email ? (
-        <div className={styles.leadActions}>
-          {call ? (
-            <a className={styles.call} href={call} aria-label={`Call ${name}`}>
-              <Phone size={16} aria-hidden="true" /> Call
-            </a>
-          ) : null}
-          {whatsapp ? (
-            <a href={whatsapp} aria-label={`WhatsApp ${name}`}>
-              <MessageCircle size={16} aria-hidden="true" /> WhatsApp
-            </a>
-          ) : null}
-          {email ? (
-            <a href={email} aria-label={`Email ${name}`}>
-              <Mail size={16} aria-hidden="true" /> Email
-            </a>
-          ) : null}
-        </div>
-      ) : null}
+      <LeadContactActions
+        name={name}
+        phone={session.prospect_phone}
+        email={session.prospect_email}
+        submittedPhone={session.prospect_submitted_phone}
+        submittedEmail={session.prospect_submitted_email}
+      />
     </article>
   );
 }

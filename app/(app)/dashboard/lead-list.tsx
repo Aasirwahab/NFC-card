@@ -10,6 +10,8 @@ type Lead = {
   eventId: string;
   group: LeadGroup | null;
   searchText: string;
+  booked?: boolean;
+  activity?: number;
   card: ReactNode;
 };
 
@@ -102,7 +104,13 @@ export function LeadList({
   const [search, setSearch] = useState('');
   const searching = search.trim() !== '';
   const archive = new Map(earlierEvents.map(({ id }) => [id, [] as Lead[]]));
-  const groups = { 'needs-you': [] as Lead[], waiting: [] as Lead[], hot: [] as Lead[] };
+  const groups: Record<LeadGroup, Lead[]> = {
+    'call-now': [],
+    'needs-you': [],
+    waiting: [],
+    hot: [],
+    saved: [],
+  };
   const writing: Lead[] = [];
   let scopedCount = 0;
 
@@ -110,10 +118,17 @@ export function LeadList({
     if (eventId && lead.eventId !== eventId) continue;
     scopedCount++;
     const earlier = archive.get(lead.eventId);
-    if (earlier) earlier.push(lead);
+    if (lead.group === 'call-now') groups[lead.group].push(lead);
+    else if (earlier) earlier.push(lead);
     else if (lead.group) groups[lead.group].push(lead);
     else writing.push(lead);
   }
+
+  groups['call-now'].sort(
+    (a, b) =>
+      Number(Boolean(b.booked)) - Number(Boolean(a.booked)) ||
+      (b.activity ?? 0) - (a.activity ?? 0),
+  );
 
   const matches = searching ? filterLeads(leads, search) : [];
   const archives = earlierEvents.flatMap(({ id, name }) => {
@@ -131,8 +146,8 @@ export function LeadList({
           type="search"
           enterKeyHint="search"
           className={styles.leadSearch}
-          aria-label="Search all leads by name or company"
-          placeholder="Search name or company"
+          aria-label="Search people, companies or what you talked about"
+          placeholder="Search people or notes"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />

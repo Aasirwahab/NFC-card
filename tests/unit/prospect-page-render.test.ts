@@ -8,6 +8,7 @@ vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => false }));
 
 import { ProspectView } from '@/app/c/[code]/prospect-view';
 import { OwnerCard } from '@/app/c/[code]/owner-card';
+import styles from '@/app/ui-slice.module.css';
 import type { Resolved } from '@/lib/db/landing';
 
 /**
@@ -269,6 +270,20 @@ describe('the held page', () => {
     expect(page).not.toContain('Share your details');
     expect(page).not.toContain('Here is one idea');
   });
+
+  it('keeps a quiet Save Contact action when direct reply takes the primary spot', () => {
+    const held = html(
+      createElement(ProspectView, {
+        resolved: prospect(
+          { held: true, view: { state: 'held' } as never },
+          { bookingUrl: null, phone: '+447700900123' },
+        ),
+      }),
+    );
+    expect(held).toContain('href="https://wa.me/447700900123"');
+    const quietActions = held.split(`class="${styles.quietActions}"`)[1]?.split('</div>')[0];
+    expect(quietActions).toContain('Save Sam’s contact');
+  });
 });
 
 describe('the portfolio', () => {
@@ -379,4 +394,24 @@ it('shows a natural, private fallback when the conversation is the only lead det
   expect(html).toContain('Nice to meet you');
   expect(html).toContain('pick up our conversation');
   expect(html).not.toMatch(/Hi ,|undefined|Exact free-text phrase|companyLine/);
+});
+
+it('offers WhatsApp first, or direct email as the primary fallback without booking', () => {
+  const whatsapp = html(
+    createElement(ProspectView, {
+      resolved: prospect(
+        {},
+        { bookingUrl: null, phone: '07700 900123', contactEmail: 'sam@buildrite.co.uk' },
+      ),
+    }),
+  );
+  expect(whatsapp).toMatch(/href="https:\/\/wa.me\/447700900123">Reply on WhatsApp<\/a>/);
+  expect(whatsapp).not.toContain('Book a 15-min call');
+  const email = html(
+    createElement(ProspectView, {
+      resolved: prospect({}, { bookingUrl: null, contactEmail: 'sam@buildrite.co.uk' }),
+    }),
+  );
+  expect(email).toMatch(/href="mailto:sam@buildrite.co.uk">Email Sam<\/a>/);
+  expect(email).not.toContain('Reply on WhatsApp');
 });

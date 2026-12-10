@@ -4,6 +4,7 @@ import { fail, json, readJson, withRep } from '@/lib/api';
 import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
+import { liveRepSession } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
 import {
   failedOnlyOnLinks,
@@ -68,17 +69,22 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     });
   }
 
-  if (!hasConversation(details)) {
-    return fail('invalid_request', 400, {
-      issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
-    });
+  // A malformed id must not spend the budget.
+  if (!isUuid(id)) return fail('invalid_request', 400);
+
+  const conversational = hasConversation(details);
+  if (!conversational) {
+    const live = await liveRepSession(rep.userId, id);
+    if (!live) return fail('session_not_found', 404);
+    if (live.card_id !== null) {
+      return fail('invalid_request', 400, {
+        issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
+      });
+    }
   }
 
-  // A malformed id must not spend the budget.
-  if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
-
   let enqueue = false;
-  if (!enrichmentDisabled()) {
+  if (conversational && !enrichmentDisabled()) {
     // A session pending removal (or voided, or another rep's) is refused before the paid
     // budget is spent; save_session_details refuses it again under the row lock.
     const { data: live, error: liveError } = await db
@@ -124,14 +130,25 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     enqueue = (await spendDailyBudget(rep.userId, 'enrichment')) === null;
   }
 
-  const { data: session, error } = await db.rpc('save_session_details', {
-    p_session_id: id,
-    p_user_id: rep.userId,
-    p_details: details,
-    p_enqueue: enqueue,
-  });
+  const saveDetails = () =>
+    db.rpc('save_session_details', {
+      p_session_id: id,
+      p_user_id: rep.userId,
+      p_details: details,
+      p_enqueue: enqueue,
+    });
+  let result = await saveDetails();
+  if (result.error?.code === '40001' && result.error.message === 'session_card_changed') {
+    result = await saveDetails();
+  }
+  const { data: session, error } = result;
 
   if (error) {
+    if (error.code === 'P0001' && error.message === 'details_missing') {
+      return fail('invalid_request', 400, {
+        issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
+      });
+    }
     if ((error.message ?? '').includes('session_not_found')) {
       // Also covers a voided session and another rep's session: the RPC scopes
       // by user_id, so there is nothing to distinguish for the caller.

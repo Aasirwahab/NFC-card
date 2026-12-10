@@ -119,11 +119,22 @@ describe('rep reads', () => {
     const rows = Array.from({ length: 500 }, (_, index) => ({
       id: String(index + 1),
       rep_pitch: null,
-      prospect_requests: [],
+      prospect_requests: [
+        { status: index % 2 ? 'withdrawn' : 'done', created_at: '2026-12-08T12:30:00Z' },
+      ],
     }));
     const first = builder({ data: rows, error: null });
     const last = builder({
-      data: [{ id: '501', rep_pitch: null, prospect_requests: [{ status: 'open' }] }],
+      data: [
+        {
+          id: '501',
+          rep_pitch: null,
+          prospect_requests: [
+            { status: 'done', created_at: '2026-12-08T12:30:00Z' },
+            { status: 'open', created_at: '2026-12-08T12:00:00Z' },
+          ],
+        },
+      ],
       error: null,
     });
     last.gt = vi.fn(() => last);
@@ -131,13 +142,21 @@ describe('rep reads', () => {
 
     const sessions = await listSessions('rep', { board: true });
     expect(sessions).toHaveLength(501);
-    expect(sessions[0]).toMatchObject({ id: '1', has_open_reply: false });
-    expect(sessions[500]).toMatchObject({ id: '501', has_open_reply: true });
+    expect(sessions[0]).toMatchObject({ id: '1', has_open_reply: false, last_reply_at: null });
+    expect(sessions[1]).toMatchObject({ id: '2', has_open_reply: false, last_reply_at: null });
+    expect(sessions[500]).toMatchObject({
+      id: '501',
+      has_open_reply: true,
+      last_reply_at: '2026-12-08T12:00:00Z',
+    });
     expect(last.gt).toHaveBeenCalledWith('id', '500');
     for (const query of [first, last]) {
       expect(query.eq).toHaveBeenCalledWith('user_id', 'rep');
       expect(query.eq).toHaveBeenCalledWith('status', 'active');
-      expect(query.eq).toHaveBeenCalledWith('prospect_requests.status', 'open');
+      expect(query.order).toHaveBeenCalledWith('created_at', {
+        referencedTable: 'prospect_requests',
+        ascending: false,
+      });
       expect(query.is).toHaveBeenCalledWith('erasure_requested_at', null);
     }
   });
@@ -312,7 +331,7 @@ describe('rep reads', () => {
     expect(html).not.toContain('Three steps to your first lead');
     expect(from).not.toHaveBeenCalledWith('business_profiles');
     expect(board.eq).not.toHaveBeenCalledWith('event_id', event);
-    expect(html).toContain('Search name or company');
+    expect(html).toContain('placeholder="Search people or notes"');
     expect(board.eq).toHaveBeenCalledWith('status', 'active');
     expect(board.is).toHaveBeenCalledWith('erasure_requested_at', null);
   });
@@ -330,7 +349,9 @@ describe('rep reads', () => {
       );
       const html = renderToStaticMarkup(await renderDashboard());
       expect(html).not.toContain('Three steps to your first lead');
-      expect(html.includes('Add a booking link before you hand out cards')).toBe(warning);
+      expect(html.includes('Add a booking link')).toBe(warning);
+      if (warning)
+        expect(html.indexOf('Add a booking link')).toBeLessThan(html.indexOf('aria-label="Board"'));
       expect(from).not.toHaveBeenCalledWith('business_profiles');
       expect(from).not.toHaveBeenCalledWith('playbook_entries');
       expect(from.mock.calls.filter(([table]) => table === 'sessions')).toHaveLength(1);
@@ -404,31 +425,33 @@ describe('rep reads', () => {
   it.each([
     { date: '2026-12-08', live: true },
     { date: '2026-12-07', live: false },
-  ])('sets the Board live-dot visibility to $live on $date and labels its empty chart', (event) => {
-    const html = renderToStaticMarkup(
-      createElement(Board, {
-        sessions: [],
-        events: [
-          {
-            id: 'event',
-            name: 'Conference',
-            event_date: event.date,
-            location: null,
-            next_card_sequence: 1,
-            target_cards: null,
-          },
-        ],
-        eventId: 'event',
-        timezone: 'UTC',
-        reviewBeforeLive: false,
-        now: new Date('2026-12-08T12:00:00Z'),
-      }),
-    );
-    expect(/role="img" aria-label="Event live"/.test(html)).toBe(event.live);
-    expect(html).toMatch(
-      /<figcaption[^>]*>By hour<span class="sr-only">\. No leads met today\. Now 12:00<\/span><\/figcaption>/,
-    );
-  });
+  ])(
+    'sets the Board live-dot visibility to $live on $date on the compact zero-lead line',
+    (event) => {
+      const html = renderToStaticMarkup(
+        createElement(Board, {
+          sessions: [],
+          events: [
+            {
+              id: 'event',
+              name: 'Conference',
+              event_date: event.date,
+              location: null,
+              next_card_sequence: 1,
+              target_cards: null,
+            },
+          ],
+          eventId: 'event',
+          timezone: 'UTC',
+          reviewBeforeLive: false,
+          now: new Date('2026-12-08T12:00:00Z'),
+        }),
+      );
+      expect(/role="img" aria-label="Event live"/.test(html)).toBe(event.live);
+      expect(html).toContain('Today · 0 people met');
+      expect(html).not.toContain('By hour');
+    },
+  );
 
   it('reads physical cards past the page boundary and excludes erased leads on every page', async () => {
     const fullPage = Array.from({ length: 1000 }, (_, index) => ({

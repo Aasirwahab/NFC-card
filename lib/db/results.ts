@@ -29,6 +29,7 @@ export async function resultsForEvent(
     .select(
       'id, status, registered_at, details_completed_at, first_viewed_at, first_view_source, chat_response_count, research',
     )
+    .not('card_id', 'is', null)
     .eq('event_id', eventId)
     .eq('user_id', userId)
     .throwOnError();

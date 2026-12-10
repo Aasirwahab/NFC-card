@@ -58,11 +58,12 @@ begin
    where user_id = v_user and name = 'Demo — Plant Hire Expo';
 
   if v_event is null then
-    insert into public.events (user_id, name, location, niches)
+    insert into public.events (user_id, name, location, event_date, niches)
     values (
       v_user,
       'Demo — Plant Hire Expo',
       'NEC Birmingham',
+      current_date,
       '[
          {"name": "plant hire",
           "problems": ["Idle machine tracking",
@@ -75,6 +76,9 @@ begin
        ]'::jsonb
     )
     returning id into v_event;
+  else
+    update public.events set event_date = current_date
+     where id = v_event and event_date is null;
   end if;
 
   for v_spec in

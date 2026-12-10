@@ -52,10 +52,19 @@ export function leadAttentionCounts(states: LeadState[]) {
   return counts;
 }
 
-export function eventCounts(sessions: LeadStateSession[], reviewBeforeLive: boolean) {
-  const states = sessions.map((session) => boardLeadState(session, reviewBeforeLive));
+export function eventCounts(
+  sessions: (LeadStateSession & { card_id?: string | null })[],
+  reviewBeforeLive: boolean,
+) {
+  const states: LeadState[] = [];
   const counts = { met: sessions.length, live: 0, viewed: 0, booked: 0 };
-  for (const state of states) {
+  for (const session of sessions) {
+    const state = boardLeadState(session, reviewBeforeLive);
+    if (session.card_id === null) {
+      if (!state.complete) states.push(state);
+      continue;
+    }
+    states.push(state);
     if (
       state.complete &&
       !state.held &&

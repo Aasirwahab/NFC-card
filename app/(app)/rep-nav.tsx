@@ -1,12 +1,11 @@
 'use client';
 
-import { useId, useRef } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { CalendarDays, LayoutGrid, Plus, SlidersHorizontal } from 'lucide-react';
-import { CardCodeLookup } from '@/components/card-code-lookup';
+import { apiSend } from '@/lib/http/client';
 import { ShowQr } from '@/components/show-qr';
-import { Button } from '@/components/ui/button';
 import styles from './signal.module.css';
 
 const tabs = [
@@ -17,8 +16,31 @@ const tabs = [
 
 export function RepNav() {
   const pathname = usePathname();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useId();
+  const router = useRouter();
+  const pendingId = useRef<string | null>(null);
+  const creating = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function createLead() {
+    if (creating.current) return;
+    creating.current = true;
+    setBusy(true);
+    setError(null);
+    pendingId.current ??= crypto.randomUUID();
+    try {
+      const { id } = await apiSend<{ id: string }>('/api/sessions', 'POST', {
+        session_id: pendingId.current,
+      });
+      pendingId.current = null;
+      router.push(`/sessions/${id}/edit`);
+    } catch {
+      setError('Could not create the lead. Tap New lead to try again.');
+    } finally {
+      creating.current = false;
+      setBusy(false);
+    }
+  }
   if (pathname.startsWith('/sessions/')) return null;
 
   return (
@@ -28,24 +50,18 @@ export function RepNav() {
           <button
             type="button"
             className={styles.primary}
-            onClick={() => dialog.current?.showModal()}
+            onClick={() => void createLead()}
+            disabled={busy}
           >
-            <Plus size={20} aria-hidden="true" /> New lead
+            <Plus size={20} aria-hidden="true" /> {busy ? 'Creating…' : 'New lead'}
           </button>
           <ShowQr label="My QR" variant="secondary" />
-          <dialog ref={dialog} aria-labelledby={heading} className={styles.dialog}>
-            <h2 id={heading} className="text-xl font-semibold">
-              New lead
-            </h2>
-            <p className="my-3">
-              Tap your physical card with this phone to register it, or enter its printed number.
-            </p>
-            <CardCodeLookup label="Card number" />
-            <form method="dialog" className="mt-3">
-              <Button variant="secondary">Close</Button>
-            </form>
-          </dialog>
         </div>
+      ) : null}
+      {pathname === '/dashboard' && error ? (
+        <p role="alert" className="text-crit text-sm">
+          {error}
+        </p>
       ) : null}
       <nav aria-label="Main" className={styles.tabs}>
         {tabs.map(({ href, label, Icon }) => {

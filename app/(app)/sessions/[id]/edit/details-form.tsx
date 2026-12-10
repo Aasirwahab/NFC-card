@@ -43,7 +43,7 @@ import {
   saveStatus,
 } from '@/lib/capture/form-state';
 import {
-  chipProblemsAllAreas,
+  chipProblemsForAll,
   FALLBACK_NICHE,
   joinNiches,
   nichesFit,
@@ -65,6 +65,10 @@ import { linkedinHref } from '@/lib/domain/linkedin';
 import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 import { printedCode } from '@/lib/cards/issue-batch';
+import { leadTitle } from '@/lib/rep/board';
+import { LeadTabs } from '../lead-tabs';
+import { ConnectCard } from '../connect-card';
+import { LeadContactActions } from '../../../lead-contact-actions';
 import signal from '../../../signal.module.css';
 
 /**
@@ -87,11 +91,13 @@ export function DetailsForm({
   eventName,
   cardCode,
   cardActivity,
+  timeZone,
   events,
   lookupEnabled,
   scanEnabled,
   aiEnabled,
   justRegistered,
+  children,
 }: {
   session: Session;
   niches: Niche[];
@@ -101,6 +107,7 @@ export function DetailsForm({
   /** The printed code of the card, the handle for this lead. */
   cardCode: string;
   cardActivity?: string;
+  timeZone: string;
   events: { id: string; name: string }[];
   /** True when a search provider is configured, so the "find it" buttons can work. */
   lookupEnabled: boolean;
@@ -108,6 +115,7 @@ export function DetailsForm({
   scanEnabled: boolean;
   aiEnabled: boolean;
   justRegistered: boolean;
+  children?: React.ReactNode;
 }) {
   const router = useRouter();
 
@@ -135,6 +143,17 @@ export function DetailsForm({
   const [customProblems, setCustomProblems] = useState(session.custom_problems ?? '');
   const [memorable, setMemorable] = useState(session.memorable_info ?? '');
   const publicNote = useRef<HTMLTextAreaElement>(null);
+  const saveBar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = saveBar.current;
+    const form = bar?.parentElement;
+    if (!bar || !form) return;
+    const resize = new ResizeObserver(() => {
+      form.style.setProperty('--save-bar-height', `${bar.offsetHeight}px`);
+    });
+    resize.observe(bar);
+    return () => resize.disconnect();
+  }, []);
 
   // After a card scan: fields that agree with the card, and ones that differ (the rep decides).
   const [cardSnap, setCardSnap] = useState<Partial<Record<ReconciledField, string | null>>>({});
@@ -357,10 +376,15 @@ export function DetailsForm({
     return () => clearTimeout(timer);
   }, [name, company, lookupEnabled, session.details_completed_at]);
 
-  const quickSelect = useMemo(
-    () => chipProblemsAllAreas(niches, selectedNiches, fallbackProblems),
-    [niches, selectedNiches, fallbackProblems],
-  );
+  const quickSelect = useMemo(() => {
+    const suggestions = chipProblemsForAll(niches, selectedNiches, fallbackProblems);
+    // A saved selection from the older cross-area list stays removable without
+    // becoming a suggestion for other leads or getting lost on an unrelated edit.
+    const alreadySelected = session.problems.filter(
+      (problem) => problems.includes(problem) && !suggestions.includes(problem),
+    );
+    return [...suggestions, ...alreadySelected];
+  }, [niches, selectedNiches, fallbackProblems, problems, session.problems]);
 
   useEffect(() => {
     const ticked = keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS);
@@ -479,9 +503,12 @@ export function DetailsForm({
     });
   }
 
-  async function save(moveOn = false) {
+  async function save(destination?: 'dashboard' | 'preview') {
     const selectedProblems = keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS);
-    if (!hasConversation({ problems: selectedProblems, custom_problems: customProblems })) {
+    if (
+      session.card_id &&
+      !hasConversation({ problems: selectedProblems, custom_problems: customProblems })
+    ) {
       setOffline(false);
       setError(CONVERSATION_REQUIRED);
       publicNote.current?.focus();
@@ -523,7 +550,8 @@ export function DetailsForm({
       setOffline(false);
       setBaseline(sentDraft);
       setSavedJson(sent);
-      if (moveOn) router.push('/dashboard');
+      if (destination)
+        router.push(destination === 'dashboard' ? '/dashboard' : `/sessions/${session.id}/preview`);
       else router.refresh();
     } catch (caught) {
       // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
@@ -640,6 +668,7 @@ export function DetailsForm({
     );
   }
 
+  const title = leadTitle(session, eventName, timeZone);
   const hex = COLOUR_HEX[session.colour_tag as ColourTag] ?? '#6F685F';
 
   return (
@@ -652,7 +681,11 @@ export function DetailsForm({
         if (active && !active.contains(e.target as Node)) dismissKeyboard();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+        if (
+          e.key === 'Enter' &&
+          e.target instanceof HTMLInputElement &&
+          !e.target.closest('dialog')
+        ) {
           e.preventDefault();
           dismissKeyboard();
         }
@@ -662,23 +695,56 @@ export function DetailsForm({
         <Link href="/dashboard" aria-label="Back to Board">
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
-        <h1>{session.details_completed_at ? 'Lead details' : 'New lead'}</h1>
+        <h1 className="min-w-0 wrap-anywhere">{title}</h1>
       </header>
-      <div className={`${signal.tile} flex items-center gap-2`}>
-        <CreditCard size={20} className="shrink-0" aria-hidden="true" />
-        <p className={signal.label}>
-          Card {cardCode ? printedCode(cardCode) : session.event_sequence_number}
-          {cardActivity ? ` · ${cardActivity}` : null}
-          {eventName ? ` · ${eventName}` : null}
-        </p>
-        <span
-          aria-hidden="true"
-          className="ml-auto h-3 w-3 shrink-0 rounded-full"
-          style={{ backgroundColor: hex }}
-        />
-      </div>
+      <LeadTabs
+        id={session.id}
+        current="edit"
+        onPreview={() => {
+          if (saving) return true;
+          if (
+            sameDraft(draftNow, baseline) ||
+            (session.card_id &&
+              !hasConversation({
+                problems: keepVisible(problems, quickSelect),
+                custom_problems: customProblems,
+              }))
+          )
+            return false;
+          void save('preview');
+          return true;
+        }}
+      />
+      <LeadContactActions
+        name={name || 'this lead'}
+        phone={phone}
+        email={email}
+        submittedPhone={session.prospect_submitted_phone}
+        submittedEmail={session.prospect_submitted_email}
+      />
+      {children}
+      {cardCode ? (
+        <div className={`${signal.tile} flex items-center gap-2`}>
+          <CreditCard size={20} className="shrink-0" aria-hidden="true" />
+          <p className={signal.label}>
+            Card {printedCode(cardCode)}
+            {cardActivity ? ` · ${cardActivity}` : null}
+            {eventName ? ` · ${eventName}` : null}
+          </p>
+          <span
+            aria-hidden="true"
+            className="ml-auto h-3 w-3 shrink-0 rounded-full"
+            style={{ backgroundColor: hex }}
+          />
+        </div>
+      ) : !session.card_id ? (
+        <div id="connect-card" className="flex items-center justify-between gap-2">
+          <p className={signal.label}>{eventName}</p>
+          <ConnectCard id={session.id} title={title} />
+        </div>
+      ) : null}
 
-      {justRegistered ? (
+      {justRegistered && cardCode ? (
         <p className="bg-ok-bg text-ok mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
           Registered. Hand the card over — you can fill this in once you have stepped away.
         </p>
@@ -690,7 +756,7 @@ export function DetailsForm({
         </p>
       ) : null}
 
-      {justRegistered && !session.details_completed_at && !session.first_viewed_at ? (
+      {justRegistered && cardCode && !session.details_completed_at && !session.first_viewed_at ? (
         <button
           type="button"
           onClick={() => void undoRegistration()}
@@ -812,108 +878,6 @@ export function DetailsForm({
         </Field>
       </div>
 
-      <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
-        <summary>
-          More details <ChevronDown size={16} aria-hidden="true" />
-        </summary>
-        <div className={signal.captureFields}>
-          <Field label="Email" htmlFor="email">
-            <Input
-              id="email"
-              type="email"
-              inputMode="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </Field>
-
-          <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
-            <Input
-              id="linkedin"
-              type="url"
-              inputMode="url"
-              value={linkedin}
-              onChange={(e) => setLinkedin(e.target.value)}
-              onPaste={(e) => {
-                // A pasted profile link on a lead with no name yet: read the name from it.
-                const pasted = classifyLink(e.clipboardData.getData('text'));
-                if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
-                  void fillFromLinkedin(pasted.value);
-              }}
-              placeholder="https://linkedin.com/in/…"
-            />
-          </Field>
-          {connectHref ? (
-            <div className="flex flex-wrap gap-2">
-              <a
-                href={connectHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Connect now: open their LinkedIn profile to send a connection request"
-                className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
-              >
-                Connect now
-              </a>
-            </div>
-          ) : null}
-          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
-            <Input
-              id="website"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="e.g. theircompany.co.uk"
-              inputMode="url"
-              autoCapitalize="none"
-              autoComplete="off"
-            />
-          </Field>
-        </div>
-      </details>
-
-      <NoteBox
-        enabled={aiEnabled}
-        inputRef={publicNote}
-        value={customProblems}
-        setValue={setCustomProblems}
-        niches={noteNiches(niches, fallbackProblems)}
-        onFill={(fill): number => {
-          const fillIfEmpty = (value: string) => (current: string) =>
-            current.trim() ? current : value;
-          if (fill.name) setName(fillIfEmpty(fill.name));
-          if (fill.company) setCompany(fillIfEmpty(fill.company));
-          // Never swap a niche the rep already worked in.
-          const swap =
-            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
-          if (swap) setSelectedNiches([fill.niche!]);
-          // Only problems whose chip will be on screen may be ticked, five at most.
-          const visible = chipProblemsAllAreas(
-            niches,
-            swap ? [fill.niche!] : latest.current.selectedNiches,
-            fallbackProblems,
-          );
-          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
-          if (fill.problems.length > 0) setProblems(merged.problems);
-          return merged.added;
-        }}
-      />
-      <section className={`${signal.noteBox} ${signal.private}`}>
-        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
-          Private · Only you <Lock size={17} aria-hidden="true" />
-        </label>
-        <Textarea
-          id="memorable"
-          rows={1}
-          value={memorable}
-          onChange={(e) => setMemorable(e.target.value)}
-          maxLength={500}
-          aria-describedby="private-hint"
-        />
-        <p className={signal.noteHint} id="private-hint">
-          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
-          and personal circumstances.
-        </p>
-      </section>
-
       <div className="mt-4 flex flex-col gap-4">
         {niches.length > 1 ? (
           // One quiet line; the area chips open only when the rep wants a different area.
@@ -941,7 +905,7 @@ export function DetailsForm({
                         }
                         setSelectedNiches(next);
                         // A tick can only stay while its chip is on screen.
-                        const visible = chipProblemsAllAreas(niches, next, fallbackProblems);
+                        const visible = chipProblemsForAll(niches, next, fallbackProblems);
                         setProblems((current) => keepVisible(current, visible));
                       }}
                       className={`shrink-0 rounded-full border px-3 py-2 text-left text-[13px] font-medium ${
@@ -1023,6 +987,108 @@ export function DetailsForm({
           </div>
         </fieldset>
       </div>
+
+      <section className={`${signal.noteBox} ${signal.private}`}>
+        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
+          Private · Only you <Lock size={17} aria-hidden="true" />
+        </label>
+        <Textarea
+          id="memorable"
+          rows={1}
+          value={memorable}
+          onChange={(e) => setMemorable(e.target.value)}
+          maxLength={500}
+          aria-describedby="private-hint"
+        />
+        <p className={signal.noteHint} id="private-hint">
+          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
+          and personal circumstances.
+        </p>
+      </section>
+
+      <NoteBox
+        enabled={aiEnabled}
+        inputRef={publicNote}
+        value={customProblems}
+        setValue={setCustomProblems}
+        niches={noteNiches(niches, fallbackProblems)}
+        onFill={(fill): number => {
+          const fillIfEmpty = (value: string) => (current: string) =>
+            current.trim() ? current : value;
+          if (fill.name) setName(fillIfEmpty(fill.name));
+          if (fill.company) setCompany(fillIfEmpty(fill.company));
+          // Never swap a niche the rep already worked in.
+          const swap =
+            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
+          if (swap) setSelectedNiches([fill.niche!]);
+          // Only problems whose chip will be on screen may be ticked, five at most.
+          const visible = chipProblemsForAll(
+            niches,
+            swap ? [fill.niche!] : latest.current.selectedNiches,
+            fallbackProblems,
+          );
+          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
+          if (fill.problems.length > 0) setProblems(merged.problems);
+          return merged.added;
+        }}
+      />
+      <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
+        <summary>
+          More details <ChevronDown size={16} aria-hidden="true" />
+        </summary>
+        <div className={signal.captureFields}>
+          <Field label="Email" htmlFor="email">
+            <Input
+              id="email"
+              type="email"
+              inputMode="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </Field>
+
+          <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
+            <Input
+              id="linkedin"
+              type="url"
+              inputMode="url"
+              value={linkedin}
+              onChange={(e) => setLinkedin(e.target.value)}
+              onPaste={(e) => {
+                // A pasted profile link on a lead with no name yet: read the name from it.
+                const pasted = classifyLink(e.clipboardData.getData('text'));
+                if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
+                  void fillFromLinkedin(pasted.value);
+              }}
+              placeholder="https://linkedin.com/in/…"
+            />
+          </Field>
+          {connectHref ? (
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={connectHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Connect now: open their LinkedIn profile to send a connection request"
+                className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
+              >
+                Connect now
+              </a>
+            </div>
+          ) : null}
+          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
+            <Input
+              id="website"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="e.g. theircompany.co.uk"
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+      </details>
 
       <div className="mt-4 flex flex-col gap-4">
         {liveConflicts.length > 0 ? (
@@ -1134,11 +1200,14 @@ export function DetailsForm({
         <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
 
         {hasConversation(session) ? (
-          <EnrichmentStatus status={session.enrichment_status} onRegenerate={regenerate} />
+          <EnrichmentStatus
+            status={session.enrichment_status}
+            onRegenerate={regenerate}
+            draft={!session.card_id}
+          />
         ) : null}
 
-        {/* Page status, preview and removal belong to a saved contact, not to capture. */}
-        {session.details_completed_at ? (
+        {session.details_completed_at || !session.card_id ? (
           <>
             {session.rep_pitch ? (
               <p className="text-ink-3 mt-3 text-[13px]">
@@ -1147,28 +1216,22 @@ export function DetailsForm({
               </p>
             ) : null}
 
-            <Link
-              href={`/sessions/${session.id}/preview`}
-              className="text-ink-2 mt-2 flex min-h-11 items-center self-start text-[14px] font-medium underline underline-offset-2"
-            >
-              Preview their page
-            </Link>
-
             <details className={styles.optionalDetails}>
               <summary>
                 <span>Remove this contact</span>
                 <ChevronDown aria-hidden="true" className="h-5 w-5" />
               </summary>
               <div className="flex flex-col gap-4 pb-4">
-                <button
-                  type="button"
-                  onClick={removeContact}
-                  disabled={leaving}
-                  className="text-crit mt-2 self-center text-[13px] underline underline-offset-2"
-                >
-                  Wrong card — remove this contact
-                </button>
-
+                {session.card_id ? (
+                  <button
+                    type="button"
+                    onClick={removeContact}
+                    disabled={leaving}
+                    className="text-crit mt-2 self-center text-[13px] underline underline-offset-2"
+                  >
+                    Wrong card — remove this contact
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={deleteSession}
@@ -1185,7 +1248,7 @@ export function DetailsForm({
 
       {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
           so a long form never hides the button or its feedback. */}
-      <div className={signal.saveBar}>
+      <div className={signal.saveBar} ref={saveBar}>
         {offline && !saving ? (
           <p
             className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
@@ -1204,7 +1267,7 @@ export function DetailsForm({
         ) : null}
         {saved && !error ? (
           <p className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium" role="status">
-            Saved. We&rsquo;re putting their page together now.
+            {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -1220,7 +1283,7 @@ export function DetailsForm({
             type="button"
             className={signal.primary}
             onClick={() =>
-              status.canMoveOn && !error ? router.push('/dashboard') : void save(true)
+              status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
             }
             disabled={saving}
           >
@@ -1237,9 +1300,22 @@ export function DetailsForm({
  * again (§15.2 re-enrich). A `failed` session is not an emergency — the prospect
  * gets the template pitch and cannot tell — so this informs rather than alarms.
  */
-function EnrichmentStatus({ status, onRegenerate }: { status: string; onRegenerate: () => void }) {
-  const label =
-    status === 'completed'
+function EnrichmentStatus({
+  status,
+  onRegenerate,
+  draft,
+}: {
+  status: string;
+  onRegenerate: () => void;
+  draft: boolean;
+}) {
+  const label = draft
+    ? status === 'completed'
+      ? 'Draft pitch ready.'
+      : status === 'failed'
+        ? 'The draft could not be written.'
+        : 'Writing a draft pitch.'
+    : status === 'completed'
       ? 'Their page is ready.'
       : status === 'failed'
         ? 'Their page is using the standard note — the tailored one could not be written.'

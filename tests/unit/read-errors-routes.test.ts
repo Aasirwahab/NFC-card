@@ -18,7 +18,18 @@ function builder(table: string) {
     error: null,
   };
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'order', 'gte', 'is', 'limit', 'update', 'insert']) {
+  for (const m of [
+    'select',
+    'eq',
+    'in',
+    'order',
+    'gte',
+    'is',
+    'not',
+    'limit',
+    'update',
+    'insert',
+  ]) {
     b[m] = () => b;
   }
   b.maybeSingle = () => Promise.resolve(result);

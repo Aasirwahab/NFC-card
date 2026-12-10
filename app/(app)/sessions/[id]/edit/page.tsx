@@ -3,14 +3,20 @@ import { latestRequestStatus, listProspectRequests } from '@/lib/db/requests';
 import { parseContactFormAnswers } from '@/lib/domain/contact-form';
 import { notFound } from 'next/navigation';
 import { eventHasProblems } from '@/lib/capture/chips';
-import { getEvent, getSessionForRep, listEvents, listPlaybookProblems } from '@/lib/db/rep';
+import {
+  getEvent,
+  getSessionForRep,
+  getProfile,
+  listEvents,
+  listPlaybookProblems,
+} from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
 import { chatUsesMock, visionModel } from '@/lib/ai/models';
 import { requireRep } from '@/lib/db/server';
 import { DetailsForm } from './details-form';
 import { isUuid } from '@/lib/domain/ids';
-import { relativeTime } from '@/lib/rep/board';
+import { boardDateContext, relativeTime } from '@/lib/rep/board';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -35,21 +41,24 @@ export default async function EditSessionPage({
   const session = await getSessionForRep(rep.userId, id);
   if (!session) notFound();
 
-  const [event, events, { data: card }, playbookProblems, requests, requestStatus] =
+  const [event, events, { data: card }, playbookProblems, requests, requestStatus, profile] =
     await Promise.all([
       getEvent(rep.userId, session.event_id),
       listEvents(rep.userId),
-      serviceClient()
-        .from('cards')
-        .select('code')
-        .eq('id', session.card_id)
-        .eq('user_id', rep.userId)
-        .maybeSingle(),
+      session.card_id
+        ? serviceClient()
+            .from('cards')
+            .select('code')
+            .eq('id', session.card_id)
+            .eq('user_id', rep.userId)
+            .maybeSingle()
+        : { data: null },
       // Fetched alongside the rest rather than after: whether it is needed depends on
       // the event, and a wasted small query costs less than a second round trip.
       listPlaybookProblems(rep.userId),
       listProspectRequests(rep.userId, id).catch(() => []),
       latestRequestStatus(rep.userId, id),
+      getProfile(rep.userId),
     ]);
 
   // No problems on the event (Unsorted, or none set up): offer the rep's playbook problems instead.
@@ -65,31 +74,14 @@ export default async function EditSessionPage({
     ...parseContactFormAnswers(session.prospect_form_answers),
   ];
   const now = new Date();
+  const { timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
   const cardActivity = session.first_viewed_at
     ? `Tapped ${relativeTime(session.first_viewed_at, now)}`
-    : `Linked ${relativeTime(session.registered_at, now)}`;
+    : session.registered_by === 'manual'
+      ? 'Linked'
+      : `Linked ${relativeTime(session.registered_at, now)}`;
   return (
     <div>
-      <ProspectRequestInbox initial={requests} sessionId={id} />
-      {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
-        <p className="text-ink-2 my-3 text-sm">
-          {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}
-          {requestStatus.status === 'done' ? 'completed' : 'withdrawn'}.
-        </p>
-      ) : null}
-      {shared.length ? (
-        <section className="border-line bg-surface my-4 rounded-xl border p-4">
-          <h2 className="text-ink font-semibold">Shared by the prospect</h2>
-          <dl className="mt-2 space-y-2 text-sm wrap-anywhere">
-            {shared.map(({ label, value }, index) => (
-              <div key={index}>
-                <dt className="text-ink-2 font-medium">{label}</dt>
-                <dd className="text-ink whitespace-pre-wrap">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ) : null}
       <div>
         <DetailsForm
           session={session}
@@ -98,12 +90,34 @@ export default async function EditSessionPage({
           eventName={event?.name ?? null}
           cardCode={card?.code ?? ''}
           cardActivity={card?.code ? cardActivity : undefined}
+          timeZone={timezone}
           events={events.map((e) => ({ id: e.id, name: e.name }))}
           lookupEnabled={Boolean(env.SEARCH_PROVIDER)}
           scanEnabled={visionModel() !== null}
           aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
-        />
+        >
+          <ProspectRequestInbox initial={requests} sessionId={id} />
+          {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
+            <p className="text-ink-2 my-3 text-sm">
+              {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}
+              {requestStatus.status === 'done' ? 'completed' : 'withdrawn'}.
+            </p>
+          ) : null}
+          {shared.length ? (
+            <section className="border-line bg-surface my-4 rounded-xl border p-4">
+              <h2 className="text-ink font-semibold">Shared by the prospect</h2>
+              <dl className="mt-2 space-y-2 text-sm wrap-anywhere">
+                {shared.map(({ label, value }, index) => (
+                  <div key={index}>
+                    <dt className="text-ink-2 font-medium">{label}</dt>
+                    <dd className="text-ink whitespace-pre-wrap">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ) : null}
+        </DetailsForm>
       </div>
     </div>
   );

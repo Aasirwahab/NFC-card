@@ -5,6 +5,7 @@
  */
 
 export type LeadRow = {
+  card_id: string | null;
   event_sequence_number: number;
   colour_tag: string;
   prospect_name: string | null;
@@ -54,8 +55,8 @@ export function csvCell(value: string | number | boolean | null): string {
 export function leadsCsv(rows: LeadRow[]): string {
   const lines = rows.map((r) =>
     [
-      r.event_sequence_number,
-      r.colour_tag,
+      r.card_id ? r.event_sequence_number : null,
+      r.card_id ? r.colour_tag : null,
       r.prospect_name,
       r.prospect_company,
       r.prospect_email,

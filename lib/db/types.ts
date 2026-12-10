@@ -1013,7 +1013,7 @@ export type Database = {
         Row: {
           id: string;
           user_id: string;
-          card_id: string;
+          card_id: string | null;
           event_id: string;
           event_sequence_number: number;
           colour_tag: string;
@@ -1067,7 +1067,7 @@ export type Database = {
         Insert: {
           id: string;
           user_id: string;
-          card_id: string;
+          card_id?: string | null;
           event_id: string;
           event_sequence_number: number;
           colour_tag: string;
@@ -1121,7 +1121,7 @@ export type Database = {
         Update: {
           id?: string;
           user_id?: string;
-          card_id?: string;
+          card_id?: string | null;
           event_id?: string;
           event_sequence_number?: number;
           colour_tag?: string;
@@ -1334,6 +1334,14 @@ export type Database = {
     };
     Views: Record<never, never>;
     Functions: {
+      create_rep_lead: {
+        Args: { p_session_id: string; p_rep_id: string };
+        Returns: string;
+      };
+      connect_lead_card: {
+        Args: { p_session_id: string; p_user_id: string; p_code: string };
+        Returns: string;
+      };
       issue_screen_card: {
         Args: { p_user_id: string; p_code: string };
         Returns: { code: string; screen_issued_at: string }[];

@@ -59,12 +59,7 @@ describe('capture drafts', () => {
   });
 });
 
-import {
-  chipProblemsAllAreas,
-  chipProblemsForAll,
-  joinNiches,
-  parseNicheList,
-} from '@/lib/capture/chips';
+import { chipProblemsForAll, joinNiches, parseNicheList } from '@/lib/capture/chips';
 
 describe('several areas at once', () => {
   const niches = [
@@ -127,26 +122,20 @@ describe('niche storage limit', () => {
   });
 });
 
-describe('chipProblemsAllAreas', () => {
+it('offers plant hire problems without maritime suggestions', () => {
   const niches = [
-    { name: 'Clinics', problems: ['No-shows', 'Old website'] },
-    { name: 'Trades', problems: ['Slow quotes', 'Old website'] },
+    {
+      name: 'Maritime',
+      problems: [
+        'IMO reporting deadlines',
+        'Port state control prep',
+        'Crew certification tracking',
+      ],
+    },
+    { name: 'Plant hire', problems: ['Machine availability'] },
   ];
-  it('lists every area, the ticked ones first, without repeats', () => {
-    expect(chipProblemsAllAreas(niches, ['Trades'], [])).toEqual([
-      'Slow quotes',
-      'Old website',
-      'No-shows',
-    ]);
-    expect(chipProblemsAllAreas(niches, [], [])).toEqual([
-      'No-shows',
-      'Old website',
-      'Slow quotes',
-    ]);
-  });
-  it('falls back to the playbook when the event has no problems', () => {
-    expect(chipProblemsAllAreas([{ name: 'A', problems: [] }], [], ['Common'])).toEqual(['Common']);
-  });
+  expect(chipProblemsForAll(niches, ['Plant hire'], [])).toEqual(['Machine availability']);
+  expect(chipProblemsForAll(niches, ['Maritime', 'Plant hire'], [])).toHaveLength(4);
 });
 
 import {

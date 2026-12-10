@@ -382,11 +382,10 @@ describe('keeping the session in step (§10.2, §16)', () => {
   }
 
   async function edit(sessionId: string, ownerId: string, enqueue: boolean) {
-    await db.query(`select public.save_session_details($1, $2, '{"prospect_name":"Anna"}', $3)`, [
-      sessionId,
-      ownerId,
-      enqueue,
-    ]);
+    await db.query(
+      `select public.save_session_details($1, $2, '{"prospect_name":"Anna","problems":["Idle machine tracking"]}', $3)`,
+      [sessionId, ownerId, enqueue],
+    );
   }
 
   async function session(id: string) {

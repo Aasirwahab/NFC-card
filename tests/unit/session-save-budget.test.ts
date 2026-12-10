@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   disabled: false,
   session: { id: '11111111-1111-4111-8111-111111111111' } as {
     id: string;
+    card_id?: string | null;
     details_completed_at?: string;
     problems?: string[];
     custom_problems?: string;
@@ -104,6 +105,39 @@ describe('PATCH /api/sessions/[id] enrichment budget', () => {
     ).toBe(400);
     expect(mocks.limit).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('saves a card-free private note or empty lead without starting pitch generation', async () => {
+    mocks.session = { id: ID, card_id: null };
+    expect((await patch({ memorable_info: 'Private memory' })).status).toBe(200);
+    expect((await patch({})).status).toBe(200);
+    expect(mocks.limit).not.toHaveBeenCalled();
+    expect(mocks.kick).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'save_session_details',
+      expect.objectContaining({
+        p_enqueue: false,
+        p_details: expect.objectContaining({ memorable_info: 'Private memory' }),
+      }),
+    );
+  });
+
+  it('reports the same conversation error if a card is connected during a memory save', async () => {
+    mocks.session = { id: ID, card_id: null };
+    mocks.rpc
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: '40001', message: 'session_card_changed' },
+      })
+      .mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: 'details_missing' } });
+    const response = await patch({ memorable_info: 'Private memory' });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: 'invalid_request',
+      issues: [{ path: 'custom_problems' }],
+    });
+    expect(mocks.limit).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
   });
 
   it('spends no budget on a session pending removal (or not live, or not the rep’s)', async () => {

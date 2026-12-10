@@ -35,6 +35,7 @@ export function PitchTools({
   unapprovedSafeNoteRevision,
   canRate,
   rating: initialRating,
+  draft = false,
 }: {
   sessionId: string;
   shownPitch: string;
@@ -43,6 +44,7 @@ export function PitchTools({
   unapprovedSafeNoteRevision: number | null;
   canRate: boolean;
   rating: Rating | null;
+  draft?: boolean;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -117,7 +119,11 @@ export function PitchTools({
     <section className="mt-5 flex flex-col gap-3">
       {edited ? (
         <div className="bg-accent-soft text-ink-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm">
-          <span>You edited this pitch. It stays yours, even if the page is rewritten.</span>
+          <span>
+            {draft
+              ? 'You edited this draft. Rewriting keeps your version.'
+              : 'You edited this pitch. It stays yours, even if the page is rewritten.'}
+          </span>
           <button
             type="button"
             onClick={reset}
@@ -192,7 +198,7 @@ export function PitchTools({
         </div>
       )}
 
-      {!editing ? <TryAgain sessionId={sessionId} edited={edited} /> : null}
+      {!editing ? <TryAgain sessionId={sessionId} edited={edited} draft={draft} /> : null}
 
       {error ? (
         <p className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium" role="alert">
@@ -211,7 +217,7 @@ export function PitchTools({
         </div>
       ) : warnings ? (
         <p className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium" role="status">
-          Saved. This is what they will see.
+          {draft ? 'Draft saved.' : 'Saved. This is what they will see.'}
         </p>
       ) : null}
 
@@ -311,7 +317,15 @@ const STYLE_CHIPS = ['Shorter', 'Warmer', 'More direct', 'Less formal', 'More fo
  * the new draft. If the rep has written their own pitch, that stays what the prospect
  * sees; the new draft is kept for them to switch to.
  */
-function TryAgain({ sessionId, edited }: { sessionId: string; edited: boolean }) {
+function TryAgain({
+  sessionId,
+  edited,
+  draft,
+}: {
+  sessionId: string;
+  edited: boolean;
+  draft: boolean;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [chips, setChips] = useState<string[]>([]);
@@ -326,9 +340,11 @@ function TryAgain({ sessionId, edited }: { sessionId: string; edited: boolean })
       const guidance = [...chips, extra.trim()].filter(Boolean).join('. ').slice(0, 200);
       await apiSend(`/api/sessions/${sessionId}/re-enrich`, 'POST', guidance ? { guidance } : {});
       setMessage(
-        edited
-          ? 'Rewriting. Your own pitch stays what they see until you switch.'
-          : 'Rewriting. This page updates in about a minute.',
+        draft
+          ? 'Rewriting your draft. Refresh in about a minute.'
+          : edited
+            ? 'Rewriting. Your own pitch stays what they see until you switch.'
+            : 'Rewriting. This page updates in about a minute.',
       );
       setOpen(false);
       setChips([]);

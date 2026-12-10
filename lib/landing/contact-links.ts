@@ -1,3 +1,4 @@
+import { normalisePhone } from '@/lib/domain/phone';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 
@@ -18,6 +19,11 @@ export function phoneHref(value: string | null | undefined): string | null {
   const digits = raw.replace(/\D/g, '');
   if (digits.length < 7 || digits.length > 15) return null;
   return `tel:${raw.startsWith('+') ? '+' : ''}${digits}`;
+}
+
+export function whatsappHref(phone: string | null | undefined): string | null {
+  const value = normalisePhone(phone ?? '');
+  return value ? `https://wa.me/${value.replace(/\D/g, '')}` : null;
 }
 
 export function emailHref(value: string | null | undefined): string | null {

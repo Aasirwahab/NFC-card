@@ -62,6 +62,14 @@ type Relationship = {
  * handful of declarations it replaces.
  */
 const FUNCTIONS = `    {
+      create_rep_lead: {
+        Args: { p_session_id: string; p_rep_id: string };
+        Returns: string;
+      };
+      connect_lead_card: {
+        Args: { p_session_id: string; p_user_id: string; p_code: string };
+        Returns: string;
+      };
       issue_screen_card: {
         Args: { p_user_id: string; p_code: string };
         Returns: { code: string; screen_issued_at: string }[];

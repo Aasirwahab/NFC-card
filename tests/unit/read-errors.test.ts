@@ -7,9 +7,15 @@ let tables: Record<string, Result> = {};
 let userResult: { data: { user: { email: string } | null }; error: { message: string } | null };
 
 function builder(table: string) {
-  const result = tables[table] ?? { data: null, error: null };
+  let result = tables[table] ?? { data: null, error: null };
   const b: Record<string, unknown> = {};
   for (const m of ['select', 'eq', 'in', 'order', 'is']) b[m] = () => b;
+  b.not = (column: string, operator: string, value: unknown) => {
+    if (operator === 'is' && value === null && Array.isArray(result.data)) {
+      result = { ...result, data: result.data.filter((row) => row[column] != null) };
+    }
+    return b;
+  };
   b.maybeSingle = () => Promise.resolve(result);
   b.then = (resolve: (r: Result) => unknown) => Promise.resolve(result).then(resolve);
   return b;
@@ -95,12 +101,28 @@ describe('follow-up and alert jobs: a failed read throws so the queue retries', 
     await expect(deps.load('e', 'u')).rejects.toBeInstanceOf(DbReadError);
     tables = {
       events: ok({ name: 'Expo' }),
-      sessions: ok([{ id: 's1', first_viewed_at: null, details_completed_at: null }]),
+      sessions: ok([
+        { id: 's1', card_id: 'c1', first_viewed_at: null, details_completed_at: null },
+      ]),
       bookings: failed,
     };
     await expect(deps.load('e', 'u')).rejects.toBeInstanceOf(DbReadError);
     tables = { events: ok(null) };
     await expect(deps.load('e', 'u')).resolves.toBeNull();
+  });
+
+  it('event digest: excludes card-free leads from handed-out totals and the card list', async () => {
+    tables = {
+      events: ok({ name: 'Expo' }),
+      sessions: ok([
+        { ...SESSION_ROW, id: 's1', card_id: 'c1', event_sequence_number: 3, colour_tag: 'red' },
+        { ...SESSION_ROW, id: 's2', card_id: null, event_sequence_number: 4, prospect_name: 'Ana' },
+      ]),
+    };
+    await expect(productionEventDigestDeps().load('e', 'u')).resolves.toMatchObject({
+      handedOut: 1,
+      needsDetails: [{ sequence: 3, colour: 'red', firstName: 'Tom' }],
+    });
   });
 });
 

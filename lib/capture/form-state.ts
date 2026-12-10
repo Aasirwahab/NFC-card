@@ -1,6 +1,6 @@
 import type { Niche } from '@/lib/db/rep';
 import { NetworkError, SAVE_OFFLINE_MESSAGE, SAVE_SLOW_MESSAGE } from '@/lib/http/client';
-import { chipProblemsAllAreas, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/capture/chips';
+import { chipProblemsForAll, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/capture/chips';
 
 /**
  * Small decisions the capture form makes, kept out of the component so they can be tested.
@@ -44,7 +44,7 @@ export function resyncForEvent(
   const next = kept.length > 0 ? kept : niches[0] ? [niches[0].name] : [];
   return {
     selected: next,
-    problems: keepVisible(problems, chipProblemsAllAreas(niches, next, fallback)).slice(
+    problems: keepVisible(problems, chipProblemsForAll(niches, next, fallback)).slice(
       0,
       MAX_TICKED_PROBLEMS,
     ),

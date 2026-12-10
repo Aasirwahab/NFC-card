@@ -671,7 +671,7 @@ describe('save_session_details (§13)', () => {
       null,
     ]);
 
-    const details = JSON.stringify({ prospect_name: 'Tom', problems: [] });
+    const details = JSON.stringify({ prospect_name: 'Tom', problems: ['Idle machine tracking'] });
     // A rep editing the same session three times. Both the after() kick and the
     // cron sweep can reach the same row; a double-enqueue must be impossible.
     for (let i = 0; i < 3; i++) {
@@ -1513,7 +1513,7 @@ describe('release_card (pre-activated, never handed out)', () => {
     await db.query(`select * from public.save_session_details($1, $2, $3::jsonb)`, [
       fx.sessionId,
       fx.userId,
-      JSON.stringify({ prospect_name: 'Tom' }),
+      JSON.stringify({ prospect_name: 'Tom', problems: ['Idle machine tracking'] }),
     ]);
     await expect(
       db.query(`select * from public.release_card($1, $2)`, [fx.sessionId, fx.userId]),
@@ -1542,7 +1542,11 @@ describe('Phase 7: no-tap follow-up, deletion, retention', () => {
     await db.query(`select * from public.save_session_details($1, $2, $3::jsonb)`, [
       sessionId,
       fx.userId,
-      JSON.stringify({ prospect_name: 'Tom', linkedin_url: 'https://www.linkedin.com/in/tom' }),
+      JSON.stringify({
+        prospect_name: 'Tom',
+        linkedin_url: 'https://www.linkedin.com/in/tom',
+        problems: ['Idle machine tracking'],
+      }),
     ]);
     // The enrich job from the save would block nothing here, but keep the queue clean.
     await db.query(`delete from public.jobs where session_id = $1`, [sessionId]);
