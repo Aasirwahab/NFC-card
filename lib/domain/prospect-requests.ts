@@ -4,7 +4,7 @@ import {
   type CountryCode,
 } from 'libphonenumber-js';
 import { z } from 'zod';
-import { profileUrl } from '@/lib/lookup/linkedin';
+import { linkedinProfileHref } from './linkedin';
 import { normaliseProspectContact } from './prospect-answers';
 import {
   isRequestMessageNumber,
@@ -47,8 +47,8 @@ export function normaliseRequestContact(
 
 /** A pasted LinkedIn profile link, with or without the scheme, as the canonical /in/ URL. */
 function linkedinContact(value: string): string | null {
-  const trimmed = value.trim();
-  const url = profileUrl(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  const trimmed = value.trim().replace(/^http:\/\//i, '');
+  const url = linkedinProfileHref(/^https:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
   return url && url.length <= 254 ? url : null;
 }
 

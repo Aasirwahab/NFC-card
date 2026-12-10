@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DELETE, POST } from '@/app/api/landing/[code]/answers/request/route';
+import { REQUEST_CONSENT_VERSION } from '@/lib/domain/prospect-requests';
 
 const set = vi.hoisted(() => vi.fn());
 const jar = vi.hoisted(() => ({
@@ -12,7 +13,7 @@ const rpc = vi.hoisted(() =>
   vi.fn(
     async (): Promise<{
       data: Record<string, string | null> | null;
-      error: { code: string } | null;
+      error: { code: string; message?: string } | null;
     }> => ({
       data: { id: 'r1', kind: 'details', channel: 'whatsapp', best_time: null, status: 'open' },
       error: null,
@@ -69,6 +70,7 @@ it('scopes the requester cookie to the card path so /remove receives it too', as
         channel: 'whatsapp',
         contact: '07712345678',
         consent: true,
+        consentVersion: REQUEST_CONSENT_VERSION,
       }),
     }),
     { params: Promise.resolve({ code: 'ABCDEFGH' }) },
@@ -86,7 +88,11 @@ const post = (body: unknown, contentType = 'application/json', acceptLanguage = 
     new Request('https://x/api/landing/ABCDEFGH/answers/request', {
       method: 'POST',
       headers: { 'content-type': contentType, 'accept-language': acceptLanguage },
-      body: JSON.stringify(body),
+      body: JSON.stringify(
+        body && typeof body === 'object' && !('consentVersion' in body)
+          ? { consentVersion: REQUEST_CONSENT_VERSION, ...body }
+          : body,
+      ),
     }),
     { params: Promise.resolve({ code: 'ABCDEFGH' }) },
   );
@@ -95,6 +101,33 @@ it('does not spend the card quota on a post that fails validation', async () => 
   expect((await post({ kind: 'nonsense' })).status).toBe(400);
   expect((await post({}, 'text/plain')).status).toBe(400);
   expect(spend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['a stale version', { consentVersion: '2026-01-01-v0' }],
+  ['no version', { consentVersion: undefined }],
+])('answers 409 consent_changed for %s before quota or persistence', async (_n, version) => {
+  const body = { kind: 'details', channel: 'whatsapp', contact: '07712345678', consent: true };
+  const res = await post({ ...body, ...version });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: 'consent_changed' });
+  expect(spend).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it('maps the database refusing a channel the rep just switched off to channel_not_offered', async () => {
+  rpc.mockResolvedValueOnce({
+    data: null,
+    error: { code: 'P0001', message: 'channel_not_offered' },
+  });
+  const res = await post({
+    kind: 'details',
+    channel: 'whatsapp',
+    contact: '07712345678',
+    consent: true,
+  });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: 'channel_not_offered' });
 });
 
 it('saves the visitor’s regional number in E.164 for the selected channel', async () => {
@@ -127,6 +160,7 @@ it('reissues a request cookie seen from the old narrow path at the card path', a
         channel: 'whatsapp',
         contact: '07712345678',
         consent: true,
+        consentVersion: REQUEST_CONSENT_VERSION,
       }),
     }),
     { params: Promise.resolve({ code: 'ABCDEFGH' }) },

@@ -110,6 +110,9 @@ describe('prospect request validation and consent', () => {
       '07700 900123',
       'https://www.linkedin.com/in/',
       `https://www.linkedin.com/in/${'a'.repeat(260)}`,
+      'https://www.linkedin.com:8443/in/tom',
+      'https://tom:pw@www.linkedin.com/in/tom',
+      'https://www.linkedin.com/in/tom/details/experience',
     ]) {
       expect(normaliseRequestContact('linkedin', bad), bad).toBeNull();
     }

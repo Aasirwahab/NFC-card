@@ -55,7 +55,7 @@ export const channelField: Record<
 
 const EMAIL =
   /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
-/** Browser-side shape only; the server canonicalises with profileUrl. */
+/** Browser-side shape only; the server canonicalises with linkedinProfileHref. */
 const LINKEDIN_PASTE = /^(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#\s]+/i;
 const E164 = /^\+[1-9]\d{6,14}$/;
 const UK_MOBILE = /^\+447[1-57-9]\d{8}$/;

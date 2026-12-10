@@ -16,6 +16,7 @@ import {
 import type { ContactCard } from '@/lib/domain/vcard';
 import { hasConversation, publicEventName, templatePitch } from '@/lib/domain/pitch';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
+import { linkedinHref } from '@/lib/domain/linkedin';
 import { mayOpenCard } from '@/lib/cards/screen-access';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
@@ -736,7 +737,7 @@ export async function contactForCode(code: string): Promise<ContactCard | null> 
     // Phone off also keeps the rep's number off the card a prospect saves.
     phone: parseFollowupPrefs(profile.followup_prefs).phone_off ? null : profile.phone,
     email: profile.contact_email,
-    linkedinUrl: profile.linkedin_url,
+    linkedinUrl: linkedinHref(profile.linkedin_url),
     website: publicWebsiteHref(business?.website),
     note: publicEventName(event?.name) ? `Met at ${publicEventName(event?.name)}` : null,
   };

@@ -44,7 +44,14 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
 
   if (action === 'write') {
     const country = requestCountry(request.headers.get('accept-language'), resolved.rep.timezone);
-    const parsed = prospectRequestSchema(country).safeParse(await readJson(request));
+    // The form sends the consent version it showed. A page left open across a wording change
+    // (or a client that sends none) is told to reload, before the quota or the database.
+    const { consentVersion, ...body } = ((await readJson(request)) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (consentVersion !== REQUEST_CONSENT_VERSION) return fail('consent_changed', 409);
+    const parsed = prospectRequestSchema(country).safeParse(body);
     if (!parsed.success) return fail('invalid_request', 400);
     // Only the channels this rep has switched on (never Call while Phone is off).
     if (!(offeredChannels(resolved.rep.followupPrefs) as string[]).includes(parsed.data.channel))
@@ -63,6 +70,8 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
       p_requester_token_hash: tokenHash ?? contactTokenHash(token!)!,
       p_answer_token_hash: answerHash,
     });
+    // The rep switched this channel off between the check above and the write.
+    if (error?.message === 'channel_not_offered') return fail('channel_not_offered', 400);
     if (error?.code === 'P0001' || error?.code === 'P0002') {
       const code = ['request_given', 'request_not_ready', 'request_closed'].includes(error.message)
         ? error.message

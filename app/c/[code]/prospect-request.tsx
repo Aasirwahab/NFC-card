@@ -8,6 +8,7 @@ import {
   channelField,
   channelLabels,
   looksLikeRequestContact,
+  REQUEST_CONSENT_VERSION,
   requestConsent,
   type BestTime,
   type RequestChannel,
@@ -123,14 +124,17 @@ export function ProspectRequest({
         contact,
         bestTime,
         consent: true,
+        consentVersion: REQUEST_CONSENT_VERSION,
       });
       setRequest(status.request);
     } catch (caught) {
       setError(
         caught instanceof ApiError && caught.status === 409
-          ? caught.message === 'request_closed'
-            ? 'This contact is closed to new requests.'
-            : 'There may already be a request for this page. Close this and check again.'
+          ? caught.message === 'consent_changed'
+            ? 'This page has been updated. Please reload it and try again.'
+            : caught.message === 'request_closed'
+              ? 'This contact is closed to new requests.'
+              : 'There may already be a request for this page. Close this and check again.'
           : caught instanceof ApiError && caught.status === 429
             ? 'Too many attempts. Please try again later.'
             : caught instanceof ApiError && caught.message === 'channel_not_offered'

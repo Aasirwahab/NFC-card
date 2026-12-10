@@ -29,7 +29,7 @@ async function contact() {
 async function request(sessionId: string, requester = tokenHash, answer: string | null = null) {
   return (
     await db.query<{ id: string }>(
-      `select * from public.replace_prospect_request($1, 'details', 'text', '+447700900123', 'today', '2026-11-14-v1', $2, $3)`,
+      `select * from public.replace_prospect_request($1, 'details', 'whatsapp', '+447700900123', 'today', '2026-11-14-v1', $2, $3)`,
       [sessionId, requester, answer],
     )
   ).rows[0]!;

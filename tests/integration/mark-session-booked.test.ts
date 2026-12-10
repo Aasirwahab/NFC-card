@@ -250,7 +250,7 @@ it('a by-hand mark closes new replies, and Undo opens them again', async () => {
     );
     const reply = () =>
       db.query(
-        "select * from public.replace_prospect_request($1, 'details', 'text', '+447700900123', 'today', '2026-11-14-v1', $2, null)",
+        "select * from public.replace_prospect_request($1, 'details', 'whatsapp', '+447700900123', 'today', '2026-11-14-v1', $2, null)",
         [sessionId, 'a'.repeat(64)],
       );
     const id = await mark(db, sessionId, userId);

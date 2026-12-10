@@ -27,7 +27,17 @@ async function lead() {
   await db.query('update public.sessions set first_viewed_at = now() where id = $1', [sessionId]);
   return { ...fixture, sessionId };
 }
-const ask = (sessionId: string, channel: string, contact: string, requester = hash) =>
+// The request is checked against the rep's current channels, so each ask first switches on the
+// channel it is about (a rep can offer at most three, so not every channel at once).
+const ask = async (sessionId: string, channel: string, contact: string, requester = hash) => {
+  await db.query(
+    `update public.profiles set followup_prefs = jsonb_build_object('v', 1, 'channels', jsonb_build_array($2::text), 'phone_off', $2 <> 'call')
+      where id = (select user_id from public.sessions where id = $1)`,
+    [sessionId, channel],
+  );
+  return rawAsk(sessionId, channel, contact, requester);
+};
+const rawAsk = (sessionId: string, channel: string, contact: string, requester = hash) =>
   db.query<{ id: string; channel: string; contact_value: string }>(
     `select * from public.replace_prospect_request($1, $2, $3, $4, null, '2026-12-10-v2', $5, null)`,
     [sessionId, channel === 'call' ? 'call' : 'details', channel, contact, requester],
@@ -76,6 +86,56 @@ describe('profiles.followup_prefs shape', () => {
   ])('rejects %s', async (_name, prefs) => {
     const { userId } = await seedFixture(db);
     await expect(setPrefs(userId, prefs)).rejects.toThrow(/profiles_followup_prefs_check/);
+  });
+});
+
+describe('the channel is rechecked inside the write', () => {
+  it('refuses a channel the rep has switched off, and the defaults when prefs are unset', async () => {
+    const { sessionId, userId } = await lead();
+    // Unset prefs = LinkedIn, WhatsApp, Email, Phone off.
+    await expect(rawAsk(sessionId, 'call', '+442079460958')).rejects.toThrow(/channel_not_offered/);
+    await expect(rawAsk(sessionId, 'text', '+447700900123')).rejects.toThrow(/channel_not_offered/);
+    expect((await rawAsk(sessionId, 'email', 'a@example.com')).rows[0]).toMatchObject({
+      channel: 'email',
+    });
+    await setPrefs(userId, { v: 1, channels: ['whatsapp'], phone_off: true });
+    await expect(rawAsk(sessionId, 'email', 'a@example.com')).rejects.toThrow(
+      /channel_not_offered/,
+    );
+    await setPrefs(userId, { v: 1, channels: ['call', 'email'], phone_off: false });
+    expect((await rawAsk(sessionId, 'call', '+442079460958')).rows[0]).toMatchObject({
+      channel: 'call',
+    });
+  });
+
+  it('reads the profile row FOR SHARE, so a Settings save and a request cannot interleave', () => {
+    // PGlite has one connection, so it cannot race two sessions: assert the lock is taken after
+    // the session lock and before any write (checked against a real Postgres by hand).
+    const sql = readFileSync(
+      'supabase/migrations/20261210110000_request_channel_recheck.sql',
+      'utf8',
+    );
+    const body = sql.slice(
+      sql.indexOf('create or replace function public.replace_prospect_request'),
+    );
+    const at = (needle: string) => body.indexOf(needle);
+    expect(at('from public.profiles where id = v_session.user_id for share')).toBeGreaterThan(
+      at('for update'),
+    );
+    expect(at('for share')).toBeLessThan(at('insert into public.prospect_requests'));
+    expect(at('channel_not_offered')).toBeLessThan(at('insert into public.prospect_requests'));
+  });
+
+  it('keeps Phone off and the absence of call in step', async () => {
+    const { userId } = await lead();
+    await expect(
+      setPrefs(userId, { v: 1, channels: ['linkedin'], phone_off: false }),
+    ).rejects.toThrow(/profiles_followup_prefs_phone_check/);
+    await expect(
+      setPrefs(userId, { v: 1, channels: ['call', 'linkedin'], phone_off: true }),
+    ).rejects.toThrow(/profiles_followup_prefs_phone_check/);
+    await setPrefs(userId, { v: 1, channels: ['call', 'linkedin'], phone_off: false });
+    await setPrefs(userId, { v: 1, channels: [], phone_off: true });
   });
 });
 
