@@ -21,6 +21,8 @@ import { CONNECTION_NOTE_MAX } from '@/lib/followup/draft';
 import type { ReachTarget } from '@/lib/rep/reach';
 
 const MANUAL_COPY = 'Could not copy. Select the text above and copy it yourself.';
+/** A retry within this long of the last check of the ask reuses it (keeps the tap's activation). */
+const RETRY_FRESH_MS = 15_000;
 const actionLabel: Record<RequestChannel, string> = {
   linkedin: 'Copy draft & open LinkedIn',
   whatsapp: 'Open WhatsApp',
@@ -68,6 +70,8 @@ export function ReachBy({
   const sentSheet = useRef<HTMLDialogElement>(null);
   // Where the hand-off to another app has got to; see lib/domain/sent-prompt.
   const phase = useRef<HandoffPhase>('idle');
+  /** When the open ask was last confirmed still open (0: not confirmed). */
+  const verifiedAt = useRef(0);
   const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reachButton = useRef<HTMLButtonElement>(null);
   // One send at a time, shared by the dock and the sheet: set before any state can catch up.
@@ -202,6 +206,7 @@ export function ReachBy({
   async function stillOpen(live: () => boolean): Promise<boolean> {
     try {
       if (request && !(await recheckRequest({ ...request, sessionId }))) {
+        verifiedAt.current = 0;
         if (!live()) return false;
         setError('This request has changed or was cancelled. Refreshing.');
         router.refresh();
@@ -211,6 +216,7 @@ export function ReachBy({
       if (live()) setError('Could not check this request. Please try again in a moment.');
       return false;
     }
+    verifiedAt.current = Date.now();
     return live();
   }
 
@@ -430,14 +436,20 @@ export function ReachBy({
                   </p>
                 )}
                 {link ? (
-                  // Verified at launch, so this is a plain link the rep taps: it navigates in the
-                  // tap itself and keeps the browser's activation.
+                  // Verified at launch, so a quick retry is a plain link: it navigates in the tap
+                  // itself and keeps the browser's activation. Once that check is older than
+                  // RETRY_FRESH_MS, an ask is checked again first (the inbox poll is slow).
                   <a
                     href={link}
                     {...(channel === 'linkedin'
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
-                    onClick={() => {
+                    onClick={(event) => {
+                      if (request && Date.now() - verifiedAt.current > RETRY_FRESH_MS) {
+                        event.preventDefault();
+                        void (channel === 'linkedin' ? copyThenOpen(link) : openLink(link));
+                        return;
+                      }
                       arm();
                     }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
