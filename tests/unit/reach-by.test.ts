@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_FOLLOWUP_PREFS } from '@/lib/domain/followup-prefs';
-import { askedWarning, effectiveChannel, reachOptions } from '@/lib/domain/reach-by';
+import { askedWarning, effectiveChannel, followupPath, reachOptions } from '@/lib/domain/reach-by';
 import { draftForChannel, fitConnectionNote } from '@/lib/followup/draft';
 import { askedCallLines } from '@/lib/rep/call-ask';
 import { reachTargets } from '@/lib/rep/reach';
@@ -117,5 +117,17 @@ describe('askedCallLines', () => {
       'Phone is off in your channels. Diego asked for a call, so it stays here.',
     ]);
     expect(askedCallLines({ bestTime: null, phoneOff: false, first: 'Diego' })).toEqual([]);
+  });
+});
+
+describe('followupPath', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const request = '22222222-2222-4222-8222-222222222222';
+  it('completes the open request when the rep marks an ask sent', () => {
+    expect(followupPath(id, 'sent', request)).toBe(`/api/sessions/${id}/requests/${request}/done`);
+  });
+  it('keeps the generic send for a follow-up nobody asked for, and met in person', () => {
+    expect(followupPath(id, 'sent', null)).toBe(`/api/sessions/${id}/followup/sent`);
+    expect(followupPath(id, 'met', request)).toBe(`/api/sessions/${id}/followup/met`);
   });
 });

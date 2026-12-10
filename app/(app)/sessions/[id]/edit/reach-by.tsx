@@ -6,13 +6,13 @@ import { ChevronDown, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import signal from '../../../signal.module.css';
 import { ApiError, apiSend } from '@/lib/http/client';
+import { recheckRequest } from '@/lib/browser/request-recheck';
 import { channelLabels, type RequestChannel } from '@/lib/domain/prospect-requests-view';
-import { askedWarning, type ReachOption } from '@/lib/domain/reach-by';
+import { askedWarning, followupPath, type ReachOption } from '@/lib/domain/reach-by';
 import { CONNECTION_NOTE_MAX } from '@/lib/followup/draft';
 import type { ReachTarget } from '@/lib/rep/reach';
 
-const followupPath = (id: string, kind: 'sent' | 'met') =>
-  `/api/sessions/${encodeURIComponent(id)}/followup/${kind}`;
+const MANUAL_COPY = 'Could not copy. Select the text above and copy it yourself.';
 const actionLabel: Record<RequestChannel, string> = {
   linkedin: 'Copy draft & open LinkedIn',
   whatsapp: 'Open WhatsApp',
@@ -25,12 +25,15 @@ const actionLabel: Record<RequestChannel, string> = {
  * One lead's follow-up: the channel (the prospect's ask, else the rep's choice for this lead,
  * else the rep's first channel), one main action for it, and a sheet to change it. Nothing here
  * sends anything or marks anything sent by itself: the rep sends by hand, then taps Mark as sent.
+ *
+ * The channel comes from the server's current answer (`initial`) unless the rep chose one for
+ * THIS ask; a new or replaced ask (a different request id) clears the choice and the action state.
  */
 export function ReachBy({
   sessionId,
   first,
   initial,
-  asked,
+  request,
   options,
   targets,
   shareText,
@@ -39,7 +42,8 @@ export function ReachBy({
   sessionId: string;
   first: string;
   initial: RequestChannel | null;
-  asked: RequestChannel | null;
+  /** The prospect's open ask, if any: its id is what the rep's actions are checked against. */
+  request: { id: string; channel: RequestChannel; contact: string } | null;
   options: ReachOption[];
   targets: Record<RequestChannel, ReachTarget>;
   shareText: string;
@@ -47,12 +51,29 @@ export function ReachBy({
 }) {
   const router = useRouter();
   const sheet = useRef<HTMLDialogElement>(null);
-  const [channel, setChannel] = useState(initial);
+  const asked = request?.channel ?? null;
+  const requestKey = request?.id ?? '';
+  const [override, setOverride] = useState<{ key: string; channel: RequestChannel } | null>(null);
+  const channel = override?.key === requestKey ? override.channel : initial;
+  // Saves of the choice run one after another, so the last tap is the one that is stored.
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
+  // The request id the rep marked sent for ('' = no ask). Kept past the ask closing, so the
+  // confirmation shows after the refresh; a different ask hides it.
+  const [sent, setSent] = useState<string | null>(null);
   const [notes, setNotes] = useState<Partial<Record<RequestChannel, string>>>({});
   const [done, setDone] = useState<'copied' | 'opened' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [warn, setWarn] = useState(false);
+  const [seenKey, setSeenKey] = useState(requestKey);
+  if (seenKey !== requestKey) {
+    setSeenKey(requestKey);
+    setDone(null);
+    setNotes({});
+    setBusy(false);
+    setWarn(false);
+    setError('');
+  }
   const bar = useRef<HTMLDivElement>(null);
   const draftBox = useRef<HTMLTextAreaElement>(null);
 
@@ -90,53 +111,92 @@ export function ReachBy({
     setWarn(other);
     if (!other) sheet.current?.close();
     if (next === channel) return;
-    setChannel(next);
+    setOverride({ key: requestKey, channel: next });
     setDone(null);
     setError('');
+    saves.current = saves.current
+      .then(() =>
+        apiSend(`/api/sessions/${encodeURIComponent(sessionId)}/channel`, 'POST', {
+          channel: next,
+        }),
+      )
+      .then(
+        () => undefined,
+        () => setError('Could not save this choice. It applies until you leave this screen.'),
+      );
+  }
+
+  /**
+   * The ask on screen may have been withdrawn or replaced since it was drawn. Before opening
+   * anything for it, check that this exact request is still open; if not, refresh instead.
+   */
+  async function stillOpen(): Promise<boolean> {
+    if (!request) return true;
     try {
-      await apiSend(`/api/sessions/${encodeURIComponent(sessionId)}/channel`, 'POST', {
-        channel: next,
-      });
+      if (await recheckRequest({ ...request, sessionId })) return true;
+      setError('This request has changed or was cancelled. Refreshing.');
+      router.refresh();
     } catch {
-      setError('Could not save this choice. It applies until you leave this screen.');
+      setError('Could not check this request. Please try again in a moment.');
     }
+    return false;
+  }
+
+  async function openLink(href: string) {
+    setError('');
+    if (!(await stillOpen())) return;
+    setDone('opened');
+    window.location.href = href;
   }
 
   async function copyThenOpen(url: string) {
     setError('');
-    // The write starts inside the tap and the tab opens before we wait for it, so neither is
-    // blocked as a popup or a clipboard call outside a user gesture.
-    const copying = navigator.clipboard.writeText(text);
+    if (over) return;
+    // The copy starts inside the tap, so it is not a clipboard call outside a user gesture. The
+    // tab opens only once the ask is confirmed still open; the link under the message opens it
+    // if the browser blocked the tab.
+    const copying = copyText(text);
+    if (!(await stillOpen())) return;
     window.open(url, '_blank', 'noopener,noreferrer');
+    setDone('copied');
+    if (!(await copying)) setError(MANUAL_COPY);
+  }
+
+  /** Clipboard access can be missing or refused: never let it throw out of a tap. */
+  async function copyText(value: string): Promise<boolean> {
     try {
-      await copying;
-      setDone('copied');
+      await navigator.clipboard.writeText(value);
+      return true;
     } catch {
-      setError('Could not copy. Select the text above and copy it yourself.');
+      return false;
     }
   }
 
   async function copyAgain() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setError('');
-    } catch {
-      setError('Could not copy. Select the text above and copy it yourself.');
-    }
+    if (over) return;
+    setError((await copyText(text)) ? '' : MANUAL_COPY);
   }
 
   async function markSent(kind: 'sent' | 'met' = 'sent') {
     setBusy(true);
     setError('');
     try {
-      await apiSend(followupPath(sessionId, kind), 'POST');
+      // Sent with an open ask completes that exact request (under the session lock); met in
+      // person, and a send nobody asked for, use the follow-up endpoints.
+      await apiSend(followupPath(sessionId, kind, request?.id ?? null), 'POST');
+      if (kind === 'sent') setSent(requestKey);
       router.refresh();
     } catch (caught) {
+      const status = caught instanceof ApiError ? caught.status : 0;
       setError(
-        caught instanceof ApiError && caught.status === 409
+        status === 409
           ? 'This follow-up is already closed.'
-          : 'Could not save. Try again.',
+          : status === 404 && request
+            ? 'This request has changed or was cancelled. Refreshing.'
+            : 'Could not save. Try again.',
       );
+      if (status === 404 && request) router.refresh();
+    } finally {
       setBusy(false);
     }
   }
@@ -152,9 +212,11 @@ export function ReachBy({
   }
 
   const link = target?.href;
+  // Met in person with nothing asked: nothing to send. An open ask still gets its action.
+  const idle = metInPerson && !request;
   return (
     <section aria-label="Follow up" className="my-4 grid gap-3">
-      {channel === 'linkedin' && link && !metInPerson ? (
+      {channel === 'linkedin' && link && !idle ? (
         <div className="border-line bg-surface rounded-xl border p-4">
           <label
             htmlFor="reach-draft"
@@ -189,19 +251,33 @@ export function ReachBy({
         ref={bar}
         className="fixed inset-x-0 bottom-0 z-10 grid gap-2 border-t border-[var(--signal-hair)] bg-[var(--signal-ground)] px-[var(--signal-gutter)] pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]"
       >
-        {metInPerson ? (
+        {idle ? (
           <p role="status" className="text-ink py-2 text-center text-sm">
             Met in person. Nothing to send.
           </p>
         ) : (
           <>
-            {done ? (
+            {sent !== null && (sent === requestKey || requestKey === '') ? (
+              <p role="status" className="text-ink text-sm">
+                Marked as sent{request ? `. ${first} will see you replied` : ''}.
+              </p>
+            ) : done ? (
               <>
                 <p role="status" className="text-ink text-sm">
                   {done === 'copied'
                     ? `Copied. Tap Mark as sent once you've sent it in ${channel ? channelLabels[channel] : 'the app'}.`
                     : `Opened. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                 </p>
+                {channel === 'linkedin' && link ? (
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-ink-2 text-sm underline"
+                  >
+                    LinkedIn did not open? Open it here.
+                  </a>
+                ) : null}
                 <button
                   type="button"
                   className={`${signal.primary} w-full`}
@@ -218,7 +294,7 @@ export function ReachBy({
                     type="button"
                     className={`${signal.primary} w-full`}
                     disabled={over}
-                    onClick={() => copyThenOpen(link)}
+                    onClick={() => void copyThenOpen(link)}
                   >
                     {actionLabel.linkedin}
                   </button>
@@ -229,6 +305,15 @@ export function ReachBy({
                     You paste it into LinkedIn and send it yourself.
                   </p>
                 </>
+              ) : request ? (
+                <button
+                  type="button"
+                  className={`${signal.primary} w-full`}
+                  onClick={() => void openLink(link)}
+                >
+                  {actionLabel[channel]}
+                  {first !== 'They' && channel === 'call' ? ` ${first}` : ''}
+                </button>
               ) : (
                 <a
                   href={link}
@@ -246,7 +331,13 @@ export function ReachBy({
             ) : null}
             <div className="flex gap-2">
               {done === 'copied' ? (
-                <Button type="button" variant="secondary" className="flex-1" onClick={copyAgain}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="flex-1"
+                  disabled={over}
+                  onClick={() => void copyAgain()}
+                >
                   Copy again
                 </Button>
               ) : null}

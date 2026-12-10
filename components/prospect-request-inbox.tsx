@@ -8,6 +8,7 @@ import type { RepRequest } from '@/lib/db/requests';
 import { channelLabels, bestTimeLabels } from '@/lib/domain/prospect-requests-view';
 import { requestReplyLink } from '@/lib/domain/prospect-request-reply';
 import { pollRequests } from '@/lib/browser/request-poll';
+import { recheckRequest } from '@/lib/browser/request-recheck';
 import { apiGet, apiSend } from '@/lib/http/client';
 
 export function ProspectRequestInbox({
@@ -105,11 +106,8 @@ function RequestRow({
     setError('');
     try {
       // A cached row is not permission: recheck this exact request and channel.
-      const current = await apiGet<{ requests: RepRequest[] }>(
-        `/api/requests?contact=${encodeURIComponent(row.sessionId)}`,
-      );
-      const fresh = current.requests.find((request) => request.id === row.id);
-      if (!fresh || fresh.channel !== row.channel || fresh.contact !== row.contact) {
+      const fresh = await recheckRequest(row);
+      if (!fresh) {
         setOpened(false);
         setError('This request has changed or was cancelled. Refreshing the list.');
         onStale();

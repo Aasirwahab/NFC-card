@@ -143,7 +143,9 @@ export default async function EditSessionPage({
       sessionId={id}
       first={first}
       initial={channel}
-      asked={(ask?.channel ?? null) as RequestChannel | null}
+      request={
+        ask ? { id: ask.id, channel: ask.channel as RequestChannel, contact: ask.contact } : null
+      }
       options={reachOptions(prefs, ask?.channel ?? null, first)}
       targets={reachTargets(
         session,

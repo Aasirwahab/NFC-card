@@ -38,3 +38,19 @@ export const askedWarning = (first: string, channel: RequestChannel) =>
 /** The Home call-ask line: "Best time: ..." only when the prospect gave one. */
 export const phoneOffLine = (first: string) =>
   `Phone is off in your channels. ${first} asked for a call, so it stays here.`;
+
+/**
+ * Where "Mark as sent" and "Met in person" post. A send with an open ask completes THAT request
+ * (so the prospect sees it answered and the lead leaves Reply now); the generic endpoint is for
+ * a follow-up nobody asked for.
+ */
+export function followupPath(
+  sessionId: string,
+  kind: 'sent' | 'met',
+  requestId: string | null,
+): string {
+  const session = `/api/sessions/${encodeURIComponent(sessionId)}`;
+  return kind === 'sent' && requestId
+    ? `${session}/requests/${encodeURIComponent(requestId)}/done`
+    : `${session}/followup/${kind}`;
+}

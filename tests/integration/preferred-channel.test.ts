@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { createTestDb, seedFixture } from './harness';
 
@@ -69,17 +68,27 @@ it("refuses another rep's session, an unknown session, and one pending removal",
   }
 });
 
-it('is callable only by the service role', () => {
-  const sql = readFileSync(
-    'supabase/migrations/20261210080000_session_preferred_channel.sql',
-    'utf8',
-  );
-  expect(sql).toMatch(
-    /revoke execute on function public\.set_preferred_channel\(uuid, uuid, text\)\s+from public, anon, authenticated/,
-  );
-  expect(sql).toMatch(
-    /grant execute on function public\.set_preferred_channel\(uuid, uuid, text\) to service_role/,
-  );
+it('is callable only by the service role: the effective privileges, not the grant text', async () => {
+  const db = await createTestDb();
+  try {
+    for (const fn of [
+      'public.set_preferred_channel(uuid, uuid, text)',
+      'public.mark_met_in_person(uuid, uuid)',
+    ]) {
+      const { rows } = await db.query<{ role: string; allowed: boolean }>(
+        `select r as role, has_function_privilege(r, $1, 'execute') as allowed
+           from unnest(array['anon', 'authenticated', 'service_role']) r`,
+        [fn],
+      );
+      expect(Object.fromEntries(rows.map((row) => [row.role, row.allowed])), fn).toEqual({
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      });
+    }
+  } finally {
+    await db.close();
+  }
 });
 
 const met = (db: Awaited<ReturnType<typeof createTestDb>>, s: string, u: string) =>
@@ -146,5 +155,75 @@ it('met in person does not overwrite a sent follow-up and is refused while remov
     ).rejects.toThrow(/sessions_followup_outcome_check/);
   } finally {
     await db2.close();
+  }
+});
+
+it('mark met -> prospect asks for contact -> rep replies: the ask completes and the meeting stays recorded', async () => {
+  const db = await createTestDb();
+  try {
+    const { userId, sessionId } = await setup(db);
+    await db.query('update public.sessions set first_viewed_at = now() where id = $1', [sessionId]);
+    expect(await met(db, sessionId, userId)).toBe(true);
+    expect(await state(db, sessionId)).toEqual({ o: 'met_in_person', sent: null, events: 0 });
+
+    // A prospect can still ask after the meeting (met in person is not a closing outcome).
+    const asked = await db.query<{ id: string; status: string }>(
+      `select * from public.replace_prospect_request($1, 'details', 'whatsapp', '+447700900123', null, '2026-12-10-v2', $2, null)`,
+      [sessionId, 'a'.repeat(64)],
+    );
+    expect(asked.rows[0]).toMatchObject({ status: 'open' });
+
+    // The rep's reply completes that exact request, under the session lock.
+    const done = await db.query<{ ok: boolean }>(
+      'select public.mark_prospect_request_done($1, $2, $3) as ok',
+      [sessionId, asked.rows[0]!.id, userId],
+    );
+    expect(done.rows[0]!.ok).toBe(true);
+    const after = await db.query<{ status: string }>(
+      'select status from public.prospect_requests where id = $1',
+      [asked.rows[0]!.id],
+    );
+    expect(after.rows[0]!.status).toBe('done');
+    const finalState = await state(db, sessionId);
+    expect(finalState.o).toBe('met_in_person');
+    expect(finalState.sent).not.toBeNull();
+    const open = await db.query<{ n: number }>(
+      "select count(*)::int as n from public.prospect_requests where session_id = $1 and status = 'open'",
+      [sessionId],
+    );
+    expect(open.rows[0]!.n).toBe(0);
+  } finally {
+    await db.close();
+  }
+});
+
+it('marking an ask sent closes only that request: a withdrawn or replaced one is refused', async () => {
+  const db = await createTestDb();
+  try {
+    const { userId, sessionId, other } = await setup(db);
+    await db.query('update public.sessions set first_viewed_at = now() where id = $1', [sessionId]);
+    const ask = (hash: string) =>
+      db
+        .query<{ id: string }>(
+          `select * from public.replace_prospect_request($1, 'details', 'email', 'a@example.com', null, '2026-12-10-v2', $2, null)`,
+          [sessionId, hash],
+        )
+        .then((r) => r.rows[0]!.id);
+    const done = (request: string, user = userId) =>
+      db
+        .query<{ ok: boolean }>('select public.mark_prospect_request_done($1, $2, $3) as ok', [
+          sessionId,
+          request,
+          user,
+        ])
+        .then((r) => r.rows[0]!.ok);
+    const first = await ask('a'.repeat(64));
+    const second = await ask('a'.repeat(64)); // replaces the first
+    expect(await done(first)).toBe(false); // the one the rep saw was replaced
+    expect((await state(db, sessionId)).sent).toBeNull();
+    expect(await done(second, other)).toBe(false); // another rep's session
+    expect(await done(second)).toBe(true);
+  } finally {
+    await db.close();
   }
 });
