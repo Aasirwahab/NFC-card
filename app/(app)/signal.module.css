@@ -1623,7 +1623,6 @@ details[open] > .portfolioSummary svg {
   background: transparent;
   color: var(--signal-ink);
   font-size: 1.125rem;
-  outline: none;
   appearance: none;
 }
 
@@ -1757,4 +1756,16 @@ details[open] > .portfolioSummary svg {
   text-decoration: underline;
   text-transform: uppercase;
   touch-action: manipulation;
+}
+
+/* One focus ring: the wrapper draws it (border + halo), the input inside has none. */
+.shell .peopleSearch input:focus-visible {
+  outline: none;
+}
+
+.personRow .wrap-anywhere,
+.personRow .personCompany {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

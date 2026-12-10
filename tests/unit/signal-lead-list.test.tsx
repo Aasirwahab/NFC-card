@@ -8,6 +8,7 @@ import {
   chipMatches,
   eventSections,
   highlightParts,
+  newestEventsFirst,
   type PeopleChip,
   type PeopleLead,
 } from '@/lib/rep/people';
@@ -91,6 +92,7 @@ const lead = (id: string, over: Partial<PeopleLead> = {}): PeopleLead => ({
   id,
   eventId: 'event',
   group: 'waiting',
+  cardFree: false,
   name: `Person ${id}`,
   company: null,
   initials: 'P',
@@ -190,20 +192,21 @@ it('highlights case-insensitively, escapes the query and keeps the original casi
   expect(highlightParts('plain', 'x')).toEqual([{ text: 'plain', match: false }]);
 });
 
-it('narrows by chip: Hot, Waiting and Card-free map to the lead groups', () => {
+it('narrows by chip: Hot and Waiting map to lead groups, Card-free to leads without a card', () => {
   const leads = [
     lead('w', { group: 'waiting' }),
     lead('h', { group: 'hot' }),
-    lead('s', { group: 'saved' }),
+    lead('s', { group: 'saved', cardFree: true }),
+    lead('m', { group: 'saved' }),
     lead('r', { group: 'reply-now' }),
     lead('n', { group: null, eventId: 'other' }),
   ];
   const ids = (chip: PeopleChip) =>
     leads.filter((item) => chipMatches(item, chip)).map(({ id }) => id);
-  expect(ids('all')).toEqual(['w', 'h', 's', 'r', 'n']);
+  expect(ids('all')).toEqual(['w', 'h', 's', 'm', 'r', 'n']);
   expect(ids('hot')).toEqual(['h']);
   expect(ids('waiting')).toEqual(['w']);
-  expect(ids('saved')).toEqual(['s']);
+  expect(ids('card-free')).toEqual(['s']);
   expect(ids('event:other')).toEqual(['n']);
   const html = view(leads, { chip: 'hot' });
   expect(html).toContain('Person h');
@@ -240,9 +243,9 @@ it('preselects the event chip from ?event= and ignores an unknown event', () => 
 
 it('orders event sections newest first, dated before undated, with No event last', () => {
   const leads = [
-    lead('1', { eventId: 'older' }),
+    lead('1', { eventId: 'older', registeredAt: now.getTime() - 5 * day }),
     lead('2', { eventId: 'event' }),
-    lead('3', { eventId: 'undated' }),
+    lead('3', { eventId: 'undated', registeredAt: now.getTime() - 9 * day }),
     lead('4', { eventId: 'gone' }),
   ];
   const sections = eventSections(
@@ -270,7 +273,7 @@ it('opens the newest section, shows two rows then Show N more, and collapses the
     ...Array.from({ length: 8 }, (_, i) =>
       lead(`s${i}`, { registeredAt: now.getTime() - i * day, group: null, status: 'Met' }),
     ),
-    lead('old', { eventId: 'older', name: 'Old Person' }),
+    lead('old', { eventId: 'older', name: 'Old Person', registeredAt: now.getTime() - 30 * day }),
   ];
   const html = view(leads);
   expect(html).toMatch(/aria-expanded="true".*Fleet Summit<\/bdi> 08\.12<\/span><span[^>]*>8</);
@@ -323,4 +326,34 @@ it('clamps negative attention counts before displaying the badge and breakdown',
 
 it('falls back to UTC for dates and hours when the stored timezone is invalid', () => {
   expect(people([base], undefined, 'Invalid/Zone')).toBe(people([base]));
+});
+
+it('orders events and chips by the latest person met, then date, with Unsorted last', () => {
+  const evs = [
+    { id: 'u', name: 'Unsorted', eventDate: null },
+    { id: 'dated', name: 'Dated', eventDate: '2026-12-07' },
+    { id: 'hire', name: 'Plant Hire Expo', eventDate: null },
+    { id: 'empty', name: 'Empty', eventDate: '2026-12-01' },
+  ];
+  const leads = [
+    lead('1', { eventId: 'hire', registeredAt: Date.parse('2026-12-09T10:00:00Z') }),
+    lead('2', { eventId: 'u', registeredAt: Date.parse('2026-12-09T11:00:00Z') }),
+    lead('3', { eventId: 'dated', registeredAt: Date.parse('2026-12-03T10:00:00Z') }),
+  ];
+  expect(newestEventsFirst(evs, leads).map(({ id }) => id)).toEqual([
+    'hire',
+    'dated',
+    'empty',
+    'u',
+  ]);
+  expect(eventSections(leads, evs).map(({ id }) => id)).toEqual(['hire', 'dated', 'u']);
+  const html = renderToStaticMarkup(
+    <PeopleView
+      leads={leads}
+      events={evs}
+      state={{ search: '', chip: 'all', open: {}, expanded: {} }}
+      onChange={() => {}}
+    />,
+  );
+  expect(html).toMatch(/Plant Hire Expo.*Dated.*Empty.*Unsorted/);
 });

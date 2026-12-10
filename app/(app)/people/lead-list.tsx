@@ -194,7 +194,7 @@ export function PeopleView({
   const sections = eventSections(scoped, events);
   const chips = [
     ...groupChips,
-    ...newestEventsFirst(events).map(({ id, name }) => ({
+    ...newestEventsFirst(events, leads).map(({ id, name }) => ({
       key: `event:${id}` as const,
       label: name,
     })),

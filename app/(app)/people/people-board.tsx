@@ -37,6 +37,7 @@ export function People({
       id: lead.id,
       eventId: lead.eventId,
       group: lead.group,
+      cardFree: !session.cards,
       name: lead.name,
       company: lead.company,
       initials: lead.initials,

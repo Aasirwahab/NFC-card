@@ -5,6 +5,8 @@ export type PeopleLead = {
   id: string;
   eventId: string;
   group: LeadGroup | null;
+  /** Captured without a card. */
+  cardFree: boolean;
   name: string;
   company: string | null;
   initials: string;
@@ -23,14 +25,14 @@ export type PeopleLead = {
 
 export type PeopleEvent = { id: string; name: string; eventDate: string | null };
 
-/** all, a lead group (hot, waiting, saved = card-free), or `event:<id>`. */
-export type PeopleChip = 'all' | 'hot' | 'waiting' | 'saved' | `event:${string}`;
+/** all, a lead group (hot, waiting) or card-free, or `event:<id>`. */
+export type PeopleChip = 'all' | 'hot' | 'waiting' | 'card-free' | `event:${string}`;
 
 export const groupChips = [
   { key: 'all', label: 'All' },
   { key: 'hot', label: 'Hot' },
   { key: 'waiting', label: 'Waiting' },
-  { key: 'saved', label: 'Card-free' },
+  { key: 'card-free', label: 'Card-free' },
 ] as const satisfies readonly { key: PeopleChip; label: string }[];
 
 export const NO_EVENT = 'none';
@@ -41,21 +43,39 @@ export function filterLeads<T extends { searchText: string }>(leads: T[], search
   return query ? leads.filter(({ searchText }) => searchText.toLowerCase().includes(query)) : leads;
 }
 
-export function chipMatches(lead: Pick<PeopleLead, 'group' | 'eventId'>, chip: PeopleChip) {
+export function chipMatches(
+  lead: Pick<PeopleLead, 'group' | 'eventId' | 'cardFree'>,
+  chip: PeopleChip,
+) {
   if (chip === 'all') return true;
+  if (chip === 'card-free') return lead.cardFree;
   if (chip.startsWith('event:')) return lead.eventId === chip.slice('event:'.length);
   return lead.group === chip;
 }
 
-/** Newest event first; events without a date go last, in the order they arrived. */
-export function newestEventsFirst<T extends { eventDate: string | null }>(events: T[]): T[] {
+/**
+ * Events by the most recent person met there, then by event date, then as they arrived.
+ * "Unsorted" goes last.
+ */
+export function newestEventsFirst<T extends { id: string; name: string; eventDate: string | null }>(
+  events: T[],
+  leads: Pick<PeopleLead, 'eventId' | 'registeredAt'>[],
+): T[] {
+  const latest = new Map<string, number>();
+  for (const { eventId, registeredAt } of leads)
+    if (registeredAt > (latest.get(eventId) ?? -Infinity)) latest.set(eventId, registeredAt);
+  const key = ({ id, eventDate }: T) => {
+    const dated = Date.parse(eventDate ?? '');
+    return latest.get(id) ?? (Number.isFinite(dated) ? dated : -Infinity);
+  };
   return events
     .map((event, index) => ({ event, index }))
-    .sort((a, b) => {
-      if (a.event.eventDate && b.event.eventDate && a.event.eventDate !== b.event.eventDate)
-        return b.event.eventDate.localeCompare(a.event.eventDate);
-      return Number(!a.event.eventDate) - Number(!b.event.eventDate) || a.index - b.index;
-    })
+    .sort(
+      (a, b) =>
+        Number(a.event.name === 'Unsorted') - Number(b.event.name === 'Unsorted') ||
+        key(b.event) - key(a.event) ||
+        a.index - b.index,
+    )
     .map(({ event }) => event);
 }
 
@@ -76,7 +96,7 @@ export type EventSection = {
 export function eventSections(leads: PeopleLead[], events: PeopleEvent[]): EventSection[] {
   const known = new Set(events.map(({ id }) => id));
   const byRecent = [...leads].sort((a, b) => b.registeredAt - a.registeredAt);
-  const sections = newestEventsFirst(events).map(({ id, name, eventDate }) => ({
+  const sections = newestEventsFirst(events, leads).map(({ id, name, eventDate }) => ({
     id,
     name,
     date: eventShortDate(eventDate),
