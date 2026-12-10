@@ -1,19 +1,19 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, ChevronDown, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import signal from '../../../signal.module.css';
+import { ActiveTab } from '../lead-tabs';
 import { ApiError, apiSend } from '@/lib/http/client';
 import { recheckRequest } from '@/lib/browser/request-recheck';
 import { channelLabels, type RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { askedWarning, followupPath, type ReachOption } from '@/lib/domain/reach-by';
 import {
+  HANDOFF_WINDOW_MS,
   nextHandoff,
   sentPromptBack,
-  sentPromptNote,
-  sentPromptTitle,
   type HandoffPhase,
   type PageEvent,
 } from '@/lib/domain/sent-prompt';
@@ -65,6 +65,11 @@ export function ReachBy({
   const sentSheet = useRef<HTMLDialogElement>(null);
   // Where the hand-off to another app has got to; see lib/domain/sent-prompt.
   const phase = useRef<HandoffPhase>('idle');
+  const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reachButton = useRef<HTMLButtonElement>(null);
+  // One send at a time, shared by the dock and the sheet: set before any state can catch up.
+  const sending = useRef(false);
+  const followActive = useContext(ActiveTab) === 'follow';
   const asked = request?.channel ?? null;
   const requestKey = request?.id ?? '';
   const [override, setOverride] = useState<{ key: string; channel: RequestChannel } | null>(null);
@@ -87,6 +92,7 @@ export function ReachBy({
   useLayoutEffect(() => {
     token.current += 1;
     phase.current = 'idle';
+    clearTimeout(launchTimer.current);
     return () => {
       token.current += 1;
     };
@@ -97,11 +103,16 @@ export function ReachBy({
       const event: PageEvent = document.visibilityState === 'visible' ? 'visible' : 'hidden';
       const next = nextHandoff(phase.current, event);
       phase.current = next.phase;
-      if (next.ask) setPromptFor(actionKey);
+      // Only while Follow up is on show, and only for this lead, ask and channel.
+      if (next.ask && followActive) {
+        clearTimeout(launchTimer.current);
+        setPromptFor({ key: `${sessionId}|${actionKey}`, token: token.current });
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [actionKey]);
+  }, [sessionId, actionKey, followActive]);
+  useEffect(() => () => clearTimeout(launchTimer.current), []);
   // The save in flight, by operation id: it clears when that save settles, whatever the channel.
   const [busyOp, setBusyOp] = useState<number | null>(null);
   const busy = busyOp !== null;
@@ -117,8 +128,9 @@ export function ReachBy({
     setWarn(false);
     setError('');
   }
-  // The "Did you send it?" sheet is open for this ask and channel (null = closed). Last state hook.
-  const [promptFor, setPromptFor] = useState<string | null>(null);
+  // The "Did you send it?" sheet belongs to one lead, ask and channel, and to the hand-off token it
+  // was asked under (null = closed). Last state hook.
+  const [promptFor, setPromptFor] = useState<{ key: string; token: number } | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const draftBox = useRef<HTMLTextAreaElement>(null);
 
@@ -193,6 +205,18 @@ export function ReachBy({
     return live();
   }
 
+  /**
+   * A hand-off to another app has started. The prompt only follows if the page goes away within a
+   * few seconds: a blocked popup or an unhandled link must not ask on some later, unrelated return.
+   */
+  function arm() {
+    phase.current = nextHandoff(phase.current, 'handoff').phase;
+    clearTimeout(launchTimer.current);
+    launchTimer.current = setTimeout(() => {
+      phase.current = nextHandoff(phase.current, 'expire').phase;
+    }, HANDOFF_WINDOW_MS);
+  }
+
   /** A pending action's view of "still current": checked right before every write or navigation. */
   function start() {
     const started = token.current;
@@ -205,7 +229,7 @@ export function ReachBy({
     setError('');
     if (!(await stillOpen(live)) || !live()) return;
     setDoneFor({ key: captured, kind: 'opened' });
-    phase.current = nextHandoff(phase.current, 'handoff').phase;
+    arm();
     // Verified: from here a failed launch is retried with a plain link, tapped by the rep.
     window.location.href = href;
   }
@@ -220,7 +244,7 @@ export function ReachBy({
     const copied = await copyText(text, live);
     if (!live()) return;
     window.open(url, '_blank', 'noopener,noreferrer');
-    phase.current = nextHandoff(phase.current, 'handoff').phase;
+    arm();
     setDoneFor({ key: captured, kind: copied ? 'copied' : 'opened' });
     if (!copied) setError(MANUAL_COPY);
   }
@@ -247,6 +271,8 @@ export function ReachBy({
   async function markSent(kind: 'sent' | 'met' = 'sent') {
     // The ask this tap was made for: the request and the confirmation both use it.
     const { live } = start();
+    if (sending.current) return;
+    sending.current = true;
     const requestId = request?.id ?? null;
     const key = requestKey;
     const op = ++ops.current;
@@ -256,7 +282,7 @@ export function ReachBy({
       // Sent with an open ask completes that exact request (under the session lock); met in
       // person, and a send nobody asked for, use the follow-up endpoints.
       await apiSend(followupPath(sessionId, kind, requestId), 'POST');
-      if (kind === 'sent') setSent(key);
+      if (kind === 'sent' && live()) setSent(key);
       router.refresh();
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : 0;
@@ -270,6 +296,7 @@ export function ReachBy({
             : 'Could not save. Try again.',
       );
     } finally {
+      sending.current = false;
       setBusyOp((now) => (now === op ? null : now));
     }
   }
@@ -285,8 +312,13 @@ export function ReachBy({
   }
 
   const link = target?.href;
-  const askSent = promptFor !== null && promptFor === actionKey && sent === null;
-  useEffect(() => {
+  const askSent =
+    promptFor !== null &&
+    promptFor.key === `${sessionId}|${actionKey}` &&
+    followActive &&
+    sent !== requestKey;
+  // Layout effect: when the lead, ask, channel or tab moves on, the sheet is gone as it commits.
+  useLayoutEffect(() => {
     const dialog = sentSheet.current;
     if (!dialog) return;
     if (askSent && !dialog.open) dialog.showModal();
@@ -303,9 +335,12 @@ export function ReachBy({
             htmlFor="reach-draft"
             className="text-ink-2 flex justify-between gap-2 font-mono text-[11px] tracking-wide uppercase"
           >
-            <span>Draft message · from what they see</span>
+            <span>{channelLabels[channel]} draft</span>
             {channel === 'linkedin' ? (
-              <span className={over ? 'text-crit' : undefined} aria-live="polite">
+              <span
+                className={`shrink-0 whitespace-nowrap ${over ? 'text-crit' : ''}`}
+                aria-live="polite"
+              >
                 {text.length} / {CONNECTION_NOTE_MAX}
               </span>
             ) : null}
@@ -358,7 +393,7 @@ export function ReachBy({
 
       <div
         ref={bar}
-        className="fixed inset-x-0 bottom-0 z-10 grid gap-2 border-t border-[var(--signal-hair)] bg-[var(--signal-ground)] px-[var(--signal-gutter)] pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]"
+        className="fixed inset-x-0 bottom-0 z-10 grid gap-1.5 border-t border-[var(--signal-hair)] bg-[var(--signal-ground)] px-[var(--signal-gutter)] pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom,0px))]"
       >
         {idle ? (
           <p role="status" className="text-ink py-2 text-center text-sm">
@@ -368,15 +403,23 @@ export function ReachBy({
           <>
             {showSent ? (
               <p role="status" className="text-ink text-sm">
-                Marked as sent{request ? `. ${first} will see you replied` : ''}.
+                Marked as sent
+                {request ? (
+                  <>
+                    . <bdi dir="auto">{first}</bdi> will see you replied
+                  </>
+                ) : null}
+                .
               </p>
             ) : done ? (
               <>
-                <p role="status" className="text-ink text-sm">
-                  {done === 'copied'
-                    ? `Copied. Tap Mark as sent once you've sent it in ${channel ? channelLabels[channel] : 'the app'}.`
-                    : `Sent you to ${channel ? channelLabels[channel] : 'the app'}. Did it open? Try again below. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
-                </p>
+                {askSent ? null : (
+                  <p role="status" className="text-ink text-sm">
+                    {done === 'copied'
+                      ? `Draft copied. Paste it in ${channel ? channelLabels[channel] : 'the app'}, then tap Mark as sent.`
+                      : `Sent you to ${channel ? channelLabels[channel] : 'the app'}. Did it open? Try again below. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
+                  </p>
+                )}
                 {link ? (
                   // Verified at launch, so this is a plain link the rep taps: it navigates in the
                   // tap itself and keeps the browser's activation.
@@ -386,7 +429,7 @@ export function ReachBy({
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
                     onClick={() => {
-                      phase.current = nextHandoff(phase.current, 'handoff').phase;
+                      arm();
                     }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
                   >
@@ -417,7 +460,7 @@ export function ReachBy({
                     {target?.search
                       ? 'No profile link yet, so this opens a LinkedIn search for their name. '
                       : ''}
-                    You paste it into LinkedIn and send it yourself.
+                    Paste and send it in LinkedIn.
                   </p>
                 </>
               ) : request ? (
@@ -427,24 +470,35 @@ export function ReachBy({
                   onClick={() => void openLink(link)}
                 >
                   {actionLabel[channel]}
-                  {first !== 'They' && channel === 'call' ? ` ${first}` : ''}
+                  {first !== 'They' && channel === 'call' ? (
+                    <>
+                      {' '}
+                      <bdi dir="auto">{first}</bdi>
+                    </>
+                  ) : null}
                 </button>
               ) : (
                 <a
                   href={link}
                   onClick={() => {
-                    phase.current = nextHandoff(phase.current, 'handoff').phase;
+                    arm();
                     setDoneFor({ key: actionKey, kind: 'opened' });
                   }}
                   className={`${signal.primary} w-full`}
                 >
                   {actionLabel[channel]}
-                  {first !== 'They' && channel === 'call' ? ` ${first}` : ''}
+                  {first !== 'They' && channel === 'call' ? (
+                    <>
+                      {' '}
+                      <bdi dir="auto">{first}</bdi>
+                    </>
+                  ) : null}
                 </a>
               )
             ) : channel ? (
               <p className="text-ink-2 text-sm">
-                There is no {channelLabels[channel]} detail for {first} yet. Pick another way below.
+                There is no {channelLabels[channel]} detail for <bdi dir="auto">{first}</bdi> yet.
+                Pick another way below.
               </p>
             ) : null}
             <div className="flex gap-2">
@@ -460,9 +514,10 @@ export function ReachBy({
                 </Button>
               ) : null}
               <Button
+                ref={reachButton}
                 type="button"
                 variant="secondary"
-                className="min-w-0 flex-1"
+                className="min-h-11 min-w-0 flex-1"
                 aria-haspopup="dialog"
                 onClick={() => {
                   setWarn(false);
@@ -485,7 +540,7 @@ export function ReachBy({
       >
         <div className="flex items-center justify-between">
           <h2 id="reach-title" className="text-lg font-semibold">
-            Reach {first === 'They' ? 'them' : first} by
+            Reach {first === 'They' ? 'them' : <bdi dir="auto">{first}</bdi>} by
           </h2>
           <button
             type="button"
@@ -559,13 +614,17 @@ export function ReachBy({
       <dialog
         ref={sentSheet}
         aria-labelledby="sent-title"
-        onClose={() => setPromptFor(null)}
+        onClose={() => {
+          setPromptFor(null);
+          // Back to a control the rep can see, not to whatever had focus before they left.
+          reachButton.current?.focus();
+        }}
         className="bg-surface text-ink m-0 mt-auto w-full max-w-none rounded-t-2xl p-5 backdrop:bg-black/60"
       >
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 id="sent-title" className="text-xl font-semibold" dir="auto">
-              {sentPromptTitle(first)}
+              Did you send it to {first === 'They' ? 'them' : <bdi dir="auto">{first}</bdi>}?
             </h2>
             <p className="text-ink-2 text-sm">{sentPromptBack(channel)}</p>
           </div>
@@ -589,11 +648,12 @@ export function ReachBy({
           </Button>
           <button
             type="button"
-            className={signal.primary}
+            className={`${signal.primary} !normal-case`}
             disabled={busy}
             onClick={() => {
               sentSheet.current?.close();
-              void markSent('sent');
+              // Only for the hand-off this sheet was asked under.
+              if (promptFor && promptFor.token === token.current) void markSent('sent');
             }}
           >
             <Check size={18} aria-hidden="true" />
@@ -601,7 +661,7 @@ export function ReachBy({
           </button>
         </div>
         <p className="text-ink-2 mt-3 text-sm" dir="auto">
-          {sentPromptNote(first)}
+          Sent moves {first === 'They' ? 'them' : <bdi dir="auto">{first}</bdi>} to Waiting on them.
         </p>
       </dialog>
     </section>

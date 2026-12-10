@@ -29,13 +29,21 @@ export function LeadSummary({
   const filled = filledSteps(steps);
   return (
     <>
-      <p className={`${signal.label} wrap-anywhere`}>
-        {company ? <span dir="auto">{company} · </span> : null}
-        {eventName ? <span dir="auto">{eventName} · </span> : null}
-        <span>{metOn}</span>
+      <p className="text-ink-2 truncate text-sm">
+        {company ? (
+          <>
+            <bdi dir="auto">{company}</bdi> ·{' '}
+          </>
+        ) : null}
+        {eventName ? (
+          <>
+            <bdi dir="auto">{eventName}</bdi> ·{' '}
+          </>
+        ) : null}
+        {metOn}
       </p>
       {ask ? (
-        <p className={`${signal.label} ${signal.requestAsk}`}>
+        <p className={`${signal.label} ${signal.requestAsk} ${signal.askPill}`}>
           <span className={`${signal.queueDot} ${signal.askDot}`} aria-hidden="true" />
           {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]}{' '}
           <span className={signal.nowrap}>

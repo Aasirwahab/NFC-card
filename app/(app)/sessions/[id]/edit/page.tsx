@@ -34,8 +34,7 @@ import {
   leadGroup,
   relativeTime,
 } from '@/lib/rep/board';
-import { hasConversation } from '@/lib/domain/pitch';
-import { heldForReview } from '@/lib/domain/render-state';
+import { pageAvailability } from '@/lib/domain/render-state';
 import { leadProgress } from '@/lib/rep/lead-progress';
 import { resolveTab } from '@/lib/domain/lead-tabs';
 import { LeadSummary } from './lead-summary';
@@ -175,18 +174,18 @@ export default async function EditSessionPage({
     Boolean(session.details_completed_at) || Boolean(ask),
   );
   const reviewBeforeLive = Boolean(profile?.review_before_live);
-  const held = !session.rep_pitch?.trim() && heldForReview(reviewBeforeLive, session);
   const steps = leadProgress({
     registered_at: session.registered_at,
     card_id: session.card_id,
-    complete: hasConversation(session),
+    availability: pageAvailability(session, reviewBeforeLive),
     enrichment_status: session.enrichment_status,
     enrichment_completed_at: session.enrichment_completed_at,
     rep_pitch: session.rep_pitch,
     rep_pitch_edited_at: session.rep_pitch_edited_at,
     pitch_approved_at: session.pitch_approved_at,
+    pitch_approved_revision: session.pitch_approved_revision,
+    details_revision: session.details_revision,
     first_viewed_at: session.first_viewed_at,
-    held,
     booking: activeBooking ? { created_at: activeBooking.created_at } : null,
   });
   // The header flame is the board's own Hot group: tapped, nothing asked, not booked.
@@ -205,6 +204,7 @@ export default async function EditSessionPage({
             ? [{ status: 'confirmed', starts_at: activeBooking.starts_at }]
             : [],
           followup_outcome: session.followup_outcome,
+          followup_sent_at: session.followup_sent_at,
         },
         reviewBeforeLive,
       ),
@@ -246,6 +246,7 @@ export default async function EditSessionPage({
       <div>
         <DetailsForm
           lead={lead}
+          booking={showBooking ? <MarkBooked sessionId={id} booked={booked} /> : null}
           hot={hot}
           initialTab={initialTab}
           hasFollowUp={Boolean(session.details_completed_at) || Boolean(ask)}
@@ -262,8 +263,8 @@ export default async function EditSessionPage({
           aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
         >
-          {showBooking ? <MarkBooked sessionId={id} booked={booked} /> : null}
-          <ProspectRequestInbox initial={requests} sessionId={id} />
+          {/* The dock handles the first ask; the list is for any further ones. */}
+          {requests.length > 1 ? <ProspectRequestInbox initial={requests} sessionId={id} /> : null}
           {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
             <p className="text-ink-2 my-3 text-sm">
               {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}

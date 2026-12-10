@@ -918,8 +918,7 @@
 .saveBar {
   position: sticky;
   z-index: 10;
-  /* Above the follow-up bar when this lead has one (set on the form by "Reach by"). */
-  bottom: var(--reach-bar-height, 0px);
+  bottom: 0;
   display: grid;
   gap: 6px;
   margin-inline: calc(-1 * var(--signal-gutter));
@@ -1324,6 +1323,7 @@ details[open] > .portfolioSummary svg {
   padding-inline: 6px;
   border-radius: var(--signal-control-radius);
   color: var(--signal-muted);
+  white-space: nowrap;
   font: 500 0.8125rem/1.15 var(--font-mono);
   letter-spacing: 0.035em;
   text-align: center;
@@ -1345,10 +1345,28 @@ details[open] > .portfolioSummary svg {
   display: none;
 }
 
+.askPill {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 12px;
+  border: 1px solid var(--signal-accent);
+  border-radius: 999px;
+}
+
+@media (max-width: 359px) {
+  .leadTabs a {
+    padding-inline: 2px;
+    font-size: 0.6875rem;
+    letter-spacing: 0.02em;
+  }
+}
+
 .progress {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+  align-items: start;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1362,7 +1380,8 @@ details[open] > .portfolioSummary svg {
 .progress li::before {
   height: 6px;
   border-radius: 3px;
-  background: var(--signal-raised);
+  /* A non-text mark: at least 3:1 against the page in both themes. */
+  background: var(--signal-field);
   content: '';
 }
 

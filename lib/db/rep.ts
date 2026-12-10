@@ -124,6 +124,8 @@ export type BoardSession = SessionListItem &
     has_rep_pitch: boolean;
     /** 'met_in_person' closes the follow-up without a send. */
     followup_outcome?: string | null;
+    /** Set when the rep marked a follow-up sent. */
+    followup_sent_at?: string | null;
     openRequest: {
       channel: RequestChannel;
       created_at: string;
@@ -190,7 +192,7 @@ export async function listSessions(
     };
     const readPage = async (after?: string) => {
       let query = sessionsQuery(
-        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, rep_pitch, bookings(status, starts_at), prospect_requests(id, status, channel, created_at, best_time)`,
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, followup_sent_at, rep_pitch, bookings(status, starts_at), prospect_requests(id, status, channel, created_at, best_time)`,
       )
         .eq('prospect_requests.status', 'open')
         .order('id')

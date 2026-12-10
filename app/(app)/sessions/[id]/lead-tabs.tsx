@@ -1,9 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import signal from '../../signal.module.css';
 import { leadTabLabels, leadTabs, resolveTab, tabHref, type LeadTab } from '@/lib/domain/lead-tabs';
+
+/** The tab on show, for anything inside a tab that must act only while it is visible. */
+export const ActiveTab = createContext<LeadTab>('follow');
 
 /**
  * Follow up · Details · Their page. Follow up and Details are two views of the same edit screen

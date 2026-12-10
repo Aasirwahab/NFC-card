@@ -16,16 +16,16 @@ export type ProgressStep = {
 export type ProgressInput = {
   registered_at: string;
   card_id: string | null;
-  /** The lead has a conversation to build a page from. */
-  complete: boolean;
+  /** What a tap on the card gets: from `pageAvailability`, the same read the landing page uses. */
+  availability: 'no_details' | 'held' | 'ready';
   enrichment_status: string;
   enrichment_completed_at: string | null;
   rep_pitch: string | null;
   rep_pitch_edited_at: string | null;
   pitch_approved_at: string | null;
+  pitch_approved_revision: number | null;
+  details_revision: number;
   first_viewed_at: string | null;
-  /** The rep reviews each page before it goes live, and has not approved this one yet. */
-  held: boolean;
   /** The active booking (confirmed, rescheduled or marked by hand), or null. */
   booking: { created_at: string | null } | null;
 };
@@ -33,10 +33,11 @@ export type ProgressInput = {
 export function leadProgress(input: ProgressInput): ProgressStep[] {
   const finished = input.enrichment_status === 'completed' || input.enrichment_status === 'failed';
   const edited = Boolean(input.rep_pitch?.trim());
-  const live = Boolean(input.card_id) && input.complete && !input.held && (edited || finished);
+  const live = Boolean(input.card_id) && input.availability === 'ready' && (edited || finished);
   const liveAt = live
     ? ((edited ? input.rep_pitch_edited_at : null) ??
-      input.pitch_approved_at ??
+      // An approval only counts for the run it covered.
+      (input.pitch_approved_revision === input.details_revision ? input.pitch_approved_at : null) ??
       input.enrichment_completed_at)
     : null;
   const viewed = Boolean(input.first_viewed_at);

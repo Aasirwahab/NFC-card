@@ -61,7 +61,7 @@ describe('Signal board', () => {
         },
         true,
       ),
-    ).toEqual({ ...lead, viewed: true, booked: true, held: true, metInPerson: false });
+    ).toEqual({ ...lead, viewed: true, booked: true, held: true, metInPerson: false, sent: false });
     expect(
       boardLeadState({ ...countSession, bookings: [{ status: 'cancelled' }] }, true),
     ).toMatchObject({ booked: false, held: true });
@@ -130,6 +130,13 @@ describe('Signal board', () => {
   it('keeps booked leads waiting and preserves card-free triage', () => {
     expect(leadGroup({ ...lead, booked: true, viewed: true }, false)).toBe('waiting');
     expect(leadGroup({ ...lead, booked: true }, true)).toBe('waiting');
+    // A sent follow-up waits on them, viewed or not; an open ask or Needs you still comes first.
+    expect(leadGroup({ ...lead, viewed: true, sent: true }, false)).toBe('waiting');
+    expect(leadGroup({ ...lead, viewed: true, sent: true }, true)).toBe('reply-now');
+    expect(leadGroup({ ...lead, complete: false, sent: true }, false)).toBe('needs-you');
+    expect(
+      boardLeadState({ ...countSession, followup_sent_at: '2026-12-08T12:00:00Z' }, false).sent,
+    ).toBe(true);
     expect(leadGroup(lead, true, { cardFree: true })).toBe('saved');
     expect(leadGroup({ ...lead, complete: false }, false, { cardFree: true })).toBe('needs-you');
   });

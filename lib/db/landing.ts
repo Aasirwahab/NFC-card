@@ -10,6 +10,7 @@ import {
 import {
   isHeld,
   isUnverifiedSticker,
+  pageAvailability,
   viewForSession,
   type ProspectView,
 } from '@/lib/domain/render-state';
@@ -436,8 +437,8 @@ async function readGate(code: string): Promise<PageGate> {
   if (session?.erasure_requested_at || !(await mayOpenCard(card, code, session)))
     return { kind: 'missing' };
   if (!session) return { kind: 'no_session' };
-  if (!session.details_completed_at || !hasConversation(session))
-    return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
+  const noDetails = pageAvailability(session, false) === 'no_details';
+  if (noDetails) return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
 
   const profile = readOne(
     'gate profile read',
@@ -445,7 +446,7 @@ async function readGate(code: string): Promise<PageGate> {
   );
   if (!profile) return { kind: 'unavailable' };
 
-  return isHeld(profile.review_before_live, session)
+  return pageAvailability(session, profile.review_before_live) === 'held'
     ? { kind: 'held', session }
     : { kind: 'ready', session };
 }

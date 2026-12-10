@@ -141,7 +141,7 @@ function RequestRow({
           href={`/sessions/${encodeURIComponent(row.sessionId)}/edit`}
           className="underline-offset-4 hover:underline"
         >
-          {name}
+          <bdi dir="auto">{name}</bdi>
         </Link>
         {row.kind === 'call'
           ? ' asked you to call them'
@@ -149,8 +149,7 @@ function RequestRow({
             ? ' asked you to message them'
             : ' asked you to send the details'}
         <span className="text-ink-2 font-normal">
-          {' '}
-          · {channelLabels[row.channel]}
+          {'\u00A0'}· {channelLabels[row.channel]}
           {row.bestTime ? ` · ${bestTimeLabels[row.bestTime].toLowerCase()}` : ''}
         </span>
       </p>

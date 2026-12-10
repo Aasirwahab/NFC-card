@@ -58,7 +58,9 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         <Link href="/dashboard" aria-label="Back to Today">
           ←
         </Link>
-        <h1 className="min-w-0 wrap-anywhere">{title}</h1>
+        <h1 className="min-w-0 wrap-anywhere" dir="auto">
+          {title}
+        </h1>
       </header>
       <LeadTabs id={id} current="page" />
     </>

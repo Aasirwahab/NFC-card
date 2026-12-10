@@ -52,6 +52,29 @@ it('saves a dirty carded lead with a conversation before showing Their page', as
   await vi.waitFor(() => expect(push).toHaveBeenCalledWith('/sessions/capture-test/preview'));
 });
 
+it('never leaves for Their page with unsaved edits and no conversation to save', () => {
+  vi.mocked(sameDraft).mockReturnValue(false);
+  renderToStaticMarkup(
+    <DetailsForm
+      session={{ ...session, card_id: 'card' } as Row<'sessions'>}
+      niches={[]}
+      fallbackProblems={[]}
+      eventName={null}
+      cardCode="ABCDEFGH"
+      events={[]}
+      lookupEnabled={false}
+      scanEnabled={false}
+      aiEnabled={false}
+      justRegistered={false}
+    />,
+  );
+  const preview = vi.mocked(LeadTabs).mock.calls.at(-1)?.[0].onPreview;
+  expect(preview?.()).toBe(true);
+  expect(apiSend).not.toHaveBeenCalled();
+  expect(push).not.toHaveBeenCalled();
+  vi.mocked(sameDraft).mockReset();
+});
+
 describe('capture scanner', () => {
   it.each([
     [false, 'Scan LinkedIn or contact QR'],

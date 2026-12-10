@@ -66,7 +66,7 @@ import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 import { printedCode } from '@/lib/cards/issue-batch';
 import { leadTitle } from '@/lib/rep/board';
-import { LeadTabs, useLeadTab } from '../lead-tabs';
+import { ActiveTab, LeadTabs, useLeadTab } from '../lead-tabs';
 import { ConnectCard } from '../connect-card';
 import { LeadContactActions } from '../../../lead-contact-actions';
 import signal from '../../../signal.module.css';
@@ -98,6 +98,7 @@ export function DetailsForm({
   justRegistered,
   reach,
   lead,
+  booking,
   hot = false,
   initialTab = 'details',
   hasFollowUp = false,
@@ -122,6 +123,8 @@ export function DetailsForm({
   reach?: React.ReactNode;
   /** The top of the Follow up tab: where they met, the open ask, the progress bar. */
   lead?: React.ReactNode;
+  /** Mark as booked, under the progress bar. */
+  booking?: React.ReactNode;
   /** The lead has been viewed and nothing is asked or booked: the board's Hot group. */
   hot?: boolean;
   /** The tab the server chose: ?tab= if given, else Follow up when there is something to follow up. */
@@ -314,8 +317,6 @@ export function DetailsForm({
   const draftJson = JSON.stringify(draftNow);
   const dirty = !sameDraft(draftNow, baseline);
   const action = draftAction({ saved, dirty });
-  // The Save bar belongs to Details and the follow-up dock to Follow up, so the two never stack.
-  const showSaveBar = tab === 'details';
   useEffect(() => {
     if (action === 'skip') return;
     const timer = setTimeout(() => {
@@ -691,7 +692,7 @@ export function DetailsForm({
   return (
     <div
       data-reach-host
-      style={{ paddingBottom: 'var(--reach-bar-height, 0px)' }}
+      style={tab === 'follow' ? { paddingBottom: 'var(--reach-bar-height, 0px)' } : undefined}
       className={`${signal.capture} [&_input]:scroll-mb-64 [&_select]:scroll-mb-64 [&_textarea]:scroll-mb-64`}
       // The keyboard goes away when the rep scrolls past it, taps a chip, or presses Enter
       // in a one-line field, so the form is never stuck half-covered.
@@ -733,21 +734,19 @@ export function DetailsForm({
         onSelect={selectTab}
         onPreview={() => {
           if (saving) return true;
-          if (
-            sameDraft(draftNow, baseline) ||
-            (session.card_id &&
-              !hasConversation({
-                problems: keepVisible(problems, quickSelect),
-                custom_problems: customProblems,
-              }))
-          )
-            return false;
-          void save('preview');
+          if (sameDraft(draftNow, baseline)) return false;
+          // Unsaved edits are never dropped by leaving: save first (a missing conversation is said
+          // on Details, with the field focused) and go to Their page only once that has worked.
+          if (tab === 'follow') {
+            selectTab('details');
+            setTimeout(() => void save('preview'), 0);
+          } else void save('preview');
           return true;
         }}
       />
       <div className={signal.pane} hidden={tab !== 'follow'}>
         {lead}
+        {booking}
         <section className={signal.noteCard} aria-label="Your private note">
           <p className={signal.label}>
             <span>Your private note · Only you</span>
@@ -761,7 +760,7 @@ export function DetailsForm({
             </button>
           )}
         </section>
-        {reach}
+        <ActiveTab.Provider value={tab}>{reach}</ActiveTab.Provider>
       </div>
       <div className={signal.pane} hidden={tab !== 'details'}>
         {reach ? null : (
@@ -885,6 +884,7 @@ export function DetailsForm({
           <Field label={cardTick('name', 'Their name')} htmlFor="name">
             <Input
               id="name"
+              dir="auto"
               value={name}
               onBlur={() => searchOnLeave('name')}
               onChange={(e) =>
@@ -903,6 +903,7 @@ export function DetailsForm({
           <Field label={cardTick('company', 'Company')} htmlFor="company">
             <Input
               id="company"
+              dir="auto"
               value={company}
               onBlur={() => searchOnLeave('company')}
               onChange={(e) =>
@@ -1049,6 +1050,7 @@ export function DetailsForm({
           </label>
           <Textarea
             id="memorable"
+            dir="auto"
             rows={1}
             value={memorable}
             onChange={(e) => setMemorable(e.target.value)}
@@ -1303,54 +1305,52 @@ export function DetailsForm({
 
         {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
           so a long form never hides the button or its feedback. */}
-        {showSaveBar ? (
-          <div className={signal.saveBar} ref={saveBar}>
-            {offline && !saving ? (
-              <p
-                className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
-                role="status"
-              >
-                {status.label}
-              </p>
-            ) : null}
-            {error ? (
-              <p
-                className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
-                role="alert"
-              >
-                {error}
-              </p>
-            ) : null}
-            {saved && !error ? (
-              <p
-                className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium"
-                role="status"
-              >
-                {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="secondary"
-                className={signal.saveSecondary}
-                onClick={() => void save()}
-                disabled={saving}
-              >
-                Save
-              </Button>
-              <button
-                type="button"
-                className={signal.primary}
-                onClick={() =>
-                  status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
-                }
-                disabled={saving}
-              >
-                {saving ? 'Saving…' : 'Save & next'}
-              </button>
-            </div>
+        <div className={signal.saveBar} ref={saveBar}>
+          {offline && !saving ? (
+            <p
+              className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="status"
+            >
+              {status.label}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="alert"
+            >
+              {error}
+            </p>
+          ) : null}
+          {saved && !error ? (
+            <p
+              className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="status"
+            >
+              {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              className={signal.saveSecondary}
+              onClick={() => void save()}
+              disabled={saving}
+            >
+              Save
+            </Button>
+            <button
+              type="button"
+              className={signal.primary}
+              onClick={() =>
+                status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
+              }
+              disabled={saving}
+            >
+              {saving ? 'Saving…' : 'Save & next'}
+            </button>
           </div>
-        ) : null}
+        </div>
       </div>
     </div>
   );
@@ -1667,6 +1667,7 @@ function NoteBox({
       <Textarea
         ref={inputRef}
         id="quick-note"
+        dir="auto"
         rows={1}
         value={value}
         onChange={(e) => setValue(e.target.value)}

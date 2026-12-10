@@ -120,8 +120,10 @@ it('offers a retry that revalidates after a hand-off, and says Copied only after
   };
   const opened = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' } }, linkedin);
   expect(opened).toContain('Did it open? Try again.');
-  expect(opened).not.toContain('Copied.');
+  expect(opened).not.toContain('Draft copied.');
   expect(opened).not.toMatch(/Opened\./);
   expect(opened).toContain('target="_blank"');
-  expect(seeded({ 4: { key: 'r1|linkedin', kind: 'copied' } }, linkedin)).toContain('Copied.');
+  expect(seeded({ 4: { key: 'r1|linkedin', kind: 'copied' } }, linkedin)).toContain(
+    'Draft copied. Paste it in LinkedIn, then tap Mark as sent.',
+  );
 });

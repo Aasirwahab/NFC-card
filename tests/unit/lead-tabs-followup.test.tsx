@@ -9,7 +9,11 @@ import { LeadSummary } from '@/app/(app)/sessions/[id]/edit/lead-summary';
 import { LeadTabs } from '@/app/(app)/sessions/[id]/lead-tabs';
 import { followupPath } from '@/lib/domain/reach-by';
 import { resolveTab, tabHref } from '@/lib/domain/lead-tabs';
-import { nextHandoff, sentPromptBack, sentPromptNote } from '@/lib/domain/sent-prompt';
+import { nextHandoff, sentPromptBack } from '@/lib/domain/sent-prompt';
+import { pageAvailability } from '@/lib/domain/render-state';
+import { ReachBy } from '@/app/(app)/sessions/[id]/edit/reach-by';
+import { DEFAULT_FOLLOWUP_PREFS } from '@/lib/domain/followup-prefs';
+import { reachOptions } from '@/lib/domain/reach-by';
 import {
   filledSteps,
   leadProgress,
@@ -50,14 +54,15 @@ describe('lead tabs', () => {
 const base: ProgressInput = {
   registered_at: '2026-12-08T14:36:00Z',
   card_id: 'c1',
-  complete: true,
+  availability: 'ready',
   enrichment_status: 'queued',
   enrichment_completed_at: null,
   rep_pitch: null,
   rep_pitch_edited_at: null,
   pitch_approved_at: null,
   first_viewed_at: null,
-  held: false,
+  pitch_approved_revision: null,
+  details_revision: 1,
   booking: null,
 };
 
@@ -85,7 +90,8 @@ describe('lead progress', () => {
   });
   it('is not live while the rep still has to approve it, or with no card', () => {
     const done = { ...base, enrichment_status: 'completed' };
-    expect(leadProgress({ ...done, held: true })[1]!.reached).toBe(false);
+    expect(leadProgress({ ...done, availability: 'held' })[1]!.reached).toBe(false);
+    expect(leadProgress({ ...done, availability: 'no_details' })[1]!.reached).toBe(false);
     expect(leadProgress({ ...done, card_id: null })[1]!.reached).toBe(false);
   });
   it('uses the approval time when the rep reviews, the rep edit time for their own words', () => {
@@ -94,8 +100,13 @@ describe('lead progress', () => {
       enrichment_status: 'completed',
       enrichment_completed_at: '2026-12-08T14:38:00Z',
     };
-    expect(leadProgress({ ...done, pitch_approved_at: '2026-12-08T14:50:00Z' })[1]!.at).toBe(
+    const approved = { ...done, pitch_approved_at: '2026-12-08T14:50:00Z', details_revision: 2 };
+    expect(leadProgress({ ...approved, pitch_approved_revision: 2 })[1]!.at).toBe(
       '2026-12-08T14:50:00Z',
+    );
+    // An approval of an earlier run is not when this page went live.
+    expect(leadProgress({ ...approved, pitch_approved_revision: 1 })[1]!.at).toBe(
+      '2026-12-08T14:38:00Z',
     );
     expect(
       leadProgress({ ...done, rep_pitch: 'Mine', rep_pitch_edited_at: '2026-12-08T14:40:00Z' })[1]!
@@ -170,13 +181,17 @@ describe('Did you send it? prompt', () => {
     expect(run('hidden', 'visible')).toEqual([false, false]);
     expect(run('handoff', 'visible')).toEqual([false, false]);
   });
+  it('lets an unconfirmed launch expire, so a later app switch never asks', () => {
+    expect(run('handoff', 'expire', 'hidden', 'visible')).toEqual([false, false, false, false]);
+    // Once the page has gone away the window no longer matters.
+    expect(run('handoff', 'hidden', 'expire', 'visible')).toEqual([false, false, false, true]);
+  });
   it('stops waiting when the lead, ask or channel changes', () => {
     expect(run('handoff', 'hidden', 'reset', 'visible')).toEqual([false, false, false, false]);
   });
   it('names where they came back from and what Sent does', () => {
     expect(sentPromptBack('call')).toBe('You just came back from your call.');
     expect(sentPromptBack('whatsapp')).toBe('You just came back from WhatsApp.');
-    expect(sentPromptNote('Tom')).toBe('Sent moves Tom to Waiting on them.');
   });
   it('Sent uses the dock path: completes the open request, else the generic send', () => {
     expect(followupPath('s1', 'sent', 'r1')).toBe('/api/sessions/s1/requests/r1/done');
@@ -215,9 +230,7 @@ describe('the lead screen', () => {
   // The pane a marker sits in, and whether that pane is hidden.
   const paneOf = (html: string, marker: string) => {
     const before = html.slice(0, html.indexOf(marker));
-    const open = before.lastIndexOf('<div class="');
-    const panes = [...before.matchAll(/<div class="[^"]*"( hidden="")?>/g)];
-    void open;
+    const panes = [...before.matchAll(/<div class="_pane_[^"]*"( hidden="")?>/g)];
     return panes.at(-1)?.[1] ? 'hidden' : 'shown';
   };
   it('shows the dock on Follow up and hides it on Details', () => {
@@ -226,8 +239,8 @@ describe('the lead screen', () => {
     expect(paneOf(render('details'), 'LEAD-SUMMARY')).toBe('hidden');
   });
   it('keeps the Save bar to Details, so it never stacks on the dock', () => {
-    expect(render('follow')).not.toContain('Save &amp; next');
-    expect(render('details')).toContain('Save &amp; next');
+    expect(paneOf(render('follow'), 'Save &amp; next')).toBe('hidden');
+    expect(paneOf(render('details'), 'Save &amp; next')).toBe('shown');
   });
   it('shows the private note on Follow up for the rep, read from the rep-only session', () => {
     expect(render('follow')).toContain('Your private note · Only you');
@@ -248,5 +261,52 @@ describe('the private note and the prospect page', () => {
   it('is not used by anything under the prospect route', () => {
     const view = readFileSync('app/c/[code]/prospect-view.tsx', 'utf8');
     expect(view).not.toMatch(/memorable_info|memorableInfo|\.memorable\b/);
+  });
+});
+
+describe('the sheet markup', () => {
+  const html = renderToStaticMarkup(
+    <ReachBy
+      sessionId="s1"
+      first="مريم"
+      initial="whatsapp"
+      request={null}
+      options={reachOptions(DEFAULT_FOLLOWUP_PREFS, null, 'مريم')}
+      targets={{
+        linkedin: { href: null, text: null },
+        whatsapp: { href: 'https://wa.me/1?text=Hi', text: 'Hi' },
+        email: { href: null, text: null },
+        call: { href: null, text: null },
+        text: { href: null, text: null },
+      }}
+      shareText=""
+      metInPerson={false}
+    />,
+  );
+  it('isolates the name in English copy and has sentence-case Not yet / Sent', () => {
+    expect(html).toContain('<bdi dir="auto">مريم</bdi>');
+    expect(html).toContain('Sent moves');
+    expect(html).toContain('Not yet');
+    expect(html).toContain('>Sent</button>');
+    expect(html).not.toContain('Undo');
+  });
+});
+
+describe('page availability (shared with the landing page)', () => {
+  const s = {
+    details_completed_at: '2026-12-08T10:00:00Z',
+    problems: ['Fleet downtime'],
+    custom_problems: null,
+    rep_pitch: null,
+    enrichment_status: 'completed',
+    details_revision: 1,
+    pitch_approved_revision: null,
+  };
+  it('needs saved details and a conversation, then follows the review rule', () => {
+    expect(pageAvailability({ ...s, details_completed_at: null }, false)).toBe('no_details');
+    expect(pageAvailability({ ...s, problems: [] }, false)).toBe('no_details');
+    expect(pageAvailability(s, false)).toBe('ready');
+    expect(pageAvailability(s, true)).toBe('held');
+    expect(pageAvailability({ ...s, pitch_approved_revision: 1 }, true)).toBe('ready');
   });
 });

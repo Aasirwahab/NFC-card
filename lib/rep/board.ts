@@ -14,6 +14,8 @@ export type LeadState = {
   approved: boolean;
   /** The rep met them and has nothing to send: the follow-up is done. */
   metInPerson?: boolean;
+  /** The rep marked a follow-up sent: the ball is with them now. */
+  sent?: boolean;
 };
 
 export type LeadStateSession = Pick<
@@ -27,7 +29,8 @@ export type LeadStateSession = Pick<
   | 'pitch_approved_revision'
   | 'bookings'
   | 'followup_outcome'
->;
+> &
+  Partial<Pick<BoardSession, 'followup_sent_at'>>;
 
 export function boardLeadState(session: LeadStateSession, reviewBeforeLive: boolean): LeadState {
   return {
@@ -39,6 +42,7 @@ export function boardLeadState(session: LeadStateSession, reviewBeforeLive: bool
     edited: session.has_rep_pitch,
     approved: session.pitch_approved_revision === session.details_revision,
     metInPerson: session.followup_outcome === 'met_in_person',
+    sent: Boolean(session.followup_sent_at),
   };
 }
 
@@ -146,6 +150,8 @@ export function leadGroup(
   if (lead.booked) return lead.complete ? 'waiting' : 'needs-you';
   if (hasOpenRequest) return 'reply-now';
   if (needsAttention(lead)) return 'needs-you';
+  // A sent follow-up waits on them, even once they have viewed the page.
+  if (lead.sent) return 'waiting';
   if (lead.metInPerson) return 'saved';
   if (lead.viewed) return 'hot';
   if (

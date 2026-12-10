@@ -50,7 +50,7 @@ export function MarkBooked({
   }
 
   return (
-    <section aria-label="Booking" className="border-line bg-surface my-4 rounded-xl border p-4">
+    <section aria-label="Booking" className="grid gap-2">
       {booked ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-ink text-sm font-semibold" role="status">
@@ -61,6 +61,7 @@ export function MarkBooked({
               type="button"
               variant="secondary"
               size="sm"
+              className="min-h-11"
               disabled={busy}
               onClick={() => run('DELETE')}
             >
@@ -69,23 +70,36 @@ export function MarkBooked({
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="text-ink-2 grid gap-1 text-sm">
-            {zone ? `When (optional) · Your time (${zone})` : 'When (optional)'}
-            <input
-              type="datetime-local"
-              value={when}
-              onChange={(event) => setWhen(event.target.value)}
-              className="border-line bg-surface text-ink h-11 rounded-lg border px-3 text-base"
-            />
-          </label>
-          <Button type="button" disabled={busy} onClick={() => run('POST')}>
-            Mark as booked
-          </Button>
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-11"
+              disabled={busy}
+              onClick={() => run('POST')}
+            >
+              Mark as booked
+            </Button>
+          </div>
+          <details>
+            <summary className="text-ink-2 flex min-h-11 cursor-pointer items-center text-sm underline">
+              Add a time
+            </summary>
+            <label className="text-ink-2 grid gap-1 text-sm">
+              {zone ? `When (optional) · Your time (${zone})` : 'When (optional)'}
+              <input
+                type="datetime-local"
+                value={when}
+                onChange={(event) => setWhen(event.target.value)}
+                className="border-line bg-surface text-ink h-11 rounded-lg border px-3 text-base"
+              />
+            </label>
+          </details>
+        </>
       )}
       {error ? (
-        <p role="alert" className="text-crit mt-2 text-sm">
+        <p role="alert" className="text-crit text-sm">
           {error}
         </p>
       ) : null}
