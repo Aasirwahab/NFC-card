@@ -1647,7 +1647,7 @@ details[open] > .portfolioSummary svg {
 
 .chipRow {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   margin-inline: calc(var(--signal-gutter) * -1);
   padding-inline: var(--signal-gutter);
   overflow-x: auto;
@@ -1661,10 +1661,10 @@ details[open] > .portfolioSummary svg {
 
 .chip {
   display: inline-flex;
-  min-height: 48px;
+  min-height: 44px;
   flex: none;
   align-items: center;
-  padding-inline: 1.125rem;
+  padding-inline: 14px;
   border: 1px solid var(--signal-hair);
   border-radius: 999px;
   color: var(--signal-ink);
@@ -1678,6 +1678,14 @@ details[open] > .portfolioSummary svg {
   background: var(--signal-ink);
   color: var(--signal-ground);
   font-weight: 600;
+}
+
+.shell .chip {
+  min-height: 44px;
+}
+
+.chipRow[data-more='true'] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
 }
 
 .chip:active {
@@ -1743,7 +1751,35 @@ details[open] > .portfolioSummary svg {
 }
 
 .personStatus {
+  max-width: 9rem;
   text-align: end;
+}
+
+.eventDate {
+  color: var(--signal-muted);
+}
+
+.personRow:has(.openLead:focus-visible) {
+  outline: 2px solid var(--signal-accent);
+  outline-offset: 2px;
+  border-radius: var(--signal-control-radius);
+}
+
+.askDot {
+  margin-inline-end: 0.5rem;
+  vertical-align: baseline;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.shell .sheetActions > .sheetClose {
+  border: 1px solid var(--signal-hair);
+  background: transparent;
+  color: var(--signal-ink);
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
 }
 
 .showMore {

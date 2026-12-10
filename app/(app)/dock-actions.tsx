@@ -88,6 +88,13 @@ export function DockActions({ mode }: { mode: 'dock' | 'fab' | 'header' }) {
           {newLead}
           <ShowQr label="My QR" variant="secondary" />
           {alert}
+          <button
+            type="button"
+            className={styles.sheetClose}
+            onClick={() => sheet.current?.close()}
+          >
+            Close
+          </button>
         </div>
       </dialog>
     </>

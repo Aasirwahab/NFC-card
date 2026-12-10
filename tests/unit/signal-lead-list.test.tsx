@@ -9,6 +9,8 @@ import {
   eventSections,
   highlightParts,
   newestEventsFirst,
+  newestLeadsFirst,
+  peopleStatus,
   type PeopleChip,
   type PeopleLead,
 } from '@/lib/rep/people';
@@ -93,8 +95,11 @@ const lead = (id: string, over: Partial<PeopleLead> = {}): PeopleLead => ({
   eventId: 'event',
   group: 'waiting',
   cardFree: false,
+  attention: false,
   name: `Person ${id}`,
   company: null,
+  subtitle: null,
+  eventName: null,
   initials: 'P',
   status: 'Waiting',
   age: '6d',
@@ -262,7 +267,9 @@ it('orders event sections newest first, dated before undated, with No event last
   expect(sections[1]?.date).toBe('02.12');
   expect(sections[2]?.date).toBeNull();
   const html = view(leads);
-  expect(html).toMatch(/Fleet Summit<\/bdi> 08\.12.*Port Forum<\/bdi> 02\.12.*Side Meet.*No event/);
+  expect(html).toMatch(
+    /Fleet Summit<\/bdi><span[^>]*> 08\.12.*Port Forum<\/bdi><span[^>]*> 02\.12.*Side Meet.*No event/,
+  );
   expect(eventSections([lead('x', { eventId: 'older' })], []).map(({ name }) => name)).toEqual([
     'No event',
   ]);
@@ -276,7 +283,9 @@ it('opens the newest section, shows two rows then Show N more, and collapses the
     lead('old', { eventId: 'older', name: 'Old Person', registeredAt: now.getTime() - 30 * day }),
   ];
   const html = view(leads);
-  expect(html).toMatch(/aria-expanded="true".*Fleet Summit<\/bdi> 08\.12<\/span><span[^>]*>8</);
+  expect(html).toMatch(
+    /aria-expanded="true".*Fleet Summit<\/bdi><span[^>]*> 08\.12<\/span><\/span><span[^>]*>8</,
+  );
   expect(html).toContain('Person s0');
   expect(html).toContain('Person s1');
   expect(html).not.toContain('Person s2');
@@ -291,19 +300,114 @@ it('opens the newest section, shows two rows then Show N more, and collapses the
   expect(opened).not.toContain('Person s0');
 });
 
-it('shows each lead state as a status word instead of Reply now or Needs you groups', () => {
-  const html = people([
+it('shows the specific state as the row status, not the group', () => {
+  const rows = (sessions: BoardSession[]) => people(sessions as BoardSession[]);
+  const first = rows([
     { ...complete, id: 'ask', openRequest: { channel: 'call', created_at: now.toISOString() } },
     { ...base, id: 'needs', cards: { code: 'STRS0002' } },
+  ] as BoardSession[]);
+  expect(first).toContain('>Reply now<');
+  expect(first).toContain('>Add notes<');
+  const second = rows([
     { ...complete, id: 'viewed', first_viewed_at: now.toISOString() },
     { ...complete, id: 'free', cards: null },
   ] as BoardSession[]);
-  expect(html).toContain('>Reply now<');
-  expect(html).toContain('>Needs you<');
-  expect(html).toContain('>Hot<');
-  expect(html).toContain('>Card-free<');
-  expect(html).not.toMatch(/Reply now · \d|Needs you · \d|Waiting on them|Preparing pages/);
-  expect(html).not.toContain('Earlier events');
+  expect(second).toContain('>Viewed<');
+  expect(second).toContain('>Card-free<');
+  const booked = rows([
+    {
+      ...complete,
+      id: 'booked',
+      bookings: [{ status: 'confirmed', starts_at: '2026-12-08T15:00:00Z' }],
+    },
+    {
+      ...complete,
+      id: 'ask-booked',
+      registered_at: '2026-12-08T11:00:00Z',
+      bookings: [{ status: 'confirmed', starts_at: '2026-12-08T15:00:00Z' }],
+      openRequest: { channel: 'email', created_at: now.toISOString() },
+    },
+  ] as BoardSession[]);
+  expect(booked).toContain('Booked · Today 15:00');
+  expect(booked).toContain('>Reply now<');
+  const review = rows([
+    { ...complete, id: 'r', enrichment_status: 'completed', pitch_approved_revision: null },
+    { ...complete, id: 'f', enrichment_status: 'failed', pitch_approved_revision: null },
+  ] as BoardSession[]);
+  expect(review).toContain('Check draft');
+  expect(
+    peopleStatus({
+      group: 'needs-you',
+      pageStatus: 'Review note',
+      cardFree: false,
+      asked: false,
+      bookingTime: null,
+    }),
+  ).toBe('Review note');
+  expect(review).not.toMatch(/Reply now · \d|Waiting on them|Preparing pages|Earlier events/);
+});
+
+it('has a Needs you chip with the same rule as the to-fix badge, scoped to an event by link', () => {
+  const leads = [
+    lead('a', { attention: true, eventId: 'event' }),
+    lead('b', { attention: true, eventId: 'older' }),
+    lead('c'),
+  ];
+  expect(leads.filter((l) => chipMatches(l, 'needs-you')).map((l) => l.id)).toEqual(['a', 'b']);
+  const scoped = view(leads, { chip: 'needs-you', scope: 'older' });
+  expect(scoped).toMatch(/aria-pressed="true"[^>]*><bdi>Needs you<\/bdi>/);
+  expect(scoped).toContain('Person b');
+  expect(scoped).not.toContain('Person a');
+  expect(view(leads, { chip: 'needs-you', open: { event: true } })).toContain('Person a');
+  const page = renderToStaticMarkup(
+    <People
+      sessions={[{ ...base, id: 'x', cards: { code: 'STRS0009' } } as BoardSession]}
+      events={events}
+      eventId="event"
+      filter="needs-you"
+      timezone="UTC"
+      reviewBeforeLive={false}
+      now={now}
+    />,
+  );
+  expect(page).toMatch(/aria-pressed="true"[^>]*><bdi>Needs you<\/bdi>/);
+  expect(page).toContain('Missing Details');
+});
+
+it('sorts people newest first with an id tie-break', () => {
+  const sorted = newestLeadsFirst([
+    lead('b', { registeredAt: 5 }),
+    lead('a', { registeredAt: 5 }),
+    lead('c', { registeredAt: 9 }),
+  ]);
+  expect(sorted.map((l) => l.id)).toEqual(['c', 'a', 'b']);
+});
+
+it('draws 20 search results with Show more, and keeps the full count', () => {
+  const many = Array.from({ length: 45 }, (_, i) => lead(`m${i}`));
+  const html = view(many, { search: 'person' });
+  expect(html).toContain('45 matches');
+  expect(html.match(/<article/g)).toHaveLength(20);
+  expect(html).toContain('Show more (25 left)');
+  expect(view(many, { search: 'person', limit: 40 }).match(/<article/g)).toHaveLength(40);
+});
+
+it('shows the event, not the first problem, under an unnamed lead in search', () => {
+  const html = view(
+    [
+      lead('u', {
+        name: 'Unnamed lead',
+        subtitle: 'Idle machine tracking',
+        eventName: 'Fleet Summit',
+        problems: ['Idle machine tracking'],
+        searchText: 'Unnamed lead Idle machine tracking',
+      }),
+    ],
+    { search: 'idle' },
+  );
+  expect(html).toMatch(/<p class="wrap-anywhere"><bdi>Fleet Summit<\/bdi><\/p>/);
+  const card = /<article.*<\/article>/s.exec(html)?.[0] ?? '';
+  expect(card.match(/machine tracking/g)).toHaveLength(1);
 });
 
 it('lists people whose event is missing under No event, and handles an empty list', () => {

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/field';
 import { apiSend } from '@/lib/http/client';
 import type { Niche } from '@/lib/db/rep';
+import { peopleHref } from '@/lib/rep/board';
 import styles from '../../signal.module.css';
 
 /**
@@ -67,7 +68,7 @@ export function EventForm() {
           .filter((niche) => niche.name !== ''),
       });
 
-      router.push(`/dashboard?event=${event.id}`);
+      router.push(peopleHref(event.id));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not create the event.');
       setSaving(false);

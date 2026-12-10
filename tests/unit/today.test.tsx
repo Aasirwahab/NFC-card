@@ -118,7 +118,7 @@ describe('Today sections', () => {
       ],
       [summit('2026-12-08')],
     );
-    expect(html).toContain('Message on LinkedIn · <time');
+    expect(html).toContain('Message on LinkedIn');
     expect(html).toContain('>18:00</time>');
     expect(html).not.toContain('Today 18:00');
     expect(html).toContain('Ops director signs off');
@@ -133,6 +133,58 @@ describe('Today sections', () => {
     expect(html).toContain('Add notes');
     expect(html.replace(/<!-- -->/g, '')).toContain('Met 18:00 · <time');
     expect(html).toContain('just now');
+  });
+
+  it('keeps the private note off Needs you cards, and renames the safe note to Check draft', () => {
+    const html = today(
+      [
+        session('n', {
+          details_completed_at: null,
+          problems: [],
+          memorable_info: 'Arsenal fan, two kids',
+        }),
+        session('f', {
+          enrichment_status: 'failed',
+          has_rep_pitch: false,
+          memorable_info: 'Secret',
+        }),
+      ],
+      [summit('2026-12-08')],
+    );
+    expect(html).toContain('Needs you');
+    expect(html).not.toContain('Arsenal fan');
+    expect(html).not.toContain('Secret');
+    expect(html).not.toContain('Safe note');
+  });
+
+  it('puts an open ask on a booked lead in Reply now with its meeting line', () => {
+    const html = today(
+      [
+        session('b', {
+          prospect_name: 'Booked Ben',
+          openRequest: asked('email'),
+          bookings: [{ status: 'confirmed', starts_at: '2026-12-09T15:00:00Z' }] as never,
+        }),
+      ],
+      [summit('2026-12-08')],
+    );
+    expect(html).toContain('Reply now · 1');
+    expect(html).toContain('Email Booked');
+    expect(html).toContain('Meeting · Wed 09.12 · 15:00');
+    expect(html).not.toContain('Nobody is waiting on you.');
+  });
+
+  it('keeps the ask dot and the time together on the ask line', () => {
+    const html = today([session('a', { openRequest: asked('linkedin') })], []);
+    expect(html).toMatch(/askDot[^>]*><\/span>Message on LinkedIn.*nowrap[^>]*>· <time/);
+  });
+
+  it('links the quiet week to People as Browse People', () => {
+    const rows = Array.from({ length: 7 }, (_, i) => session(`w${i}`));
+    const html = today(rows, []);
+    expect(html).toContain('Browse People');
+    expect(html).toContain('href="/people"');
+    expect(html).not.toContain('See all 7 in People');
   });
 
   it('shows Unnamed lead with the problem as subtitle and a person glyph', () => {

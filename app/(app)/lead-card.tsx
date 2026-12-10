@@ -78,7 +78,8 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
   const group: LeadGroup | null = leadGroup(state, Boolean(session.openRequest), {
     cardFree: !session.cards,
   });
-  const ask = group === 'reply-now' ? session.openRequest : null;
+  // An open ask shows in Reply now whatever the group: a booked lead can still ask for you.
+  const ask = session.openRequest;
   const askedAt = Date.parse(ask?.created_at ?? '');
   const askTimestamp = Number.isFinite(askedAt) ? askedAt : undefined;
   const bookedAt = state.booked ? boardBookingStart(session.bookings, nowMs) : Infinity;
@@ -92,15 +93,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
       ask={ask}
       phoneOff={ctx.phoneOff}
       askTime={askTimestamp === undefined ? undefined : ctx.formatTimestamp(askTimestamp)}
-      variant={
-        ctx.compact
-          ? group === 'reply-now'
-            ? 'reply'
-            : group === 'needs-you'
-              ? 'needs'
-              : 'full'
-          : 'full'
-      }
+      variant={ctx.compact ? (ask ? 'reply' : group === 'needs-you' ? 'needs' : 'full') : 'full'}
       metTime={clockFormatter(ctx.timezone).format(new Date(session.registered_at))}
       bookingTime={Number.isFinite(bookedAt) ? ctx.formatTimestamp(bookedAt) : undefined}
     />
@@ -109,6 +102,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
     id: session.id,
     eventId: session.event_id,
     group,
+    asked: Boolean(ask),
     name,
     state,
     company: leadSubtitle(session),
@@ -118,6 +112,8 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
     registeredAt: Date.parse(session.registered_at),
     booked: state.booked,
     bookedAt,
+    bookingTime: Number.isFinite(bookedAt) ? ctx.formatTimestamp(bookedAt) : null,
+    cardFree: !session.cards,
     searchText: [
       name,
       session.prospect_company,
@@ -193,14 +189,18 @@ export function LeadCard({
   ) : null;
   const askLine = ask ? (
     <p className={`${styles.label} ${styles.requestAsk}`}>
-      {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]} ·{' '}
-      {askTime ? (
-        <time dateTime={ask.created_at}>
-          {variant === 'reply' ? askTime.replace(/^Today /, '') : askTime}
-        </time>
-      ) : (
-        'Unknown time'
-      )}
+      <span className={`${styles.queueDot} ${styles.askDot}`} aria-hidden="true" />
+      {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]}{' '}
+      <span className={styles.nowrap}>
+        {'· '}
+        {askTime ? (
+          <time dateTime={ask.created_at}>
+            {variant === 'reply' ? askTime.replace(/^Today /, '') : askTime}
+          </time>
+        ) : (
+          'Unknown time'
+        )}
+      </span>
     </p>
   ) : null;
   const callLines =
@@ -248,6 +248,9 @@ export function LeadCard({
             {title}
             {askLine}
             {callLines}
+            {status === 'Booked' && bookingTime ? (
+              <p className={styles.label}>Meeting · {bookingTime}</p>
+            ) : null}
           </div>
         </div>
         {noteLine}
@@ -257,7 +260,7 @@ export function LeadCard({
   }
 
   if (variant === 'needs') {
-    const review = status === 'Review note' || status === 'Safe note';
+    const review = status === 'Review note' || status === 'Check draft';
     return (
       <article className={`${styles.tile} ${styles.lead}`}>
         <div className={styles.needsTop}>
@@ -270,11 +273,10 @@ export function LeadCard({
         <p className={`${styles.label} ${styles.needsLine}`}>
           <span className={styles.stripDot} aria-hidden="true" />
           <span>
-            {status === 'Safe note' ? 'Safe note · ' : ''}
+            {status === 'Check draft' ? 'Check draft · ' : ''}
             Met {metTime} · {age}
           </span>
         </p>
-        {noteLine}
       </article>
     );
   }

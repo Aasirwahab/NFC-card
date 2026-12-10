@@ -14,7 +14,7 @@ export function LeadAttention({
   const reasons = [
     [Math.max(0, counts.review), 'review note'],
     [Math.max(0, counts.missing), 'missing conversation'],
-    [Math.max(0, counts.safe), 'safe note'],
+    [Math.max(0, counts.safe), 'draft to check'],
     [Math.max(0, counts.booked), 'booked lead'],
   ] as const;
   const total = reasons.reduce((sum, [count]) => sum + count, 0);
@@ -25,10 +25,7 @@ export function LeadAttention({
     .join(', ');
 
   return (
-    <Link
-      className={`${styles.toFix} ${styles.attention}`}
-      href={`${peopleHref(eventId)}#needs-you`}
-    >
+    <Link className={`${styles.toFix} ${styles.attention}`} href={peopleHref(eventId, 'needs-you')}>
       <span className={styles.checkBadge}>{total} to fix</span>
       <span className={styles.attentionReasons}>{breakdown}</span>
       <ChevronRight size={16} aria-hidden="true" />

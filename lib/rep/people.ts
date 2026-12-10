@@ -7,8 +7,14 @@ export type PeopleLead = {
   group: LeadGroup | null;
   /** Captured without a card. */
   cardFree: boolean;
+  /** Counts toward the "to fix" badge (same rule as the Events screens). */
+  attention: boolean;
   name: string;
+  /** The company as typed; null when there is none. */
   company: string | null;
+  /** What rows show under the name: the company, or for an unnamed lead the first problem. */
+  subtitle: string | null;
+  eventName: string | null;
   initials: string;
   /** Status word for the row: Reply now, Needs you, Waiting, Hot, Card-free, or the page state. */
   status: string;
@@ -26,17 +32,19 @@ export type PeopleLead = {
 export type PeopleEvent = { id: string; name: string; eventDate: string | null };
 
 /** all, a lead group (hot, waiting) or card-free, or `event:<id>`. */
-export type PeopleChip = 'all' | 'hot' | 'waiting' | 'card-free' | `event:${string}`;
+export type PeopleChip = 'all' | 'hot' | 'waiting' | 'card-free' | 'needs-you' | `event:${string}`;
 
 export const groupChips = [
   { key: 'all', label: 'All' },
   { key: 'hot', label: 'Hot' },
   { key: 'waiting', label: 'Waiting' },
   { key: 'card-free', label: 'Card-free' },
+  { key: 'needs-you', label: 'Needs you' },
 ] as const satisfies readonly { key: PeopleChip; label: string }[];
 
 export const NO_EVENT = 'none';
 export const PREVIEW_ROWS = 2;
+export const RESULT_PAGE = 20;
 
 export function filterLeads<T extends { searchText: string }>(leads: T[], search: string): T[] {
   const query = search.trim().toLowerCase();
@@ -44,11 +52,12 @@ export function filterLeads<T extends { searchText: string }>(leads: T[], search
 }
 
 export function chipMatches(
-  lead: Pick<PeopleLead, 'group' | 'eventId' | 'cardFree'>,
+  lead: Pick<PeopleLead, 'group' | 'eventId' | 'cardFree' | 'attention'>,
   chip: PeopleChip,
 ) {
   if (chip === 'all') return true;
   if (chip === 'card-free') return lead.cardFree;
+  if (chip === 'needs-you') return lead.attention;
   if (chip.startsWith('event:')) return lead.eventId === chip.slice('event:'.length);
   return lead.group === chip;
 }
@@ -95,29 +104,54 @@ export type EventSection = {
 /** One section per event with people in it (newest event first), then "No event". */
 export function eventSections(leads: PeopleLead[], events: PeopleEvent[]): EventSection[] {
   const known = new Set(events.map(({ id }) => id));
-  const byRecent = [...leads].sort((a, b) => b.registeredAt - a.registeredAt);
+  const byEvent = new Map<string, PeopleLead[]>();
+  const orphans: PeopleLead[] = [];
+  // One pass; each bucket keeps the order the leads arrived in (newest first).
+  for (const lead of leads) {
+    if (!known.has(lead.eventId)) orphans.push(lead);
+    else byEvent.set(lead.eventId, [...(byEvent.get(lead.eventId) ?? []), lead]);
+  }
   const sections = newestEventsFirst(events, leads).map(({ id, name, eventDate }) => ({
     id,
     name,
     date: eventShortDate(eventDate),
-    leads: byRecent.filter((lead) => lead.eventId === id),
+    leads: byEvent.get(id) ?? [],
   }));
-  const orphans = byRecent.filter((lead) => !known.has(lead.eventId));
   if (orphans.length) sections.push({ id: NO_EVENT, name: 'No event', date: null, leads: orphans });
   return sections.filter(({ leads: rows }) => rows.length > 0);
 }
 
-/** The status word People shows: the follow-up state first, else the page state. */
-export function peopleStatus(group: LeadGroup | null, pageStatus: string, cardFree: boolean) {
+/** Newest first, ties by id, so every list built from it has one stable order. */
+export function newestLeadsFirst<T extends { registeredAt: number; id: string }>(leads: T[]): T[] {
+  return [...leads].sort((a, b) => b.registeredAt - a.registeredAt || a.id.localeCompare(b.id));
+}
+
+/**
+ * The status word a row shows. Chips filter by group; the word stays specific: what the rep
+ * would do next, or what state the lead is in.
+ */
+export function peopleStatus({
+  group,
+  pageStatus,
+  cardFree,
+  asked,
+  bookingTime,
+}: {
+  group: LeadGroup | null;
+  pageStatus: string;
+  cardFree: boolean;
+  asked: boolean;
+  bookingTime: string | null;
+}) {
+  if (asked) return 'Reply now';
+  if (pageStatus === 'Booked') return bookingTime ? `Booked · ${bookingTime}` : 'Booked';
   switch (group) {
-    case 'reply-now':
-      return 'Reply now';
     case 'needs-you':
-      return 'Needs you';
+      return pageStatus === 'Needs conversation' ? 'Add notes' : pageStatus;
     case 'waiting':
       return 'Waiting';
     case 'hot':
-      return 'Hot';
+      return 'Viewed';
     case 'saved':
       return cardFree ? 'Card-free' : pageStatus;
     default:

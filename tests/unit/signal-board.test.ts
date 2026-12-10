@@ -173,7 +173,7 @@ describe('Signal board', () => {
     expect(leadStatus({ ...lead, complete: false, viewed: true })).toBe('Needs conversation');
     expect(leadStatus({ ...lead, booked: true, viewed: true })).toBe('Booked');
     expect(leadStatus({ ...lead, held: true, viewed: true })).toBe('Review note');
-    expect(leadStatus({ ...lead, enrichment: 'failed', viewed: true })).toBe('Safe note');
+    expect(leadStatus({ ...lead, enrichment: 'failed', viewed: true })).toBe('Check draft');
     expect(leadStatus({ ...lead, enrichment: 'processing' })).toBe('Writing note');
     expect(leadStatus({ ...lead, viewed: true })).toBe('Viewed');
     expect(needsAttention({ ...lead, enrichment: 'failed', edited: true })).toBe(false);
@@ -185,7 +185,7 @@ describe('Signal board', () => {
   it('clears an explicitly kept safe note from To check', () => {
     const kept = { ...lead, enrichment: 'failed', approved: true };
     expect(needsAttention(kept)).toBe(false);
-    expect(leadStatus(kept)).toBe('Safe note');
+    expect(leadStatus(kept)).toBe('Check draft');
     expect(needsAttention({ ...kept, complete: false })).toBe(true);
   });
 

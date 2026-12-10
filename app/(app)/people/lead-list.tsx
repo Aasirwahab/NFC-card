@@ -2,10 +2,11 @@
 
 import { ChevronDown, ChevronRight, Lock, Search, X } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../lead-card';
 import {
   PREVIEW_ROWS,
+  RESULT_PAGE,
   chipMatches,
   eventSections,
   filterLeads,
@@ -22,6 +23,10 @@ import styles from '../signal.module.css';
 export type PeopleViewState = {
   search: string;
   chip: PeopleChip;
+  /** Keeps a "Needs you" link scoped to its event until another chip is chosen. */
+  scope?: string;
+  /** How many search results are drawn; the count above them is always the full count. */
+  limit?: number;
   /** Section open or closed by the rep; unset sections follow the default (only the first is open). */
   open: Record<string, boolean>;
   expanded: Record<string, boolean>;
@@ -46,6 +51,8 @@ function ResultCard({ lead, search }: { lead: PeopleLead; search: string }) {
       ? lead.customProblems
       : null;
   const problems = custom ? [...lead.problems, custom] : lead.problems;
+  // No company: the event, not the first problem (the chips below already show it).
+  const subtitle = lead.company ?? lead.eventName;
   return (
     <article className={`${styles.tile} ${styles.lead}`}>
       <div className={styles.leadTop}>
@@ -58,10 +65,10 @@ function ResultCard({ lead, search }: { lead: PeopleLead; search: string }) {
               </bdi>
             </Link>
           </h3>
-          {lead.company ? (
+          {subtitle ? (
             <p className="wrap-anywhere">
               <bdi>
-                <Marked text={lead.company} search={search} />
+                <Marked text={subtitle} search={search} />
               </bdi>
             </p>
           ) : null}
@@ -102,9 +109,9 @@ function PersonRow({ lead }: { lead: PeopleLead }) {
             <bdi>{lead.name}</bdi>
           </Link>
         </p>
-        {lead.company ? (
+        {lead.subtitle ? (
           <p className={styles.personCompany}>
-            <bdi>{lead.company}</bdi>
+            <bdi>{lead.subtitle}</bdi>
           </p>
         ) : null}
       </div>
@@ -141,7 +148,7 @@ function EventBlock({
         >
           <span className={`${styles.label} ${styles.eventHeadName}`}>
             <bdi>{section.name}</bdi>
-            {section.date ? ` ${section.date}` : ''}
+            {section.date ? <span className={styles.eventDate}> {section.date}</span> : null}
           </span>
           <span className={styles.label}>{section.leads.length}</span>
           <Chevron size={16} aria-hidden="true" />
@@ -187,24 +194,48 @@ export function PeopleView({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const chipRow = useRef<HTMLDivElement>(null);
-  const { search, chip } = state;
+  const { search, chip, scope } = state;
+  const limit = state.limit ?? RESULT_PAGE;
   const searching = search.trim() !== '';
-  const scoped = leads.filter((lead) => chipMatches(lead, chip));
-  const matches = searching ? filterLeads(scoped, search) : [];
-  const sections = eventSections(scoped, events);
-  const chips = [
-    ...groupChips,
-    ...newestEventsFirst(events, leads).map(({ id, name }) => ({
-      key: `event:${id}` as const,
-      label: name,
-    })),
-  ];
+  const scoped = useMemo(
+    () => leads.filter((lead) => chipMatches(lead, chip) && (!scope || lead.eventId === scope)),
+    [leads, chip, scope],
+  );
+  const matches = useMemo(
+    () => (searching ? filterLeads(scoped, search) : []),
+    [scoped, search, searching],
+  );
+  // The sections depend on the lead set and chip, not on what is typed.
+  const sections = useMemo(() => eventSections(scoped, events), [scoped, events]);
+  const chips = useMemo(
+    () => [
+      ...groupChips,
+      ...newestEventsFirst(events, leads).map(({ id, name }) => ({
+        key: `event:${id}` as const,
+        label: name,
+      })),
+    ],
+    [events, leads],
+  );
   const chipLabel = chips.find(({ key }) => key === chip)?.label ?? 'All';
 
-  // A chip chosen by ?event= may start off-screen in the scrolling row.
+  // A chip chosen by the link may start off-screen in the scrolling row; fade the edge while
+  // more chips are scrollable.
   useEffect(() => {
-    const pressed = chipRow.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (pressed && chipRow.current) chipRow.current.scrollLeft = pressed.offsetLeft - 16;
+    const row = chipRow.current;
+    if (!row) return;
+    const pressed = row.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (pressed) row.scrollLeft = pressed.offsetLeft - 16;
+    const update = () => {
+      row.dataset.more = String(row.scrollWidth - row.clientWidth - row.scrollLeft > 4);
+    };
+    update();
+    row.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      row.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
   }, []);
 
   return (
@@ -219,14 +250,14 @@ export function PeopleView({
             aria-label="Search people, companies or what you talked about"
             placeholder="Search people or notes"
             value={search}
-            onChange={(event) => onChange({ search: event.target.value })}
+            onChange={(event) => onChange({ search: event.target.value, limit: RESULT_PAGE })}
           />
           {search ? (
             <button
               type="button"
               aria-label="Clear search"
               onClick={() => {
-                onChange({ search: '' });
+                onChange({ search: '', limit: RESULT_PAGE });
                 input.current?.focus();
               }}
             >
@@ -244,7 +275,7 @@ export function PeopleView({
               type="button"
               className={styles.chip}
               aria-pressed={key === chip}
-              onClick={() => onChange({ chip: key })}
+              onClick={() => onChange({ chip: key, scope: undefined })}
             >
               <bdi>{label}</bdi>
             </button>
@@ -260,9 +291,18 @@ export function PeopleView({
             </h2>
             <p className={styles.label}>Name, note, problem</p>
           </div>
-          {matches.map((lead) => (
+          {matches.slice(0, limit).map((lead) => (
             <ResultCard key={lead.id} lead={lead} search={search} />
           ))}
+          {matches.length > limit ? (
+            <button
+              type="button"
+              className={styles.showMore}
+              onClick={() => onChange({ limit: limit + RESULT_PAGE })}
+            >
+              Show more ({matches.length - limit} left)
+            </button>
+          ) : null}
           <p className={styles.peopleNote}>
             {matches.length ? 'No other matches.' : 'No matches.'} Browse everyone by event.
           </p>
@@ -313,14 +353,17 @@ export function LeadList({
   leads,
   events,
   chip,
+  scope,
 }: {
   leads: PeopleLead[];
   events: PeopleEvent[];
   chip: PeopleChip;
+  scope?: string;
 }) {
   const [state, setState] = useState<PeopleViewState>({
     search: '',
     chip,
+    scope,
     open: {},
     expanded: {},
   });

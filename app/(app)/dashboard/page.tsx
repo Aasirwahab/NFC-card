@@ -6,6 +6,7 @@ import { formatInZone } from '@/lib/booking/upcoming';
 import { listCardLeads } from '@/lib/db/card-leads';
 import { listProspectRequests } from '@/lib/db/requests';
 import { listProspectRemovals } from '@/lib/db/removals';
+import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import Link from 'next/link';
 import { EmailAlertsNotice } from '@/components/email-alerts-notice';
@@ -21,7 +22,7 @@ import {
 import { requireRep } from '@/lib/db/server';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
-import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
+import { activeBoardEvent, boardDateContext, peopleHref } from '@/lib/rep/board';
 import { todayMode } from '@/lib/rep/today';
 import { DockActions } from '../dock-actions';
 import { Today } from './today';
@@ -34,14 +35,15 @@ export const dynamic = 'force-dynamic';
 export default async function DashboardPage({ searchParams }: PageProps<'/dashboard'>) {
   const rep = await requireRep();
   const { event } = await searchParams;
+  // Event links used to scope this page; the event's people now live on People.
   const eventId = z.uuid().safeParse(event).data;
+  if (eventId) redirect(peopleHref(eventId));
 
   const [events, profile] = await Promise.all([listEvents(rep.userId), getProfile(rep.userId)]);
   const now = new Date();
   const { today, timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
   const live = todayMode(events, today).mode === 'live';
-  const panelEventId =
-    event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
+  const panelEventId = event === 'all' ? undefined : activeBoardEvent(events, today)?.id;
 
   // Core reads throw (the error boundary handles them). The four optional panels
   // degrade on their own: a failure shows a notice in that panel, not a 500.
@@ -62,9 +64,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const anyPanelFailed = [requestsRead, sharedRead, bookingsRead, removalsRead].some(
     (read) => !read.ok,
   );
-  const shown = new Set(
-    sessions.filter((session) => !eventId || session.event_id === eventId).map((s) => s.id),
-  );
+  const shown = new Set(sessions.map((s) => s.id));
   const empty =
     !shown.size &&
     !requests.length &&

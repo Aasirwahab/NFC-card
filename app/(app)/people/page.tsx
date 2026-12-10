@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function PeoplePage({ searchParams }: PageProps<'/people'>) {
   const rep = await requireRep();
-  const { event } = await searchParams;
+  const { event, filter } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
   const [events, profile, sessions] = await Promise.all([
     listEvents(rep.userId),
@@ -21,17 +21,16 @@ export default async function PeoplePage({ searchParams }: PageProps<'/people'>)
   const now = new Date();
 
   return (
-    <>
-      <People
-        sessions={sessions}
-        events={events}
-        eventId={eventId}
-        timezone={boardDateContext(now, profile?.timezone ?? 'UTC').timezone}
-        now={now}
-        reviewBeforeLive={profile?.review_before_live ?? false}
-        phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
-      />
-      <DockActions mode="fab" />
-    </>
+    <People
+      sessions={sessions}
+      events={events}
+      eventId={eventId}
+      filter={filter === 'needs-you' ? 'needs-you' : undefined}
+      action={<DockActions mode="header" />}
+      timezone={boardDateContext(now, profile?.timezone ?? 'UTC').timezone}
+      now={now}
+      reviewBeforeLive={profile?.review_before_live ?? false}
+      phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
+    />
   );
 }

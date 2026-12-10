@@ -8,6 +8,8 @@ export type TodayLead = {
   id: string;
   eventId: string;
   group: LeadGroup | null;
+  /** An open ask, whatever group the lead is in (a booked lead can still ask for you). */
+  asked?: boolean;
   askedAt: number;
   registeredAt: number;
 };
@@ -45,10 +47,10 @@ export function todaySections<T extends TodayLead>(
 ) {
   const latest = [...leads].sort((a, b) => b.registeredAt - a.registeredAt);
   const replyNow = leads
-    .filter((lead) => lead.group === 'reply-now')
+    .filter((lead) => lead.asked || lead.group === 'reply-now')
     .sort((a, b) => (a.askedAt === b.askedAt ? 0 : a.askedAt < b.askedAt ? -1 : 1));
   const needsYou = leads
-    .filter((lead) => lead.group === 'needs-you')
+    .filter((lead) => lead.group === 'needs-you' && !lead.asked)
     .sort((a, b) => a.registeredAt - b.registeredAt);
   const eventLeads = mode === 'quiet' ? [] : latest.filter((lead) => lead.eventId === eventId);
   const justMet = mode === 'live' ? eventLeads.filter(isToday) : [];

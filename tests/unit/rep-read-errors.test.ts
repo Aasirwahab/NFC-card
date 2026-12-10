@@ -36,7 +36,12 @@ vi.mock('@/lib/ops/audit', () => ({ audit: async () => undefined }));
 vi.mock('@/lib/db/bookings', () => ({ listUpcomingBookings: async () => [] }));
 vi.mock('@/lib/db/removals', () => ({ listProspectRemovals: async () => [] }));
 vi.mock('@/lib/db/requests', () => ({ listProspectRequests: async () => [] }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({}),
+  redirect: (url: string) => {
+    throw Object.assign(new Error('NEXT_REDIRECT'), { digest: `NEXT_REDIRECT;${url}` });
+  },
+}));
 vi.mock('@/app/(app)/settings/theme-picker', () => ({ ThemePicker: () => null }));
 
 const failed = { data: null, error: { message: 'database unavailable' } };
@@ -188,7 +193,7 @@ describe('rep reads', () => {
     for (const page of pages) {
       const html = renderToStaticMarkup(page);
       expect(html).toContain(
-        `class="${styles.toFix} ${styles.attention}" href="/people?event=${id}#needs-you"`,
+        `class="${styles.toFix} ${styles.attention}" href="/people?event=${id}&amp;filter=needs-you"`,
       );
       expect(html).toContain('1 to fix');
       expect(html).toContain('1 missing conversation');
@@ -297,6 +302,15 @@ describe('rep reads', () => {
     expect(followups.eq).toHaveBeenCalledWith('sessions.event_id', eventId);
   });
 
+  it('sends a legacy /dashboard?event= link to that event on People', async () => {
+    await expect(
+      DashboardPage({
+        searchParams: Promise.resolve({ event: 'd0593ee1-abce-40b2-98df-5a789d1dc5d8' }),
+        params: Promise.resolve({}),
+      }),
+    ).rejects.toMatchObject({ digest: expect.stringContaining('/people?event=d0593ee1') });
+  });
+
   it('shows the event empty state when an active lead exists on another event', async () => {
     const board = builder({
       data: [
@@ -318,7 +332,7 @@ describe('rep reads', () => {
     const event = 'd0593ee1-abce-40b2-98df-5a789d1dc5d8';
     const html = renderToStaticMarkup(
       await DashboardPage({
-        searchParams: Promise.resolve({ event }),
+        searchParams: Promise.resolve({ event: 'all' }),
         params: Promise.resolve({}),
       }),
     );

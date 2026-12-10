@@ -64,8 +64,12 @@ export function boardBookingStart(bookings: BoardSession['bookings'], now: numbe
   );
 }
 
-export function peopleHref(eventId?: string): string {
-  return eventId ? `/people?${new URLSearchParams({ event: eventId })}` : '/people';
+export function peopleHref(eventId?: string, filter?: 'needs-you'): string {
+  const params = new URLSearchParams();
+  if (eventId) params.set('event', eventId);
+  if (filter) params.set('filter', filter);
+  const query = params.toString();
+  return query ? `/people?${query}` : '/people';
 }
 
 export function boardDate(now: Date, timeZone: string): string {
@@ -158,7 +162,7 @@ export function leadStatus(lead: LeadState, cardFree = false): string {
   if (lead.booked) return 'Booked';
   if (lead.metInPerson) return 'Met in person';
   if (lead.held && needsAttention(lead)) return 'Review note';
-  if (!lead.edited && lead.enrichment === 'failed') return 'Safe note';
+  if (!lead.edited && lead.enrichment === 'failed') return 'Check draft';
   if (lead.viewed) return 'Viewed';
   if (!lead.held && (lead.edited || lead.enrichment === 'completed')) return 'Page live';
   if (lead.enrichment === 'processing' || lead.enrichment === 'queued') return 'Writing note';

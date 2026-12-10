@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Avatar, buildLead } from '../lead-card';
+import { RequestRefresh } from './request-refresh';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import { boardDateContext, boardTimestamp, peopleHref } from '@/lib/rep/board';
 import { todayMode, todaySections } from '@/lib/rep/today';
@@ -67,6 +68,7 @@ export function Today({
 
   return (
     <section className={styles.board} aria-label="Today">
+      <RequestRefresh sessionIds={sessions.flatMap((s) => (s.openRequest ? [s.id] : []))} />
       <div className={styles.boardHeader}>
         <h1 className={styles.pageTitle}>Today</h1>
         <div className={styles.headerEnd}>
@@ -160,7 +162,7 @@ export function Today({
           <PersonRows leads={thisWeek.shown} when={(lead) => weekday.format(lead.registeredAt)} />
           {thisWeek.total > thisWeek.shown.length ? (
             <Link className={styles.seeAll} href={peopleHref()}>
-              See all {thisWeek.total} in People <ArrowRight size={16} aria-hidden="true" />
+              Browse People <ArrowRight size={16} aria-hidden="true" />
             </Link>
           ) : null}
         </section>

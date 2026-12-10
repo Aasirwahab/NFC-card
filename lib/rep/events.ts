@@ -30,24 +30,28 @@ export function formatEventDate(date: string | null) {
   return Number.isFinite(timestamp) ? eventDateFormatter.format(timestamp) : 'No date set';
 }
 
+/** Why a lead counts toward "to fix", or null when it does not. */
+export function attentionReason(state: LeadState): 'review' | 'missing' | 'safe' | 'booked' | null {
+  if (!needsAttention(state)) return null;
+  switch (leadStatus(state)) {
+    case 'Review note':
+      return 'review';
+    case 'Needs conversation':
+      return 'missing';
+    case 'Check draft':
+      return 'safe';
+    case 'Booked':
+      return 'booked';
+    default:
+      return null;
+  }
+}
+
 export function leadAttentionCounts(states: LeadState[]) {
   const counts = { review: 0, missing: 0, safe: 0, booked: 0 };
   for (const state of states) {
-    if (!needsAttention(state)) continue;
-    switch (leadStatus(state)) {
-      case 'Review note':
-        counts.review++;
-        break;
-      case 'Needs conversation':
-        counts.missing++;
-        break;
-      case 'Safe note':
-        counts.safe++;
-        break;
-      case 'Booked':
-        counts.booked++;
-        break;
-    }
+    const reason = attentionReason(state);
+    if (reason) counts[reason]++;
   }
   return counts;
 }
