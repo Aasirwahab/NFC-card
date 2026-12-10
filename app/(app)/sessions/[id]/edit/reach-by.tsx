@@ -2,13 +2,21 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, Share2, X } from 'lucide-react';
+import { Check, ChevronDown, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import signal from '../../../signal.module.css';
 import { ApiError, apiSend } from '@/lib/http/client';
 import { recheckRequest } from '@/lib/browser/request-recheck';
 import { channelLabels, type RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { askedWarning, followupPath, type ReachOption } from '@/lib/domain/reach-by';
+import {
+  nextHandoff,
+  sentPromptBack,
+  sentPromptNote,
+  sentPromptTitle,
+  type HandoffPhase,
+  type PageEvent,
+} from '@/lib/domain/sent-prompt';
 import { CONNECTION_NOTE_MAX } from '@/lib/followup/draft';
 import type { ReachTarget } from '@/lib/rep/reach';
 
@@ -38,6 +46,7 @@ export function ReachBy({
   targets,
   shareText,
   metInPerson,
+  chips = [],
 }: {
   sessionId: string;
   first: string;
@@ -48,9 +57,14 @@ export function ReachBy({
   targets: Record<RequestChannel, ReachTarget>;
   shareText: string;
   metInPerson: boolean;
+  /** What they raised, shown under the draft. */
+  chips?: string[];
 }) {
   const router = useRouter();
   const sheet = useRef<HTMLDialogElement>(null);
+  const sentSheet = useRef<HTMLDialogElement>(null);
+  // Where the hand-off to another app has got to; see lib/domain/sent-prompt.
+  const phase = useRef<HandoffPhase>('idle');
   const asked = request?.channel ?? null;
   const requestKey = request?.id ?? '';
   const [override, setOverride] = useState<{ key: string; channel: RequestChannel } | null>(null);
@@ -72,10 +86,22 @@ export function ReachBy({
   // Layout effect: the token moves on as the change commits, before any late answer can act.
   useLayoutEffect(() => {
     token.current += 1;
+    phase.current = 'idle';
     return () => {
       token.current += 1;
     };
   }, [sessionId, actionKey]);
+  // Coming back from the other app asks "Did you send it?", once per hand-off.
+  useEffect(() => {
+    const onVisibility = () => {
+      const event: PageEvent = document.visibilityState === 'visible' ? 'visible' : 'hidden';
+      const next = nextHandoff(phase.current, event);
+      phase.current = next.phase;
+      if (next.ask) setPromptFor(actionKey);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [actionKey]);
   // The save in flight, by operation id: it clears when that save settles, whatever the channel.
   const [busyOp, setBusyOp] = useState<number | null>(null);
   const busy = busyOp !== null;
@@ -91,6 +117,8 @@ export function ReachBy({
     setWarn(false);
     setError('');
   }
+  // The "Did you send it?" sheet is open for this ask and channel (null = closed). Last state hook.
+  const [promptFor, setPromptFor] = useState<string | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const draftBox = useRef<HTMLTextAreaElement>(null);
 
@@ -177,6 +205,7 @@ export function ReachBy({
     setError('');
     if (!(await stillOpen(live)) || !live()) return;
     setDoneFor({ key: captured, kind: 'opened' });
+    phase.current = nextHandoff(phase.current, 'handoff').phase;
     // Verified: from here a failed launch is retried with a plain link, tapped by the rep.
     window.location.href = href;
   }
@@ -191,6 +220,7 @@ export function ReachBy({
     const copied = await copyText(text, live);
     if (!live()) return;
     window.open(url, '_blank', 'noopener,noreferrer');
+    phase.current = nextHandoff(phase.current, 'handoff').phase;
     setDoneFor({ key: captured, kind: copied ? 'copied' : 'opened' });
     if (!copied) setError(MANUAL_COPY);
   }
@@ -255,33 +285,68 @@ export function ReachBy({
   }
 
   const link = target?.href;
+  const askSent = promptFor !== null && promptFor === actionKey && sent === null;
+  useEffect(() => {
+    const dialog = sentSheet.current;
+    if (!dialog) return;
+    if (askSent && !dialog.open) dialog.showModal();
+    if (!askSent && dialog.open) dialog.close();
+  }, [askSent]);
   // Met in person with nothing asked: nothing to send. An open ask still gets its action.
   const idle = metInPerson && !request;
   const showSent = sent !== null && (sent === requestKey || requestKey === '');
   return (
     <section aria-label="Follow up" className="my-4 grid gap-3">
-      {channel === 'linkedin' && link && !idle ? (
+      {!idle && channel && target?.text ? (
         <div className="border-line bg-surface rounded-xl border p-4">
           <label
             htmlFor="reach-draft"
-            className="text-ink-2 flex justify-between font-mono text-[11px] tracking-wide uppercase"
+            className="text-ink-2 flex justify-between gap-2 font-mono text-[11px] tracking-wide uppercase"
           >
-            <span>LinkedIn draft</span>
-            <span className={over ? 'text-crit' : undefined} aria-live="polite">
-              {text.length} / {CONNECTION_NOTE_MAX}
-            </span>
+            <span>Draft message · from what they see</span>
+            {channel === 'linkedin' ? (
+              <span className={over ? 'text-crit' : undefined} aria-live="polite">
+                {text.length} / {CONNECTION_NOTE_MAX}
+              </span>
+            ) : null}
           </label>
-          <textarea
-            id="reach-draft"
-            ref={draftBox}
-            value={text}
-            rows={3}
-            onChange={(event) => setNotes({ ...notes, linkedin: event.target.value })}
-            className="text-ink mt-2 w-full resize-none overflow-hidden bg-transparent text-base"
-          />
-          <p className="text-ink-3 font-mono text-[11px] uppercase">
-            Connection notes: {CONNECTION_NOTE_MAX} characters
-          </p>
+          {channel === 'linkedin' && link ? (
+            <>
+              <textarea
+                id="reach-draft"
+                ref={draftBox}
+                dir="auto"
+                value={text}
+                rows={3}
+                onChange={(event) => setNotes({ ...notes, linkedin: event.target.value })}
+                className="text-ink mt-2 w-full resize-none overflow-hidden bg-transparent text-base"
+              />
+              <p className="text-ink-3 font-mono text-[11px] uppercase">
+                Connection notes: {CONNECTION_NOTE_MAX} characters
+              </p>
+            </>
+          ) : (
+            <p
+              id="reach-draft"
+              dir="auto"
+              className="text-ink mt-2 text-base wrap-anywhere whitespace-pre-wrap"
+            >
+              {target.text}
+            </p>
+          )}
+          {chips.length ? (
+            <ul className="mt-3 flex flex-wrap gap-2" aria-label="What they raised">
+              {chips.map((chip) => (
+                <li
+                  key={chip}
+                  dir="auto"
+                  className="bg-surface-2 text-ink rounded-lg px-3 py-2 text-sm wrap-anywhere"
+                >
+                  {chip}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
 
@@ -320,6 +385,9 @@ export function ReachBy({
                     {...(channel === 'linkedin'
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
+                    onClick={() => {
+                      phase.current = nextHandoff(phase.current, 'handoff').phase;
+                    }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
                   >
                     Did it open? Try again.
@@ -364,7 +432,10 @@ export function ReachBy({
               ) : (
                 <a
                   href={link}
-                  onClick={() => setDoneFor({ key: actionKey, kind: 'opened' })}
+                  onClick={() => {
+                    phase.current = nextHandoff(phase.current, 'handoff').phase;
+                    setDoneFor({ key: actionKey, kind: 'opened' });
+                  }}
                   className={`${signal.primary} w-full`}
                 >
                   {actionLabel[channel]}
@@ -483,6 +554,55 @@ export function ReachBy({
             <span className="text-ink-2 block text-sm">Nothing to send</span>
           </span>
         </button>
+      </dialog>
+
+      <dialog
+        ref={sentSheet}
+        aria-labelledby="sent-title"
+        onClose={() => setPromptFor(null)}
+        className="bg-surface text-ink m-0 mt-auto w-full max-w-none rounded-t-2xl p-5 backdrop:bg-black/60"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 id="sent-title" className="text-xl font-semibold" dir="auto">
+              {sentPromptTitle(first)}
+            </h2>
+            <p className="text-ink-2 text-sm">{sentPromptBack(channel)}</p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            className="flex size-11 shrink-0 items-center justify-center"
+            onClick={() => sentSheet.current?.close()}
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-h-14"
+            onClick={() => sentSheet.current?.close()}
+          >
+            Not yet
+          </Button>
+          <button
+            type="button"
+            className={signal.primary}
+            disabled={busy}
+            onClick={() => {
+              sentSheet.current?.close();
+              void markSent('sent');
+            }}
+          >
+            <Check size={18} aria-hidden="true" />
+            Sent
+          </button>
+        </div>
+        <p className="text-ink-2 mt-3 text-sm" dir="auto">
+          {sentPromptNote(first)}
+        </p>
       </dialog>
     </section>
   );

@@ -2,7 +2,7 @@
 
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Lock } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Flame, Lock } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -66,7 +66,7 @@ import { linkedinAnswerStillWanted } from '@/lib/capture/reconcile';
 import type { LinkedInProfile } from '@/lib/lookup/linkedin-profile';
 import { printedCode } from '@/lib/cards/issue-batch';
 import { leadTitle } from '@/lib/rep/board';
-import { LeadTabs } from '../lead-tabs';
+import { LeadTabs, useLeadTab } from '../lead-tabs';
 import { ConnectCard } from '../connect-card';
 import { LeadContactActions } from '../../../lead-contact-actions';
 import signal from '../../../signal.module.css';
@@ -97,6 +97,10 @@ export function DetailsForm({
   aiEnabled,
   justRegistered,
   reach,
+  lead,
+  hot = false,
+  initialTab = 'details',
+  hasFollowUp = false,
   children,
 }: {
   session: Session;
@@ -116,9 +120,17 @@ export function DetailsForm({
   justRegistered: boolean;
   /** The "Reach by" follow-up block; when present it replaces the channel shortcut icons. */
   reach?: React.ReactNode;
+  /** The top of the Follow up tab: where they met, the open ask, the progress bar. */
+  lead?: React.ReactNode;
+  /** The lead has been viewed and nothing is asked or booked: the board's Hot group. */
+  hot?: boolean;
+  /** The tab the server chose: ?tab= if given, else Follow up when there is something to follow up. */
+  initialTab?: 'follow' | 'details';
+  hasFollowUp?: boolean;
   children?: React.ReactNode;
 }) {
   const router = useRouter();
+  const [tab, selectTab] = useLeadTab(initialTab, hasFollowUp);
 
   const [name, setName] = useState(session.prospect_name ?? '');
   const [company, setCompany] = useState(session.prospect_company ?? '');
@@ -147,7 +159,7 @@ export function DetailsForm({
   const saveBar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const bar = saveBar.current;
-    const form = bar?.parentElement;
+    const form = bar?.closest<HTMLElement>('[data-reach-host]');
     if (!bar || !form) return;
     const resize = new ResizeObserver(() => {
       form.style.setProperty('--save-bar-height', `${bar.offsetHeight}px`);
@@ -302,9 +314,8 @@ export function DetailsForm({
   const draftJson = JSON.stringify(draftNow);
   const dirty = !sameDraft(draftNow, baseline);
   const action = draftAction({ saved, dirty });
-  // With a follow-up dock on this lead, the Save bar only shows while there is something to save
-  // (or a save is running or has failed), so the two never stack on a small screen.
-  const showSaveBar = !reach || dirty || saving || offline || Boolean(error);
+  // The Save bar belongs to Details and the follow-up dock to Follow up, so the two never stack.
+  const showSaveBar = tab === 'details';
   useEffect(() => {
     if (action === 'skip') return;
     const timer = setTimeout(() => {
@@ -703,11 +714,23 @@ export function DetailsForm({
         <Link href="/dashboard" aria-label="Back to Today">
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
-        <h1 className="min-w-0 wrap-anywhere">{title}</h1>
+        <h1 className="min-w-0 flex-1 wrap-anywhere" dir="auto">
+          {title}
+        </h1>
+        {hot ? (
+          <span
+            role="img"
+            aria-label="Hot: they have opened their page"
+            className="grid size-12 place-items-center"
+          >
+            <Flame size={20} aria-hidden="true" />
+          </span>
+        ) : null}
       </header>
       <LeadTabs
         id={session.id}
-        current="edit"
+        current={tab}
+        onSelect={selectTab}
         onPreview={() => {
           if (saving) return true;
           if (
@@ -723,589 +746,612 @@ export function DetailsForm({
           return true;
         }}
       />
-      {reach ?? (
-        <LeadContactActions
-          name={name || 'this lead'}
-          phone={phone}
-          email={email}
-          submittedPhone={session.prospect_submitted_phone}
-          submittedEmail={session.prospect_submitted_email}
-        />
-      )}
-      {children}
-      {cardCode ? (
-        <div className={`${signal.tile} flex items-center gap-2`}>
-          <CreditCard size={20} className="shrink-0" aria-hidden="true" />
+      <div className={signal.pane} hidden={tab !== 'follow'}>
+        {lead}
+        <section className={signal.noteCard} aria-label="Your private note">
           <p className={signal.label}>
-            Card {printedCode(cardCode)}
-            {cardActivity ? ` · ${cardActivity}` : null}
-            {eventName ? ` · ${eventName}` : null}
+            <span>Your private note · Only you</span>
+            <Lock size={17} aria-hidden="true" />
           </p>
-          <span
-            aria-hidden="true"
-            className="ml-auto h-3 w-3 shrink-0 rounded-full"
-            style={{ backgroundColor: hex }}
-          />
-        </div>
-      ) : !session.card_id ? (
-        <div id="connect-card" className="flex items-center justify-between gap-2">
-          <p className={signal.label}>{eventName}</p>
-          <ConnectCard id={session.id} title={title} />
-        </div>
-      ) : null}
-
-      {justRegistered && cardCode ? (
-        <p className="bg-ok-bg text-ok mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
-          Registered. Hand the card over — you can fill this in once you have stepped away.
-        </p>
-      ) : null}
-
-      {restored ? (
-        <p className="bg-warn-bg text-warn mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
-          Restored your unsaved draft.
-        </p>
-      ) : null}
-
-      {justRegistered && cardCode && !session.details_completed_at && !session.first_viewed_at ? (
-        <button
-          type="button"
-          onClick={() => void undoRegistration()}
-          disabled={leaving}
-          className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 mt-2 text-[13px] underline underline-offset-2"
-        >
-          Tapped by mistake? Put this card back
-        </button>
-      ) : null}
-
-      <CardScan
-        sessionId={session.id}
-        scanEnabled={scanEnabled}
-        onScan={(card: ScanFields) => {
-          // Never overwrite typing: fill what is empty NOW, tick what agrees, ask about the rest.
-          const now = latest.current;
-          const result = reconcileCard(
-            {
-              name: now.name,
-              company: now.company,
-              email: now.email,
-              phone: now.phone,
-              website: now.website,
-              linkedin: now.linkedin,
-            },
-            card,
-          );
-          const f = result.fill;
-          if (f.name) setName(f.name);
-          if (f.company) setCompany(f.company);
-          if (f.email) setEmail(f.email);
-          if (f.phone) setPhone(f.phone);
-          if (f.website) setWebsite(f.website);
-          if (f.linkedin) setLinkedin(f.linkedin);
-          if (card.title) {
-            setMemorable((m) => withJobTitle(m, card.title));
-          }
-          setCardSnap(card);
-          setCardNames({ name: card.name, name_latin: card.name_latin });
-          // The romanisation belongs to the card's name, so keep it only when that name went in.
-          const scanned = f.name ?? (card.name && now.name.trim() === card.name ? card.name : null);
-          setLatinName(
-            card.name_latin && scanned ? { forName: scanned, alt: card.name_latin } : null,
-          );
-          setCardConflicts(result.conflicts);
-          // The scan starts the lookups: the rep only taps the right answers below.
-          const fullName = f.name ?? now.name.trim();
-          const companyName = f.company ?? now.company.trim();
-          // A LinkedIn QR gave the link: one search for it fills name, job title and company.
-          const scannedLinkedin =
-            f.linkedin ?? (result.matched.includes('linkedin') ? card.linkedin : null);
-          if (card.linkedin && scannedLinkedin) void fillFromLinkedin(scannedLinkedin);
-          if (lookupEnabled) {
-            if (!card.website && !now.website.trim() && companyName.length >= 2) {
-              siteLookup.current?.run({ name: companyName });
-            }
-            // A QR code already gave us the link, so there is nothing to search for.
-            if (
-              !card.linkedin &&
-              !now.linkedin.trim() &&
-              profileSearchable(fullName, companyName)
-            ) {
-              profileLookup.current?.run({
-                name: fullName,
-                altName: card.name_latin && scanned ? card.name_latin : undefined,
-                company: companyName || undefined,
-              });
-            }
-          }
-        }}
-      />
-
-      <div className={signal.captureFields}>
-        <Field label={cardTick('name', 'Their name')} htmlFor="name">
-          <Input
-            id="name"
-            value={name}
-            onBlur={() => searchOnLeave('name')}
-            onChange={(e) =>
-              changeText(
-                'name',
-                e.target.value,
-                (e.nativeEvent as InputEvent).inputType === 'insertFromPaste',
-              )
-            }
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-          />
-        </Field>
-
-        <Field label={cardTick('company', 'Company')} htmlFor="company">
-          <Input
-            id="company"
-            value={company}
-            onBlur={() => searchOnLeave('company')}
-            onChange={(e) =>
-              changeText(
-                'company',
-                e.target.value,
-                (e.nativeEvent as InputEvent).inputType === 'insertFromPaste',
-              )
-            }
-            placeholder="Their company"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-          />
-        </Field>
-
-        <Field label="WhatsApp or phone" htmlFor="phone">
-          <Input
-            id="phone"
-            type="tel"
-            inputMode="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-          />
-        </Field>
-      </div>
-
-      <div className="mt-4 flex flex-col gap-4">
-        {niches.length > 1 ? (
-          // One quiet line; the area chips open only when the rep wants a different area.
-          areasOpen ? (
-            <fieldset>
-              <legend className="text-ink-2 text-sm font-medium">
-                Their area (tick any that fit)
-              </legend>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {niches.map(({ name }) => {
-                  const selected = selectedNiches.includes(name);
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const next = selected
-                          ? selectedNiches.filter((x) => x !== name)
-                          : [...selectedNiches, name];
-                        // The saved value holds 80 characters: a tick that would be dropped is refused.
-                        if (!selected && !nichesFit(next)) {
-                          setError('That is too many areas to save. Untick one first.');
-                          return;
-                        }
-                        setSelectedNiches(next);
-                        // A tick can only stay while its chip is on screen.
-                        const visible = chipProblemsForAll(niches, next, fallbackProblems);
-                        setProblems((current) => keepVisible(current, visible));
-                      }}
-                      className={`shrink-0 rounded-full border px-3 py-2 text-left text-[13px] font-medium ${
-                        selected
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-line bg-surface text-ink-2'
-                      }`}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
+          {memorable.trim() ? (
+            <p dir="auto">{memorable}</p>
           ) : (
-            <p className="text-ink-3 flex items-center gap-1 text-[14px]">
-              <span className="text-ink-2">{selectedNiches.join(', ') || 'Any area'}</span>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setAreasOpen(true)}
-                className="text-ink-2 min-h-11 px-1 font-medium underline underline-offset-2"
-              >
-                Change area
-              </button>
+            <button type="button" className={signal.noteAdd} onClick={() => selectTab('details')}>
+              No note yet. Add one in Details.
+            </button>
+          )}
+        </section>
+        {reach}
+      </div>
+      <div className={signal.pane} hidden={tab !== 'details'}>
+        {reach ? null : (
+          <LeadContactActions
+            name={name || 'this lead'}
+            phone={phone}
+            email={email}
+            submittedPhone={session.prospect_submitted_phone}
+            submittedEmail={session.prospect_submitted_email}
+          />
+        )}
+        {children}
+        {cardCode ? (
+          <div className={`${signal.tile} flex items-center gap-2`}>
+            <CreditCard size={20} className="shrink-0" aria-hidden="true" />
+            <p className={signal.label}>
+              Card {printedCode(cardCode)}
+              {cardActivity ? ` · ${cardActivity}` : null}
+              {eventName ? ` · ${eventName}` : null}
             </p>
-          )
+            <span
+              aria-hidden="true"
+              className="ml-auto h-3 w-3 shrink-0 rounded-full"
+              style={{ backgroundColor: hex }}
+            />
+          </div>
+        ) : !session.card_id ? (
+          <div id="connect-card" className="flex items-center justify-between gap-2">
+            <p className={signal.label}>{eventName}</p>
+            <ConnectCard id={session.id} title={title} />
+          </div>
         ) : null}
 
-        <fieldset>
-          <legend data-strong className="text-ink w-full text-[18px] font-medium">
-            What did they raise?
-            {/* No quota on screen; the limit is said only once it is reached. */}
-            {atLimit ? (
-              <span className="text-accent float-right text-[13px] font-normal" aria-live="polite">
-                {MAX_TICKED_PROBLEMS} is the most
-              </span>
-            ) : null}
-          </legend>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {problemChips.shown.map((problem) => {
-              const selected = problems.includes(problem);
-              return (
+        {justRegistered && cardCode ? (
+          <p className="bg-ok-bg text-ok mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
+            Registered. Hand the card over — you can fill this in once you have stepped away.
+          </p>
+        ) : null}
+
+        {restored ? (
+          <p className="bg-warn-bg text-warn mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
+            Restored your unsaved draft.
+          </p>
+        ) : null}
+
+        {justRegistered && cardCode && !session.details_completed_at && !session.first_viewed_at ? (
+          <button
+            type="button"
+            onClick={() => void undoRegistration()}
+            disabled={leaving}
+            className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 mt-2 text-[13px] underline underline-offset-2"
+          >
+            Tapped by mistake? Put this card back
+          </button>
+        ) : null}
+
+        <CardScan
+          sessionId={session.id}
+          scanEnabled={scanEnabled}
+          onScan={(card: ScanFields) => {
+            // Never overwrite typing: fill what is empty NOW, tick what agrees, ask about the rest.
+            const now = latest.current;
+            const result = reconcileCard(
+              {
+                name: now.name,
+                company: now.company,
+                email: now.email,
+                phone: now.phone,
+                website: now.website,
+                linkedin: now.linkedin,
+              },
+              card,
+            );
+            const f = result.fill;
+            if (f.name) setName(f.name);
+            if (f.company) setCompany(f.company);
+            if (f.email) setEmail(f.email);
+            if (f.phone) setPhone(f.phone);
+            if (f.website) setWebsite(f.website);
+            if (f.linkedin) setLinkedin(f.linkedin);
+            if (card.title) {
+              setMemorable((m) => withJobTitle(m, card.title));
+            }
+            setCardSnap(card);
+            setCardNames({ name: card.name, name_latin: card.name_latin });
+            // The romanisation belongs to the card's name, so keep it only when that name went in.
+            const scanned =
+              f.name ?? (card.name && now.name.trim() === card.name ? card.name : null);
+            setLatinName(
+              card.name_latin && scanned ? { forName: scanned, alt: card.name_latin } : null,
+            );
+            setCardConflicts(result.conflicts);
+            // The scan starts the lookups: the rep only taps the right answers below.
+            const fullName = f.name ?? now.name.trim();
+            const companyName = f.company ?? now.company.trim();
+            // A LinkedIn QR gave the link: one search for it fills name, job title and company.
+            const scannedLinkedin =
+              f.linkedin ?? (result.matched.includes('linkedin') ? card.linkedin : null);
+            if (card.linkedin && scannedLinkedin) void fillFromLinkedin(scannedLinkedin);
+            if (lookupEnabled) {
+              if (!card.website && !now.website.trim() && companyName.length >= 2) {
+                siteLookup.current?.run({ name: companyName });
+              }
+              // A QR code already gave us the link, so there is nothing to search for.
+              if (
+                !card.linkedin &&
+                !now.linkedin.trim() &&
+                profileSearchable(fullName, companyName)
+              ) {
+                profileLookup.current?.run({
+                  name: fullName,
+                  altName: card.name_latin && scanned ? card.name_latin : undefined,
+                  company: companyName || undefined,
+                });
+              }
+            }
+          }}
+        />
+
+        <div className={signal.captureFields}>
+          <Field label={cardTick('name', 'Their name')} htmlFor="name">
+            <Input
+              id="name"
+              value={name}
+              onBlur={() => searchOnLeave('name')}
+              onChange={(e) =>
+                changeText(
+                  'name',
+                  e.target.value,
+                  (e.nativeEvent as InputEvent).inputType === 'insertFromPaste',
+                )
+              }
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </Field>
+
+          <Field label={cardTick('company', 'Company')} htmlFor="company">
+            <Input
+              id="company"
+              value={company}
+              onBlur={() => searchOnLeave('company')}
+              onChange={(e) =>
+                changeText(
+                  'company',
+                  e.target.value,
+                  (e.nativeEvent as InputEvent).inputType === 'insertFromPaste',
+                )
+              }
+              placeholder="Their company"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </Field>
+
+          <Field label="WhatsApp or phone" htmlFor="phone">
+            <Input
+              id="phone"
+              type="tel"
+              inputMode="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
+          </Field>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-4">
+          {niches.length > 1 ? (
+            // One quiet line; the area chips open only when the rep wants a different area.
+            areasOpen ? (
+              <fieldset>
+                <legend className="text-ink-2 text-sm font-medium">
+                  Their area (tick any that fit)
+                </legend>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {niches.map(({ name }) => {
+                    const selected = selectedNiches.includes(name);
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          const next = selected
+                            ? selectedNiches.filter((x) => x !== name)
+                            : [...selectedNiches, name];
+                          // The saved value holds 80 characters: a tick that would be dropped is refused.
+                          if (!selected && !nichesFit(next)) {
+                            setError('That is too many areas to save. Untick one first.');
+                            return;
+                          }
+                          setSelectedNiches(next);
+                          // A tick can only stay while its chip is on screen.
+                          const visible = chipProblemsForAll(niches, next, fallbackProblems);
+                          setProblems((current) => keepVisible(current, visible));
+                        }}
+                        className={`shrink-0 rounded-full border px-3 py-2 text-left text-[13px] font-medium ${
+                          selected
+                            ? 'border-accent bg-accent-soft text-accent'
+                            : 'border-line bg-surface text-ink-2'
+                        }`}
+                      >
+                        {name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ) : (
+              <p className="text-ink-3 flex items-center gap-1 text-[14px]">
+                <span className="text-ink-2">{selectedNiches.join(', ') || 'Any area'}</span>
+                <span aria-hidden="true">·</span>
                 <button
-                  key={problem}
                   type="button"
-                  onClick={() => {
-                    dismissKeyboard();
-                    toggleProblem(problem);
-                  }}
-                  aria-pressed={selected}
-                  aria-disabled={!selected && atLimit}
-                  className={`rounded-full border px-3 py-1.5 text-left text-[13px] font-medium ${
-                    selected
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-line bg-surface text-ink-2'
-                  }`}
+                  onClick={() => setAreasOpen(true)}
+                  className="text-ink-2 min-h-11 px-1 font-medium underline underline-offset-2"
                 >
-                  {problem}
+                  Change area
                 </button>
-              );
-            })}
-            {problemChips.hiddenCount > 0 || moreProblems ? (
+              </p>
+            )
+          ) : null}
+
+          <fieldset>
+            <legend data-strong className="text-ink w-full text-[18px] font-medium">
+              What did they raise?
+              {/* No quota on screen; the limit is said only once it is reached. */}
+              {atLimit ? (
+                <span
+                  className="text-accent float-right text-[13px] font-normal"
+                  aria-live="polite"
+                >
+                  {MAX_TICKED_PROBLEMS} is the most
+                </span>
+              ) : null}
+            </legend>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {problemChips.shown.map((problem) => {
+                const selected = problems.includes(problem);
+                return (
+                  <button
+                    key={problem}
+                    type="button"
+                    onClick={() => {
+                      dismissKeyboard();
+                      toggleProblem(problem);
+                    }}
+                    aria-pressed={selected}
+                    aria-disabled={!selected && atLimit}
+                    className={`rounded-full border px-3 py-1.5 text-left text-[13px] font-medium ${
+                      selected
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-line bg-surface text-ink-2'
+                    }`}
+                  >
+                    {problem}
+                  </button>
+                );
+              })}
+              {problemChips.hiddenCount > 0 || moreProblems ? (
+                <button
+                  type="button"
+                  onClick={() => setMoreProblems((v) => !v)}
+                  className="text-ink-2 px-2 py-2 text-[13px] font-medium underline underline-offset-2"
+                >
+                  {moreProblems ? 'Show fewer' : `${problemChips.hiddenCount} more`}
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => setMoreProblems((v) => !v)}
-                className="text-ink-2 px-2 py-2 text-[13px] font-medium underline underline-offset-2"
+                className="border-field-line bg-surface text-ink-2 rounded-full border px-3 py-1.5 text-left text-base font-medium"
+                onClick={() => publicNote.current?.focus()}
               >
-                {moreProblems ? 'Show fewer' : `${problemChips.hiddenCount} more`}
+                Other
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="border-field-line bg-surface text-ink-2 rounded-full border px-3 py-1.5 text-left text-base font-medium"
-              onClick={() => publicNote.current?.focus()}
-            >
-              Other
-            </button>
-          </div>
-        </fieldset>
-      </div>
+            </div>
+          </fieldset>
+        </div>
 
-      <section className={`${signal.noteBox} ${signal.private}`}>
-        <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
-          Private · Only you <Lock size={17} aria-hidden="true" />
-        </label>
-        <Textarea
-          id="memorable"
-          rows={1}
-          value={memorable}
-          onChange={(e) => setMemorable(e.target.value)}
-          maxLength={500}
-          aria-describedby="private-hint"
+        <section className={`${signal.noteBox} ${signal.private}`}>
+          <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
+            Private · Only you <Lock size={17} aria-hidden="true" />
+          </label>
+          <Textarea
+            id="memorable"
+            rows={1}
+            value={memorable}
+            onChange={(e) => setMemorable(e.target.value)}
+            maxLength={500}
+            aria-describedby="private-hint"
+          />
+          <p className={signal.noteHint} id="private-hint">
+            Never on their page or seen by AI. Business details only. Avoid health, religion,
+            politics and personal circumstances.
+          </p>
+        </section>
+
+        <NoteBox
+          enabled={aiEnabled}
+          inputRef={publicNote}
+          value={customProblems}
+          setValue={setCustomProblems}
+          niches={noteNiches(niches, fallbackProblems)}
+          onFill={(fill): number => {
+            const fillIfEmpty = (value: string) => (current: string) =>
+              current.trim() ? current : value;
+            if (fill.name) setName(fillIfEmpty(fill.name));
+            if (fill.company) setCompany(fillIfEmpty(fill.company));
+            // Never swap a niche the rep already worked in.
+            const swap =
+              fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
+            if (swap) setSelectedNiches([fill.niche!]);
+            // Only problems whose chip will be on screen may be ticked, five at most.
+            const visible = chipProblemsForAll(
+              niches,
+              swap ? [fill.niche!] : latest.current.selectedNiches,
+              fallbackProblems,
+            );
+            const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
+            if (fill.problems.length > 0) setProblems(merged.problems);
+            return merged.added;
+          }}
         />
-        <p className={signal.noteHint} id="private-hint">
-          Never on their page or seen by AI. Business details only. Avoid health, religion, politics
-          and personal circumstances.
-        </p>
-      </section>
+        <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
+          <summary>
+            More details <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <div className={signal.captureFields}>
+            <Field label="Email" htmlFor="email">
+              <Input
+                id="email"
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </Field>
 
-      <NoteBox
-        enabled={aiEnabled}
-        inputRef={publicNote}
-        value={customProblems}
-        setValue={setCustomProblems}
-        niches={noteNiches(niches, fallbackProblems)}
-        onFill={(fill): number => {
-          const fillIfEmpty = (value: string) => (current: string) =>
-            current.trim() ? current : value;
-          if (fill.name) setName(fillIfEmpty(fill.name));
-          if (fill.company) setCompany(fillIfEmpty(fill.company));
-          // Never swap a niche the rep already worked in.
-          const swap =
-            fill.niche && fill.niche !== FALLBACK_NICHE && latest.current.problemCount === 0;
-          if (swap) setSelectedNiches([fill.niche!]);
-          // Only problems whose chip will be on screen may be ticked, five at most.
-          const visible = chipProblemsForAll(
-            niches,
-            swap ? [fill.niche!] : latest.current.selectedNiches,
-            fallbackProblems,
-          );
-          const merged = mergeNoteProblems(latest.current.problems, fill.problems, visible);
-          if (fill.problems.length > 0) setProblems(merged.problems);
-          return merged.added;
-        }}
-      />
-      <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
-        <summary>
-          More details <ChevronDown size={16} aria-hidden="true" />
-        </summary>
-        <div className={signal.captureFields}>
-          <Field label="Email" htmlFor="email">
-            <Input
-              id="email"
-              type="email"
-              inputMode="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </Field>
+            <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
+              <Input
+                id="linkedin"
+                type="url"
+                inputMode="url"
+                value={linkedin}
+                onChange={(e) => setLinkedin(e.target.value)}
+                onPaste={(e) => {
+                  // A pasted profile link on a lead with no name yet: read the name from it.
+                  const pasted = classifyLink(e.clipboardData.getData('text'));
+                  if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
+                    void fillFromLinkedin(pasted.value);
+                }}
+                placeholder="https://linkedin.com/in/…"
+              />
+            </Field>
+            {connectHref ? (
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={connectHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Connect now: open their LinkedIn profile to send a connection request"
+                  className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
+                >
+                  Connect now
+                </a>
+              </div>
+            ) : null}
+            <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
+              <Input
+                id="website"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                placeholder="e.g. theircompany.co.uk"
+                inputMode="url"
+                autoCapitalize="none"
+                autoComplete="off"
+              />
+            </Field>
+          </div>
+        </details>
 
-          <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
-            <Input
-              id="linkedin"
-              type="url"
-              inputMode="url"
-              value={linkedin}
-              onChange={(e) => setLinkedin(e.target.value)}
-              onPaste={(e) => {
-                // A pasted profile link on a lead with no name yet: read the name from it.
-                const pasted = classifyLink(e.clipboardData.getData('text'));
-                if (pasted?.kind === 'linkedin' && !latest.current.name.trim())
-                  void fillFromLinkedin(pasted.value);
-              }}
-              placeholder="https://linkedin.com/in/…"
-            />
-          </Field>
-          {connectHref ? (
-            <div className="flex flex-wrap gap-2">
-              <a
-                href={connectHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Connect now: open their LinkedIn profile to send a connection request"
-                className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
-              >
-                Connect now
-              </a>
+        <div className="mt-4 flex flex-col gap-4">
+          {liveConflicts.length > 0 ? (
+            <div className="border-accent bg-accent-soft flex flex-col gap-3 rounded-xl border p-3">
+              <p className="text-ink text-[13px] font-medium">
+                {liveConflicts.every((c) => c.from === 'linkedin')
+                  ? 'Their LinkedIn says something different'
+                  : 'The card says something different'}
+              </p>
+              {liveConflicts.map((c) => (
+                <div key={c.field} className="flex flex-col gap-2">
+                  <p className="text-ink-2 text-[14px] leading-snug">
+                    {c.from === 'linkedin' ? 'Their LinkedIn says' : 'The card says'}{' '}
+                    <strong className="text-ink">{c.card}</strong>. You typed{' '}
+                    <strong className="text-ink">{c.typed}</strong>.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Use ${c.from === 'linkedin' ? 'LinkedIn’s' : 'the card’s'} ${c.field}: ${c.card}`}
+                      onClick={() => {
+                        applyField(c.field, c.card);
+                        if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
+                        setCardConflicts((list) => list.filter((x) => x.field !== c.field));
+                      }}
+                      className="border-accent bg-accent h-11 rounded-lg border px-3 text-[13px] font-medium text-white"
+                    >
+                      {c.from === 'linkedin' ? 'Use LinkedIn’s' : 'Use the card’s'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Keep my ${c.field}: ${c.typed}`}
+                      onClick={() =>
+                        setCardConflicts((list) => list.filter((x) => x.field !== c.field))
+                      }
+                      className="border-field-line bg-surface text-ink h-11 rounded-lg border px-3 text-[13px] font-medium"
+                    >
+                      Keep mine
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
-          <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
-            <Input
-              id="website"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="e.g. theircompany.co.uk"
-              inputMode="url"
-              autoCapitalize="none"
-              autoComplete="off"
-            />
-          </Field>
-        </div>
-      </details>
 
-      <div className="mt-4 flex flex-col gap-4">
-        {liveConflicts.length > 0 ? (
-          <div className="border-accent bg-accent-soft flex flex-col gap-3 rounded-xl border p-3">
-            <p className="text-ink text-[13px] font-medium">
-              {liveConflicts.every((c) => c.from === 'linkedin')
-                ? 'Their LinkedIn says something different'
-                : 'The card says something different'}
+          {fromLinkedin && profileLink?.kind === 'linkedin' ? (
+            <p className="text-ink-3 -mt-2 text-[13px]" role="status">
+              {fromLinkedin === 'busy'
+                ? 'Reading their LinkedIn…'
+                : 'From their LinkedIn (search result). Check it.'}
             </p>
-            {liveConflicts.map((c) => (
-              <div key={c.field} className="flex flex-col gap-2">
-                <p className="text-ink-2 text-[14px] leading-snug">
-                  {c.from === 'linkedin' ? 'Their LinkedIn says' : 'The card says'}{' '}
-                  <strong className="text-ink">{c.card}</strong>. You typed{' '}
-                  <strong className="text-ink">{c.typed}</strong>.
+          ) : null}
+
+          {/* Lookups run in the background; their suggestions show here, near what was typed. */}
+          {lookupEnabled ? (
+            <LookupPicker
+              busyText="Looking for their LinkedIn…"
+              foundText="Is this them?"
+              filled={linkedin.trim() !== ''}
+              disabled={!profileSearchable(name, company)}
+              queryText={(b) => `${b.name}${b.company ? ` at ${b.company}` : ''}`}
+              path="/api/lookup/linkedin"
+              body={() => ({
+                name: name.trim(),
+                altName: altNameFor(name),
+                company: company.trim() || undefined,
+                ...pickedContext(),
+              })}
+              toItems={(response: ProfileLookup) =>
+                response.candidates.map((c) => ({
+                  key: c.url,
+                  checkUrl: c.url,
+                  primary: c.headline.replace(/\s*\|\s*LinkedIn.*$/i, ''),
+                  secondary: c.snippet || undefined,
+                  badge: profileBadge(c.url === response.likelyUrl, c.label),
+                  likely: c.url === response.likelyUrl,
+                  value: c.url,
+                }))
+              }
+              timeoutMs={LINKEDIN_LOOKUP_TIMEOUT_MS}
+              onPick={setLinkedin}
+              onReady={setProfileApi}
+            />
+          ) : null}
+          {lookupEnabled ? (
+            <LookupPicker
+              busyText="Looking for their website…"
+              foundText="Is this their site?"
+              filled={website.trim() !== ''}
+              disabled={company.trim().length < 2}
+              queryText={(b) => String(b.name)}
+              path="/api/lookup/company"
+              body={() => ({ name: company.trim() })}
+              toItems={(response: SiteLookup) =>
+                response.candidates.map((c) => ({
+                  key: c.url,
+                  primary: c.domain,
+                  secondary: c.title,
+                  badge: c.url === response.likelyUrl ? 'Best match' : undefined,
+                  likely: c.url === response.likelyUrl,
+                  value: c.domain,
+                }))
+              }
+              onPick={setWebsite}
+              onReady={setSiteApi}
+            />
+          ) : null}
+
+          <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
+
+          {hasConversation(session) ? (
+            <EnrichmentStatus
+              status={session.enrichment_status}
+              onRegenerate={regenerate}
+              draft={!session.card_id}
+            />
+          ) : null}
+
+          {session.details_completed_at || !session.card_id ? (
+            <>
+              {session.rep_pitch ? (
+                <p className="text-ink-3 mt-3 text-[13px]">
+                  You edited their pitch, so saving or rewriting keeps your version. Use Restore
+                  original on the preview to switch back.
                 </p>
-                <div className="flex gap-2">
+              ) : null}
+
+              <details className={styles.optionalDetails}>
+                <summary>
+                  <span>Remove this contact</span>
+                  <ChevronDown aria-hidden="true" className="h-5 w-5" />
+                </summary>
+                <div className="flex flex-col gap-4 pb-4">
+                  {session.card_id ? (
+                    <button
+                      type="button"
+                      onClick={removeContact}
+                      disabled={leaving}
+                      className="text-crit mt-2 self-center text-[13px] underline underline-offset-2"
+                    >
+                      Wrong card — remove this contact
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    aria-label={`Use ${c.from === 'linkedin' ? 'LinkedIn’s' : 'the card’s'} ${c.field}: ${c.card}`}
-                    onClick={() => {
-                      applyField(c.field, c.card);
-                      if (c.field === 'name') setLatinName(latinNameFor(c.card, cardNames));
-                      setCardConflicts((list) => list.filter((x) => x.field !== c.field));
-                    }}
-                    className="border-accent bg-accent h-11 rounded-lg border px-3 text-[13px] font-medium text-white"
+                    onClick={deleteSession}
+                    disabled={leaving}
+                    className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-crit self-center text-[13px] underline underline-offset-2"
                   >
-                    {c.from === 'linkedin' ? 'Use LinkedIn’s' : 'Use the card’s'}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Keep my ${c.field}: ${c.typed}`}
-                    onClick={() =>
-                      setCardConflicts((list) => list.filter((x) => x.field !== c.field))
-                    }
-                    className="border-field-line bg-surface text-ink h-11 rounded-lg border px-3 text-[13px] font-medium"
-                  >
-                    Keep mine
+                    Delete this contact completely
                   </button>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
+              </details>
+            </>
+          ) : null}
+        </div>
 
-        {fromLinkedin && profileLink?.kind === 'linkedin' ? (
-          <p className="text-ink-3 -mt-2 text-[13px]" role="status">
-            {fromLinkedin === 'busy'
-              ? 'Reading their LinkedIn…'
-              : 'From their LinkedIn (search result). Check it.'}
-          </p>
-        ) : null}
-
-        {/* Lookups run in the background; their suggestions show here, near what was typed. */}
-        {lookupEnabled ? (
-          <LookupPicker
-            busyText="Looking for their LinkedIn…"
-            foundText="Is this them?"
-            filled={linkedin.trim() !== ''}
-            disabled={!profileSearchable(name, company)}
-            queryText={(b) => `${b.name}${b.company ? ` at ${b.company}` : ''}`}
-            path="/api/lookup/linkedin"
-            body={() => ({
-              name: name.trim(),
-              altName: altNameFor(name),
-              company: company.trim() || undefined,
-              ...pickedContext(),
-            })}
-            toItems={(response: ProfileLookup) =>
-              response.candidates.map((c) => ({
-                key: c.url,
-                checkUrl: c.url,
-                primary: c.headline.replace(/\s*\|\s*LinkedIn.*$/i, ''),
-                secondary: c.snippet || undefined,
-                badge: profileBadge(c.url === response.likelyUrl, c.label),
-                likely: c.url === response.likelyUrl,
-                value: c.url,
-              }))
-            }
-            timeoutMs={LINKEDIN_LOOKUP_TIMEOUT_MS}
-            onPick={setLinkedin}
-            onReady={setProfileApi}
-          />
-        ) : null}
-        {lookupEnabled ? (
-          <LookupPicker
-            busyText="Looking for their website…"
-            foundText="Is this their site?"
-            filled={website.trim() !== ''}
-            disabled={company.trim().length < 2}
-            queryText={(b) => String(b.name)}
-            path="/api/lookup/company"
-            body={() => ({ name: company.trim() })}
-            toItems={(response: SiteLookup) =>
-              response.candidates.map((c) => ({
-                key: c.url,
-                primary: c.domain,
-                secondary: c.title,
-                badge: c.url === response.likelyUrl ? 'Best match' : undefined,
-                likely: c.url === response.likelyUrl,
-                value: c.domain,
-              }))
-            }
-            onPick={setWebsite}
-            onReady={setSiteApi}
-          />
-        ) : null}
-
-        <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
-
-        {hasConversation(session) ? (
-          <EnrichmentStatus
-            status={session.enrichment_status}
-            onRegenerate={regenerate}
-            draft={!session.card_id}
-          />
-        ) : null}
-
-        {session.details_completed_at || !session.card_id ? (
-          <>
-            {session.rep_pitch ? (
-              <p className="text-ink-3 mt-3 text-[13px]">
-                You edited their pitch, so saving or rewriting keeps your version. Use Restore
-                original on the preview to switch back.
+        {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
+          so a long form never hides the button or its feedback. */}
+        {showSaveBar ? (
+          <div className={signal.saveBar} ref={saveBar}>
+            {offline && !saving ? (
+              <p
+                className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
+                role="status"
+              >
+                {status.label}
               </p>
             ) : null}
-
-            <details className={styles.optionalDetails}>
-              <summary>
-                <span>Remove this contact</span>
-                <ChevronDown aria-hidden="true" className="h-5 w-5" />
-              </summary>
-              <div className="flex flex-col gap-4 pb-4">
-                {session.card_id ? (
-                  <button
-                    type="button"
-                    onClick={removeContact}
-                    disabled={leaving}
-                    className="text-crit mt-2 self-center text-[13px] underline underline-offset-2"
-                  >
-                    Wrong card — remove this contact
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={deleteSession}
-                  disabled={leaving}
-                  className="text-ink-3 [@media(hover:hover)_and_(pointer:fine)]:hover:text-crit self-center text-[13px] underline underline-offset-2"
-                >
-                  Delete this contact completely
-                </button>
-              </div>
-            </details>
-          </>
+            {error ? (
+              <p
+                className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
+                role="alert"
+              >
+                {error}
+              </p>
+            ) : null}
+            {saved && !error ? (
+              <p
+                className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium"
+                role="status"
+              >
+                {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                className={signal.saveSecondary}
+                onClick={() => void save()}
+                disabled={saving}
+              >
+                Save
+              </Button>
+              <button
+                type="button"
+                className={signal.primary}
+                onClick={() =>
+                  status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
+                }
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save & next'}
+              </button>
+            </div>
+          </div>
         ) : null}
       </div>
-
-      {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
-          so a long form never hides the button or its feedback. */}
-      {showSaveBar ? (
-        <div className={signal.saveBar} ref={saveBar}>
-          {offline && !saving ? (
-            <p
-              className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
-              role="status"
-            >
-              {status.label}
-            </p>
-          ) : null}
-          {error ? (
-            <p
-              className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
-              role="alert"
-            >
-              {error}
-            </p>
-          ) : null}
-          {saved && !error ? (
-            <p
-              className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium"
-              role="status"
-            >
-              {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              className={signal.saveSecondary}
-              onClick={() => void save()}
-              disabled={saving}
-            >
-              Save
-            </Button>
-            <button
-              type="button"
-              className={signal.primary}
-              onClick={() =>
-                status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
-              }
-              disabled={saving}
-            >
-              {saving ? 'Saving…' : 'Save & next'}
-            </button>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

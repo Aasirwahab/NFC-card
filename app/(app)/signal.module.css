@@ -1307,24 +1307,102 @@ details[open] > .portfolioSummary svg {
 }
 
 .leadTabs {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
   margin-block: 8px;
+  padding: 4px;
+  border: 1px solid var(--signal-hair);
+  border-radius: calc(var(--signal-control-radius) + 4px);
 }
 
 .leadTabs a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: center;
   min-height: 44px;
-  padding-inline: 14px;
-  border: 1px solid var(--signal-hair);
+  padding-inline: 6px;
   border-radius: var(--signal-control-radius);
-  white-space: nowrap;
+  color: var(--signal-muted);
+  font: 500 0.8125rem/1.15 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-align: center;
+  text-transform: uppercase;
 }
 
 .leadTabs a[aria-current='page'] {
-  background: var(--signal-raised);
+  background: var(--signal-ink);
+  color: var(--signal-ground);
   font-weight: 600;
+}
+
+/* A switchable view: shown or hidden without unmounting, so its state is kept. */
+.pane {
+  display: contents;
+}
+
+.pane[hidden] {
+  display: none;
+}
+
+.progress {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress li {
+  display: grid;
+  gap: 2px;
+}
+
+.progress li::before {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--signal-raised);
+  content: '';
+}
+
+.progress li[data-filled='true']::before {
+  background: var(--signal-ink);
+}
+
+.progress time,
+.progress span {
+  overflow-wrap: anywhere;
+}
+
+.noteCard {
+  padding: 0.75rem;
+  border: 1px solid var(--signal-private-line);
+  border-radius: var(--signal-tile-radius);
+  background: var(--signal-private);
+  color: var(--signal-private-ink);
+}
+
+.noteCard .label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--signal-private-label);
+}
+
+.noteCard p:not(.label) {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.noteAdd {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: var(--signal-private-label);
+  text-decoration: underline;
 }
 
 .bookingWarning {

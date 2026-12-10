@@ -1,0 +1,83 @@
+/**
+ * Where one lead stands: Met, Live, Viewed, Booked. PURE.
+ *
+ * Every time comes from a column we already store. A step that is reached but has no stored time
+ * (an older page, a booking made before we kept the time) is still reached, with `at` null: the
+ * bar never invents a time.
+ */
+export type ProgressStep = {
+  key: 'met' | 'live' | 'viewed' | 'booked';
+  label: string;
+  reached: boolean;
+  /** ISO time the step happened, or null when it has not, or when we did not keep the time. */
+  at: string | null;
+};
+
+export type ProgressInput = {
+  registered_at: string;
+  card_id: string | null;
+  /** The lead has a conversation to build a page from. */
+  complete: boolean;
+  enrichment_status: string;
+  enrichment_completed_at: string | null;
+  rep_pitch: string | null;
+  rep_pitch_edited_at: string | null;
+  pitch_approved_at: string | null;
+  first_viewed_at: string | null;
+  /** The rep reviews each page before it goes live, and has not approved this one yet. */
+  held: boolean;
+  /** The active booking (confirmed, rescheduled or marked by hand), or null. */
+  booking: { created_at: string | null } | null;
+};
+
+export function leadProgress(input: ProgressInput): ProgressStep[] {
+  const finished = input.enrichment_status === 'completed' || input.enrichment_status === 'failed';
+  const edited = Boolean(input.rep_pitch?.trim());
+  const live = Boolean(input.card_id) && input.complete && !input.held && (edited || finished);
+  const liveAt = live
+    ? ((edited ? input.rep_pitch_edited_at : null) ??
+      input.pitch_approved_at ??
+      input.enrichment_completed_at)
+    : null;
+  const viewed = Boolean(input.first_viewed_at);
+  const booked = input.booking !== null;
+  return [
+    { key: 'met', label: 'Met', reached: true, at: input.registered_at },
+    { key: 'live', label: 'Live', reached: live, at: liveAt },
+    { key: 'viewed', label: 'Viewed', reached: viewed, at: input.first_viewed_at },
+    { key: 'booked', label: 'Booked', reached: booked, at: input.booking?.created_at ?? null },
+  ];
+}
+
+/** How many segments are filled: up to the latest step reached, even if an earlier one was skipped. */
+export function filledSteps(steps: ProgressStep[]): number {
+  let filled = 0;
+  steps.forEach((step, index) => {
+    if (step.reached) filled = index + 1;
+  });
+  return filled;
+}
+
+/** "14:36" for a time today in the rep's zone, "08.12 14:36" for another day, "–" for none. */
+export function stepTime(at: string | null, now: Date, timeZone: string): string {
+  if (!at || !Number.isFinite(Date.parse(at))) return '–';
+  const date = new Date(at);
+  const zone = (options: Intl.DateTimeFormatOptions) => {
+    try {
+      return new Intl.DateTimeFormat('en-GB', { timeZone, ...options });
+    } catch {
+      return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...options });
+    }
+  };
+  const day = zone({ day: '2-digit', month: '2-digit' });
+  const clock = zone({ hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+  return day.format(date) === day.format(now)
+    ? clock
+    : `${day.format(date)} ${clock}`.replace('/', '.');
+}
+
+/** Under each step: its time, a tick when it happened but we kept no time, a dash when it has not. */
+export function stepCaption(step: ProgressStep, now: Date, timeZone: string): string {
+  if (step.at) return stepTime(step.at, now, timeZone);
+  return step.reached ? '✓' : '–';
+}

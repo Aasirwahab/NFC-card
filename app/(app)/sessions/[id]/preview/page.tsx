@@ -60,7 +60,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         </Link>
         <h1 className="min-w-0 wrap-anywhere">{title}</h1>
       </header>
-      <LeadTabs id={id} current="preview" />
+      <LeadTabs id={id} current="page" />
     </>
   );
 

@@ -27,7 +27,18 @@ import { MarkBooked } from './mark-booked';
 import { formatInZone } from '@/lib/booking/upcoming';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { isUuid } from '@/lib/domain/ids';
-import { boardDateContext, relativeTime } from '@/lib/rep/board';
+import {
+  boardDateContext,
+  boardLeadState,
+  boardTimestamp,
+  leadGroup,
+  relativeTime,
+} from '@/lib/rep/board';
+import { hasConversation } from '@/lib/domain/pitch';
+import { heldForReview } from '@/lib/domain/render-state';
+import { leadProgress } from '@/lib/rep/lead-progress';
+import { resolveTab } from '@/lib/domain/lead-tabs';
+import { LeadSummary } from './lead-summary';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -47,7 +58,7 @@ export default async function EditSessionPage({
   const rep = await requireRep();
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const { registered } = await searchParams;
+  const { registered, tab: tabParam } = await searchParams;
 
   const session = await getSessionForRep(rep.userId, id);
   if (!session) notFound();
@@ -83,7 +94,7 @@ export default async function EditSessionPage({
     // Owned: getSessionForRep above already proved the session is this rep's.
     serviceClient()
       .from('bookings')
-      .select('id, provider, starts_at')
+      .select('id, provider, starts_at, created_at')
       .eq('session_id', id)
       .in('status', ['confirmed', 'rescheduled'])
       .order('created_at')
@@ -153,13 +164,91 @@ export default async function EditSessionPage({
         draftInput,
       )}
       metInPerson={session.followup_outcome === 'met_in_person'}
+      chips={session.problems.map((p) => p.trim()).filter(Boolean)}
       shareText={draftForChannel('whatsapp', draftInput)?.text ?? ''}
     />
   ) : null;
+  // Follow up opens when there is a page or an ask to act on: the saved conversation (which is
+  // also what puts the dock here) or an open ask. Otherwise Details.
+  const initialTab = resolveTab(
+    typeof tabParam === 'string' ? tabParam : null,
+    Boolean(session.details_completed_at) || Boolean(ask),
+  );
+  const reviewBeforeLive = Boolean(profile?.review_before_live);
+  const held = !session.rep_pitch?.trim() && heldForReview(reviewBeforeLive, session);
+  const steps = leadProgress({
+    registered_at: session.registered_at,
+    card_id: session.card_id,
+    complete: hasConversation(session),
+    enrichment_status: session.enrichment_status,
+    enrichment_completed_at: session.enrichment_completed_at,
+    rep_pitch: session.rep_pitch,
+    rep_pitch_edited_at: session.rep_pitch_edited_at,
+    pitch_approved_at: session.pitch_approved_at,
+    first_viewed_at: session.first_viewed_at,
+    held,
+    booking: activeBooking ? { created_at: activeBooking.created_at } : null,
+  });
+  // The header flame is the board's own Hot group: tapped, nothing asked, not booked.
+  const hot =
+    leadGroup(
+      boardLeadState(
+        {
+          first_viewed_at: session.first_viewed_at,
+          problems: session.problems,
+          custom_problems: session.custom_problems,
+          enrichment_status: session.enrichment_status,
+          has_rep_pitch: Boolean(session.rep_pitch),
+          details_revision: session.details_revision,
+          pitch_approved_revision: session.pitch_approved_revision,
+          bookings: activeBooking
+            ? [{ status: 'confirmed', starts_at: activeBooking.starts_at }]
+            : [],
+          followup_outcome: session.followup_outcome,
+        },
+        reviewBeforeLive,
+      ),
+      Boolean(ask),
+      { cardFree: !session.card_id },
+    ) === 'hot';
+  const formatTimestamp = boardTimestamp(boardDateContext(now, timezone));
+  const askAt = ask ? Date.parse(ask.createdAt) : NaN;
+  const dayMonth = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    day: '2-digit',
+    month: '2-digit',
+  })
+    .format(new Date(session.registered_at))
+    .replace('/', '.');
+  const lead = (
+    <LeadSummary
+      company={session.prospect_company?.trim() || null}
+      eventName={event?.name ?? null}
+      metOn={dayMonth}
+      ask={
+        ask
+          ? {
+              channel: ask.channel as RequestChannel,
+              at: ask.createdAt,
+              when: Number.isFinite(askAt)
+                ? formatTimestamp(askAt).replace(/^Today /, '')
+                : 'Unknown time',
+            }
+          : null
+      }
+      steps={steps}
+      now={now}
+      timeZone={timezone}
+    />
+  );
   return (
     <div>
       <div>
         <DetailsForm
+          lead={lead}
+          hot={hot}
+          initialTab={initialTab}
+          hasFollowUp={Boolean(session.details_completed_at) || Boolean(ask)}
           reach={reach}
           session={session}
           niches={event?.niches ?? []}
