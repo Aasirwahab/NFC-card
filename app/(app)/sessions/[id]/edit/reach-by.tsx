@@ -73,6 +73,8 @@ export function ReachBy({
   /** One check of the ask at a time: a second tap while it runs does nothing. */
   const checking = useRef(false);
   const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The real deadline: timers stop while the page is frozen (e.g. the rep is in LinkedIn). */
+  const freshUntil = useRef(0);
   const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reachButton = useRef<HTMLButtonElement>(null);
   // One send at a time, shared by the dock and the sheet: set before any state can catch up.
@@ -123,13 +125,19 @@ export function ReachBy({
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [sessionId, actionKey, followActive]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Back from the other app: a link that went stale while the page was frozen goes now.
+    const expire = () => {
+      if (document.visibilityState === 'visible' && Date.now() > freshUntil.current)
+        setFreshFor(null);
+    };
+    document.addEventListener('visibilitychange', expire);
+    return () => {
+      document.removeEventListener('visibilitychange', expire);
       clearTimeout(launchTimer.current);
       clearTimeout(freshTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
   // Leaving Follow up drops a hand-off that was waiting for its return.
   useEffect(() => {
     if (followActive) return;
@@ -232,6 +240,7 @@ export function ReachBy({
     }
     if (!live()) return false;
     const key = actionKey;
+    freshUntil.current = Date.now() + RETRY_FRESH_MS;
     setFreshFor(key);
     clearTimeout(freshTimer.current);
     freshTimer.current = setTimeout(
@@ -474,7 +483,12 @@ export function ReachBy({
                     {...(channel === 'linkedin'
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
-                    onClick={() => {
+                    onClick={(event) => {
+                      if (request && Date.now() > freshUntil.current) {
+                        event.preventDefault();
+                        void reopen(link);
+                        return;
+                      }
                       arm();
                     }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
