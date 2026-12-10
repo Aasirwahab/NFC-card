@@ -39,7 +39,11 @@ it.each([0, 1, 2])('keeps polling the session at %i open requests', (count) => {
     />,
   );
   expect(poll).toHaveBeenCalledTimes(1);
-  expect(poll.mock.calls[0]).toEqual([expect.stringContaining('contact=s1'), expect.any(Function)]);
+  expect(poll.mock.calls[0]).toEqual([
+    expect.stringContaining('contact=s1'),
+    expect.any(Function),
+    expect.objectContaining({ immediate: false }),
+  ]);
   // The list itself shows only for several asks: the dock handles one.
   expect(html.includes('Contact requests')).toBe(count > 1);
 });

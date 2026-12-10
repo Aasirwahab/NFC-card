@@ -334,6 +334,7 @@ export function ProspectView({
           first={first}
           channels={offeredChannels(rep.followupPrefs)}
           canAsk={resolved.repliesOpen}
+          alwaysRead={Boolean(resolved.screenQr)}
           primary={primaryCta === 'reply' && !directReply}
           footer={footer}
         >

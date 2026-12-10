@@ -1,7 +1,7 @@
 import { cookies, headers } from 'next/headers';
 import { z } from 'zod';
 import { fail, json, readJson } from '@/lib/api';
-import { pageGate, resolveCode, shownPitch } from '@/lib/db/landing';
+import { resolveCode, shownPitch } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -59,14 +59,9 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   const limit = await checkRateLimit('landingEmail', ip);
   if (!limit.allowed) return fail('rate_limited', 429);
 
-  // The page's own gate first: a held page is not_ready; unverified, no details and no
-  // session are plain misses. Only a real outage (or a rep with no profile) is a 503.
-  const gate = await pageGate(code);
-  if (gate.kind === 'unavailable') return fail('email_unavailable', 503);
-  if (gate.kind === 'held') return fail('not_ready', 409);
-  if (gate.kind !== 'ready') return miss();
-
-  // As an anonymous visitor: the owner must not reach the prospect branch.
+  // As an anonymous visitor: the owner must not reach the prospect branch. Only a ready
+  // prospect page may be emailed: held is not_ready; anything else is a plain miss; a failed
+  // read (or a rep with no profile) is a 503, never a miss.
   const resolved = await resolveCode(code, null);
   if (resolved.audience === 'unavailable') return fail('email_unavailable', 503);
   if (resolved.audience !== 'prospect') return miss();
@@ -98,17 +93,6 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
   }
   if (count >= PER_CARD_PER_DAY) return fail('rate_limited', 429);
 
-  // A failed profile read must not silently drop the rep's reply-to address.
-  const { data: profile, error: profileError } = await db
-    .from('profiles')
-    .select('contact_email')
-    .eq('id', session.user_id)
-    .maybeSingle();
-  if (profileError) {
-    console.error(JSON.stringify({ event: 'page_email_profile_failed', sessionId: session.id }));
-    return fail('email_unavailable', 503);
-  }
-
   const email = pitchEmail({
     prospectName: session.prospect_name,
     repFullName: resolved.rep.fullName,
@@ -123,7 +107,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     await sendEmail({
       to: parsed.data.email,
       ...email,
-      replyTo: profile?.contact_email ?? undefined,
+      replyTo: resolved.rep.contactEmail ?? undefined,
       idempotencyKey: `page_email:${session.id}:${parsed.data.email}:${new Date().toISOString().slice(0, 10)}`,
     });
   } catch (error) {

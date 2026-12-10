@@ -22,7 +22,7 @@ vi.mock('@/lib/env', () => ({ env: {} }));
 vi.mock('@/lib/alert', () => ({ alert: () => undefined }));
 vi.mock('@/lib/cards/screen-access', () => ({ screenCookieName: () => 'x' }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => state.staff }));
-vi.mock('@/lib/db/landing', () => ({ resolveCode: async () => state.resolved }));
+vi.mock('@/lib/db/landing', () => ({ resolveGate: async () => state.resolved }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => state.rep }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({}) }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => false }));

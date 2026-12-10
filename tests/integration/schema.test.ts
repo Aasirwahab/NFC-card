@@ -1453,6 +1453,28 @@ describe('queue_event_digests (morning-after email)', () => {
     expect(await digestJobs(fx.eventId)).toEqual([1, 2]);
   });
 
+  it('uses the first registration as the day for an event with no date', async () => {
+    const fx = await eventWithCard('2026-10-05');
+    await db.query(`update public.events set event_date = null where id = $1`, [fx.eventId]);
+    const { rows } = await db.query<{ due: string }>(
+      `select (((now() at time zone 'Europe/London')::date + 1 + time '08:00')
+                at time zone 'Europe/London') as due`,
+    );
+    await db.query(`select public.queue_event_digests($1)`, [rows[0]!.due]);
+    expect(await digestJobs(fx.eventId)).toEqual([1]);
+  });
+
+  it('skips an undated event whose first registration is long past', async () => {
+    const fx = await eventWithCard('2026-10-05');
+    await db.query(`update public.events set event_date = null where id = $1`, [fx.eventId]);
+    await db.query(
+      `update public.sessions set registered_at = now() - interval '30 days' where event_id = $1`,
+      [fx.eventId],
+    );
+    await db.query(`select public.queue_event_digests(now())`);
+    expect(await digestJobs(fx.eventId)).toEqual([]);
+  });
+
   it('never mails about an event that is long past', async () => {
     const fx = await eventWithCard('2026-01-10');
     await db.query(`select public.queue_event_digests($1)`, ['2026-10-06T07:00:00Z']);
