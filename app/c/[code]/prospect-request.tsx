@@ -222,171 +222,172 @@ export function ProspectRequest({
         }}
         onClose={() => setOpen(false)}
       >
-        <div className={styles.rqGrip} aria-hidden="true" />
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className={styles.rqKicker} aria-hidden="true">
-              <span className={styles.rqDot} />
-              Follow-up
-            </p>
-            <h2 id="request-title" ref={receiptTitle} tabIndex={-1} className={styles.rqTitle}>
-              {pending ? `Request sent to ${first}` : `How should ${first} reach you?`}
-            </h2>
-          </div>
-          <button
-            type="button"
-            className={`${styles.rqLink} shrink-0`}
-            disabled={busy}
-            onClick={() => setOpen(false)}
-          >
-            Close
-          </button>
-        </div>
-        {pending ? (
-          <>
-            <p className="mt-4">
-              {pending.channel === 'call'
-                ? `We’ve asked ${first} to call you.`
-                : pending.channel === 'linkedin' || pending.channel === 'whatsapp'
-                  ? `We’ve asked ${first} to message you on ${channelLabels[pending.channel]}.`
-                  : `We’ve asked ${first} to contact you by ${channelLabels[pending.channel]}.`}
-            </p>
-            <p className="mt-2 text-sm">
-              Only your choice and your {channelField[pending.channel].sent}
-              {pending.best_time
-                ? `, and your best time (${bestTimeLabels[pending.best_time]})`
-                : ''}
-              {' were sent.'}
-            </p>
-            {error ? (
-              <p className="text-crit mt-2 text-sm" role="alert">
-                {error}
+        <div className={styles.rqHead}>
+          <div className={styles.rqGrip} aria-hidden="true" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className={styles.rqKicker} aria-hidden="true">
+                <span className={styles.rqDot} />
+                Follow-up
               </p>
-            ) : null}
+              <h2 id="request-title" ref={receiptTitle} tabIndex={-1} className={styles.rqTitle}>
+                {pending ? `Request sent to ${first}` : `How should ${first} reach you?`}
+              </h2>
+            </div>
             <button
               type="button"
-              className={styles.rqSubmit}
+              className={`${styles.rqLink} shrink-0`}
               disabled={busy}
               onClick={() => setOpen(false)}
             >
-              Done
+              Close
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void withdraw()}
-              className={styles.rqLink}
-            >
-              Withdraw my request
-            </button>
-          </>
-        ) : (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <fieldset disabled={busy} className="mt-4">
-              <legend className={styles.rqLabel}>How would you like to hear from {first}?</legend>
-              <div className={styles.rqChoices}>
-                {channels.map((option, index) => (
-                  <button
-                    type="button"
-                    key={option}
-                    aria-pressed={channel === option}
-                    className={styles.rqChoice}
-                    onClick={() => {
-                      setChannel(option);
-                      setChecked(false);
-                      setError('');
-                      if (channelField[option].label !== channelField[channel].label)
-                        setContact('');
-                    }}
-                  >
-                    <span className={styles.rqNum} aria-hidden="true">
-                      {String(index + 1).padStart(2, '0')}
-                    </span>
-                    {channelLabels[option]}
-                  </button>
-                ))}
-              </div>
-              <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
-                {channelField[channel].label}
-              </label>
-              <input
-                id="request-contact"
-                className={styles.rqInput}
-                type={channel === 'email' ? 'email' : channel === 'linkedin' ? 'text' : 'tel'}
-                inputMode={channel === 'linkedin' ? 'url' : undefined}
-                autoComplete={
-                  channel === 'email' ? 'email' : channel === 'linkedin' ? 'off' : 'tel'
-                }
-                placeholder={
-                  channel === 'email'
-                    ? undefined
-                    : channel === 'linkedin'
-                      ? 'linkedin.com/in/your-name'
-                      : '+ Country code and number'
-                }
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                maxLength={254}
-                value={contact}
-                onChange={(event) => {
-                  setContact(event.target.value);
-                }}
-                aria-describedby={
-                  channelField[channel].hint ? 'request-hint request-consent' : 'request-consent'
-                }
-              />
-              {channelField[channel].hint ? (
-                <p id="request-hint" className="mt-2 text-sm">
-                  {channelField[channel].hint}
+          </div>
+        </div>
+        <div className={styles.rqBody}>
+          {pending ? (
+            <>
+              <p className="mt-4">
+                {pending.channel === 'call'
+                  ? `We’ve asked ${first} to call you.`
+                  : pending.channel === 'linkedin' || pending.channel === 'whatsapp'
+                    ? `We’ve asked ${first} to message you on ${channelLabels[pending.channel]}.`
+                    : `We’ve asked ${first} to contact you by ${channelLabels[pending.channel]}.`}
+              </p>
+              <p className="mt-2 text-sm">
+                Only your choice and your {channelField[pending.channel].sent}
+                {pending.best_time
+                  ? `, and your best time (${bestTimeLabels[pending.best_time]})`
+                  : ''}
+                {' were sent.'}
+              </p>
+              {error ? (
+                <p className="text-crit mt-2 text-sm" role="alert">
+                  {error}
                 </p>
               ) : null}
-            </fieldset>
-            <fieldset disabled={busy} className="mt-4">
-              <legend className={styles.rqLabel}>
-                Best time <span className={styles.rqHint}>(optional)</span>
-              </legend>
-              <div className={styles.rqChips}>
-                {(Object.keys(bestTimeLabels) as BestTime[]).map((time) => (
-                  <button
-                    type="button"
-                    key={time}
-                    className={styles.rqChip}
-                    aria-pressed={bestTime === time}
-                    onClick={() => setBestTime(bestTime === time ? null : time)}
-                  >
-                    {bestTimeLabels[time]}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-            <label className={styles.rqConsent} id="request-consent">
-              <input
-                type="checkbox"
-                required
+              <button
+                type="button"
+                className={styles.rqSubmit}
                 disabled={busy}
-                checked={checked}
-                onChange={(event) => setChecked(event.target.checked)}
-                className={styles.rqCheck}
-              />
-              <span>{requestConsent(first, channel)}</span>
-            </label>
-            {error ? (
-              <p className="text-crit mt-2 text-sm" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <button type="submit" className={styles.rqSubmit} disabled={busy}>
-              <span className={styles.rqSubmitDot} aria-hidden="true" />
-              {busy ? 'Saving…' : 'Send my request'}
-            </button>
-          </form>
-        )}
+                onClick={() => setOpen(false)}
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void withdraw()}
+                className={styles.rqLink}
+              >
+                Withdraw my request
+              </button>
+            </>
+          ) : (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <fieldset disabled={busy} className="mt-4">
+                <legend className="sr-only">How should {first} reach you?</legend>
+                <div className={styles.rqChoices}>
+                  {channels.map((option) => (
+                    <button
+                      type="button"
+                      key={option}
+                      aria-pressed={channel === option}
+                      className={styles.rqChoice}
+                      onClick={() => {
+                        setChannel(option);
+                        setChecked(false);
+                        setError('');
+                        if (channelField[option].label !== channelField[channel].label)
+                          setContact('');
+                      }}
+                    >
+                      {channelLabels[option]}
+                    </button>
+                  ))}
+                </div>
+                <label htmlFor="request-contact" className={`${styles.rqLabel} mt-4 block`}>
+                  {channelField[channel].label}
+                </label>
+                <input
+                  id="request-contact"
+                  className={styles.rqInput}
+                  type={channel === 'email' ? 'email' : channel === 'linkedin' ? 'text' : 'tel'}
+                  inputMode={channel === 'linkedin' ? 'url' : undefined}
+                  autoComplete={
+                    channel === 'email' ? 'email' : channel === 'linkedin' ? 'off' : 'tel'
+                  }
+                  placeholder={
+                    channel === 'email'
+                      ? undefined
+                      : channel === 'linkedin'
+                        ? 'linkedin.com/in/your-name'
+                        : '+ Country code and number'
+                  }
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  maxLength={254}
+                  value={contact}
+                  onChange={(event) => {
+                    setContact(event.target.value);
+                  }}
+                  aria-describedby={
+                    channelField[channel].hint ? 'request-hint request-consent' : 'request-consent'
+                  }
+                />
+                {channelField[channel].hint ? (
+                  <p id="request-hint" className="mt-2 text-sm">
+                    {channelField[channel].hint}
+                  </p>
+                ) : null}
+              </fieldset>
+              <fieldset disabled={busy} className="mt-4">
+                <legend className={styles.rqLabel}>
+                  Best time <span className={styles.rqHint}>(optional)</span>
+                </legend>
+                <div className={styles.rqChips}>
+                  {(Object.keys(bestTimeLabels) as BestTime[]).map((time) => (
+                    <button
+                      type="button"
+                      key={time}
+                      className={styles.rqChip}
+                      aria-pressed={bestTime === time}
+                      onClick={() => setBestTime(bestTime === time ? null : time)}
+                    >
+                      {bestTimeLabels[time]}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <label className={styles.rqConsent} id="request-consent">
+                <input
+                  type="checkbox"
+                  required
+                  disabled={busy}
+                  checked={checked}
+                  onChange={(event) => setChecked(event.target.checked)}
+                  className={styles.rqCheck}
+                />
+                <span>{requestConsent(first, channel)}</span>
+              </label>
+              {error ? (
+                <p className="text-crit mt-2 text-sm" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <button type="submit" className={styles.rqSubmit} disabled={busy}>
+                <span className={styles.rqSubmitDot} aria-hidden="true" />
+                {busy ? 'Saving…' : 'Send my request'}
+              </button>
+            </form>
+          )}
+        </div>
       </dialog>
     </>
   );

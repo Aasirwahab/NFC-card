@@ -49,7 +49,8 @@ export function composeFollowupDraft(input: FollowupInput): string {
     // Short enough for a connection note.
     return [
       hello,
-      `Good to meet you${where}.`,
+      // Same line as the greeting, so lower-case after the comma.
+      `good to meet you${where}.`,
       topic
         ? `I've been thinking about what you said on ${topic}. Happy to share how we'd approach it if useful.`
         : 'Happy to pick up where we left off whenever suits you.',

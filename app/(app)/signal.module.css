@@ -732,7 +732,7 @@
 }
 
 .leadEvent {
-  display: block;
+  display: inline;
   overflow-wrap: anywhere;
 }
 

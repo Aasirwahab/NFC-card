@@ -31,8 +31,9 @@ export function reachOptions(prefs: FollowupPrefs, asked: RequestChannel | null,
   }));
 }
 
-export const askedWarning = (channel: RequestChannel) =>
-  `They asked for ${channelLabels[channel]}. Switch only if they said so.`;
+/** Shown under the options whenever the prospect asked for a channel. */
+export const askedWarning = (first: string, channel: RequestChannel) =>
+  `${first} asked for ${channelLabels[channel]}. Only switch if they have agreed to another channel.`;
 
 /** The Home call-ask line: "Best time: ..." only when the prospect gave one. */
 export const phoneOffLine = (first: string) =>

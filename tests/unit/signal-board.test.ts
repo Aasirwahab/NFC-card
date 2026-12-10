@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  askActionLabel,
   activeBoardEvent,
   boardBookingStart,
   boardDate,
@@ -217,4 +218,14 @@ it('treats a lead met in person as done for follow-up, but a new ask still reach
   expect(leadGroup({ ...lead, viewed: true }, false)).toBe('saved');
   expect(leadGroup(lead, true)).toBe('reply-now');
   expect(leadStatus(lead)).toBe('Met in person');
+});
+
+describe('the Reply now action', () => {
+  it('names what the rep does for the prospect', () => {
+    expect(askActionLabel('linkedin', 'Priya')).toBe('Message Priya on LinkedIn');
+    expect(askActionLabel('whatsapp', 'Priya')).toBe('Message Priya on WhatsApp');
+    expect(askActionLabel('email', 'Priya')).toBe('Email Priya');
+    expect(askActionLabel('call', 'Priya')).toBe('Call Priya');
+    expect(askActionLabel('text', 'Priya')).toBe('Text Priya');
+  });
 });

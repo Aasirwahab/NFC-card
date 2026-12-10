@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Share2, X } from 'lucide-react';
-import { Button, buttonStyles } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
+import signal from '../../../signal.module.css';
 import { ApiError, apiSend } from '@/lib/http/client';
 import { channelLabels, type RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { askedWarning, type ReachOption } from '@/lib/domain/reach-by';
@@ -53,6 +54,7 @@ export function ReachBy({
   const [error, setError] = useState('');
   const [warn, setWarn] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
+  const draftBox = useRef<HTMLTextAreaElement>(null);
 
   // The bar is fixed to the bottom: tell the page its height so nothing hides behind it and the
   // Save bar sits just above it.
@@ -73,6 +75,14 @@ export function ReachBy({
   const target = channel ? targets[channel] : null;
   const text = channel ? (notes[channel] ?? target?.text ?? '') : '';
   const over = channel === 'linkedin' && text.length > CONNECTION_NOTE_MAX;
+
+  // The draft box grows to show all of its text, so nothing is clipped at 320px.
+  useEffect(() => {
+    const box = draftBox.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight}px`;
+  }, [text, channel]);
 
   async function choose(next: RequestChannel) {
     // The warning only shows once the rep picks something other than what they asked for.
@@ -157,10 +167,11 @@ export function ReachBy({
           </label>
           <textarea
             id="reach-draft"
+            ref={draftBox}
             value={text}
-            rows={5}
+            rows={3}
             onChange={(event) => setNotes({ ...notes, linkedin: event.target.value })}
-            className="text-ink mt-2 w-full resize-none bg-transparent text-base"
+            className="text-ink mt-2 w-full resize-none overflow-hidden bg-transparent text-base"
           />
           <p className="text-ink-3 font-mono text-[11px] uppercase">
             Connection notes: {CONNECTION_NOTE_MAX} characters
@@ -191,21 +202,26 @@ export function ReachBy({
                     ? `Copied. Tap Mark as sent once you've sent it in ${channel ? channelLabels[channel] : 'the app'}.`
                     : `Opened. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                 </p>
-                <Button type="button" size="block" disabled={busy} onClick={() => markSent()}>
+                <button
+                  type="button"
+                  className={`${signal.primary} w-full`}
+                  disabled={busy}
+                  onClick={() => markSent()}
+                >
                   {busy ? 'Saving…' : 'Mark as sent'}
-                </Button>
+                </button>
               </>
             ) : channel && link ? (
               channel === 'linkedin' ? (
                 <>
-                  <Button
+                  <button
                     type="button"
-                    size="block"
+                    className={`${signal.primary} w-full`}
                     disabled={over}
                     onClick={() => copyThenOpen(link)}
                   >
                     {actionLabel.linkedin}
-                  </Button>
+                  </button>
                   <p className="text-ink-2 text-center text-sm">
                     {target?.search
                       ? 'No profile link yet, so this opens a LinkedIn search for their name. '
@@ -217,7 +233,7 @@ export function ReachBy({
                 <a
                   href={link}
                   onClick={() => setDone('opened')}
-                  className={buttonStyles({ size: 'block' })}
+                  className={`${signal.primary} w-full`}
                 >
                   {actionLabel[channel]}
                   {first !== 'They' && channel === 'call' ? ` ${first}` : ''}
@@ -281,6 +297,7 @@ export function ReachBy({
               <input
                 type="radio"
                 name="reach-by"
+                className="accent-ink"
                 checked={option.channel === channel}
                 onChange={() => void choose(option.channel)}
               />
@@ -293,9 +310,12 @@ export function ReachBy({
             </label>
           ))}
         </div>
-        {asked && warn ? (
-          <p role="status" className="border-line text-ink-2 mt-3 rounded-xl border p-3 text-sm">
-            {askedWarning(asked)}
+        {asked ? (
+          <p
+            role={warn ? 'status' : undefined}
+            className="border-line text-ink-2 mt-3 rounded-xl border p-3 text-sm"
+          >
+            {askedWarning(first, asked)}
           </p>
         ) : null}
         <button

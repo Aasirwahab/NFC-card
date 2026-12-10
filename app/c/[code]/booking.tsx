@@ -126,7 +126,8 @@ export function BookMeetingAction({ code, link }: { code: string; link: BookingL
 
   if (link.kind === 'external') {
     return (
-      <>
+      // One grid item: the caption belongs to the button, so the bar's gap does not split them.
+      <div>
         <a
           id="page-action-book"
           href={link.href}
@@ -139,7 +140,7 @@ export function BookMeetingAction({ code, link }: { code: string; link: BookingL
           {BOOK_MEETING_LABEL}
         </a>
         <p className="text-ink-3 mt-1 text-center text-[12px] wrap-anywhere">Opens {link.host}</p>
-      </>
+      </div>
     );
   }
   if (bookRequests > 0) return null;

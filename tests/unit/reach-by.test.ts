@@ -27,7 +27,9 @@ describe('reachOptions', () => {
     expect(rows.map((r) => r.channel)).toEqual(['linkedin', 'whatsapp', 'email']);
     expect(rows[0]!.askedNote).toBe('Mei asked for LinkedIn');
     expect(rows[1]!.askedNote).toBeNull();
-    expect(askedWarning('linkedin')).toBe('They asked for LinkedIn. Switch only if they said so.');
+    expect(askedWarning('Mei', 'linkedin')).toBe(
+      'Mei asked for LinkedIn. Only switch if they have agreed to another channel.',
+    );
   });
   it('keeps a channel they asked for even when the rep switched it off', () => {
     expect(reachOptions(prefs, 'call', 'Diego').map((r) => r.channel)).toEqual([

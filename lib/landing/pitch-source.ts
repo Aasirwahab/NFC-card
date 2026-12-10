@@ -13,5 +13,5 @@ export function pitchSourceLabel(input: {
     problems: input.problems,
     custom_problems: input.customProblems,
   });
-  return talked ? 'Your note · from our chat' : 'Your note · from your card';
+  return talked ? 'From our chat' : 'Your note · from your card';
 }

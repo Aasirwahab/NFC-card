@@ -151,7 +151,7 @@ describe('after a booking', () => {
         ),
       }),
     );
-    expect(off).toMatch(/01<\/span>LinkedIn.*02<\/span>Email/);
+    expect(off).toMatch(/>LinkedIn<.*>Email</);
     expect(off).not.toContain('03</span>');
     expect(off).not.toContain('>Call<');
   });

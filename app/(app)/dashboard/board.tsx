@@ -17,6 +17,7 @@ import {
   nearestBoardEvent,
   relativeTime,
   requestAskLabels,
+  askActionLabel,
   type LeadState,
 } from '@/lib/rep/board';
 import { eventPhase } from '@/lib/rep/events';
@@ -282,6 +283,18 @@ function LeadCard({
       .toLocaleUpperCase() || '–';
   const status = leadStatus(state, !session.cards);
   const open = `/sessions/${session.id}/edit`;
+  // With an ask, the event and age sit on one line below the ask; otherwise ("1 d ago") follows
+  // the event on the same line, in its usual place.
+  const eventLine = (
+    <p className={styles.label}>
+      {event ? (
+        <>
+          <bdi className={styles.leadEvent}>{event}</bdi> ·{' '}
+        </>
+      ) : null}
+      <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
+    </p>
+  );
 
   return (
     <article className={`${styles.tile} ${styles.lead}`}>
@@ -300,10 +313,7 @@ function LeadCard({
               <bdi>{session.prospect_company}</bdi>
             </p>
           ) : null}
-          <p className={styles.label}>
-            {event ? <bdi className={styles.leadEvent}>{event}</bdi> : null}
-            <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
-          </p>
+          {ask ? null : eventLine}
           {ask ? (
             <>
               <p className={`${styles.label} ${styles.requestAsk}`}>
@@ -325,6 +335,7 @@ function LeadCard({
           ) : status === 'Booked' && bookingTime ? (
             <p className={`${styles.label} ${styles.requestAsk}`}>Meeting · {bookingTime}</p>
           ) : null}
+          {ask ? eventLine : null}
         </div>
         {!ask ? (
           <span className={styles.status} data-status={status}>
@@ -338,6 +349,11 @@ function LeadCard({
             <li key={`${index}-${problem}`}>{problem}</li>
           ))}
         </ul>
+      ) : null}
+      {ask ? (
+        <Link className={`${styles.primary} mt-3 w-full`} href={open}>
+          {askActionLabel(ask.channel, session.prospect_name?.trim().split(/\s+/)[0] || 'them')}
+        </Link>
       ) : null}
       <LeadContactActions
         name={name}

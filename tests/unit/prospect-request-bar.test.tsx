@@ -72,7 +72,7 @@ function sheet() {
 it('offers only the rep’s channels, in their order, and never Phone while it is off', () => {
   channels = ['linkedin', 'whatsapp', 'email'];
   const markup = sheet();
-  expect(markup).toMatch(/01<\/span>LinkedIn.*02<\/span>WhatsApp.*03<\/span>Email/);
+  expect(markup).toMatch(/LinkedIn<.*>WhatsApp<.*>Email</);
   expect(markup).not.toContain('>Call<');
   expect(markup).not.toContain('Text<');
   expect(markup).not.toContain('to call me');
@@ -86,7 +86,7 @@ it('offers only the rep’s channels, in their order, and never Phone while it i
 it('offers Call only when the rep has Phone on, and never more than 3 channels', () => {
   channels = ['call', 'email', 'whatsapp'];
   const markup = sheet();
-  expect(markup).toMatch(/01<\/span>Call.*02<\/span>Email.*03<\/span>WhatsApp/);
+  expect(markup).toMatch(/Call<.*>Email<.*>WhatsApp</);
   expect(markup).not.toContain('LinkedIn');
   expect((markup.match(/class="[^"]*"[^>]*aria-pressed/g) ?? []).length).toBeLessThanOrEqual(3 + 3); // channel buttons plus the three best-time chips
 });

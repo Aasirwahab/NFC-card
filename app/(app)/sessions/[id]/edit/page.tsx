@@ -119,7 +119,7 @@ export default async function EditSessionPage({
         manual: activeBooking.provider === 'manual',
         label: activeBooking.starts_at
           ? formatInZone(activeBooking.starts_at, timezone)
-          : 'date not set',
+          : 'time in your calendar',
       }
     : null;
   // The prospect's open ask names the channel; the rep's own choice and first channel follow.

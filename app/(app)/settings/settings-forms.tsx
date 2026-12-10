@@ -60,10 +60,15 @@ function kept(state: SettingsState, name: string, fallback: string): string {
   return state.values?.[name] ?? fallback;
 }
 
-function SaveButton({ label = 'Save' }: { label?: string }) {
+function SaveButton({ label = 'Save', full = false }: { label?: string; full?: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <Button type="submit" disabled={pending} className="self-start">
+    <Button
+      type="submit"
+      size={full ? 'block' : undefined}
+      disabled={pending}
+      className={full ? 'h-12' : 'self-start'}
+    >
       {pending ? 'Saving…' : label}
     </Button>
   );
@@ -1081,9 +1086,11 @@ function MoreApps() {
   );
 }
 
-const switchBase =
-  'relative h-8 w-14 shrink-0 rounded-full border transition-colors disabled:opacity-40 ' +
-  'after:absolute after:top-0.5 after:left-0.5 after:size-6 after:rounded-full after:bg-current ' +
+// The button is the 44px tap target; the 44x26 track is drawn inside it.
+const switchBase = 'relative h-11 w-11 shrink-0 disabled:opacity-40';
+const switchTrack =
+  'absolute inset-x-0 top-1/2 h-[26px] -translate-y-1/2 rounded-full border transition-colors ' +
+  'after:absolute after:top-[2px] after:left-[2px] after:size-5 after:rounded-full after:bg-current ' +
   'after:transition-transform';
 
 /** "How I follow up": the booking link, then up to 3 channels in order. Up/Down, no dragging. */
@@ -1102,23 +1109,25 @@ export function FollowupForm({
   return (
     <form action={action} className="flex flex-col gap-4">
       <Panel title="01 Booking link">
-        <Field
-          label="Booking link · optional"
-          hint="Any https link where people can book time with you. Leave it empty if you don’t use one."
-          htmlFor="booking_url"
-        >
+        <div className="flex flex-col gap-1.5">
+          <p id="booking-help" className="text-ink-3 text-[13px] leading-snug">
+            Optional. Any https link where people can book time with you. Leave it empty if you
+            don’t use one.
+          </p>
           <Input
             id="booking_url"
             name="booking_url"
+            aria-label="Booking link, optional"
+            aria-describedby="booking-help"
             inputMode="url"
             placeholder="https://calendly.com/you/intro"
             defaultValue={kept(state, 'booking_url', profile?.booking_url ?? '')}
           />
-        </Field>
+        </div>
       </Panel>
       <input type="hidden" name="channels" value={channels.join(',')} />
       <Panel title="02 My channels">
-        <fieldset className="border-line rounded-xl border px-3">
+        <fieldset>
           <legend className="sr-only">Channels people can reach you on, in order</legend>
           <p className="text-ink-2 py-2 text-sm" role="status">
             {channels.length} of {MAX_FOLLOWUP_CHANNELS} on
@@ -1148,10 +1157,13 @@ export function FollowupForm({
                   ))}
                 </div>
                 <span className="min-w-0 grow">
-                  <span id={`ch-${channel}`} className="text-ink block font-medium">
+                  <span
+                    id={`ch-${channel}`}
+                    className="text-ink block font-medium whitespace-nowrap"
+                  >
                     {name}
                   </span>
-                  <span className="text-ink-2 block text-xs tracking-wide uppercase">
+                  <span className="text-ink-2 block text-xs tracking-wide whitespace-nowrap uppercase">
                     {on ? `${ordinal[index]} choice` : 'Off'}
                   </span>
                 </span>
@@ -1163,12 +1175,17 @@ export function FollowupForm({
                   aria-describedby="ch-help"
                   disabled={!on && full}
                   onClick={() => setChannels((current) => toggleChannel(current, channel))}
-                  className={`${switchBase} ${
-                    on
-                      ? 'bg-ink text-surface border-ink after:translate-x-6'
-                      : 'border-line text-ink-3 bg-transparent'
-                  }`}
-                />
+                  className={switchBase}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`${switchTrack} ${
+                      on
+                        ? 'bg-ink text-surface border-ink after:translate-x-[18px]'
+                        : 'border-line text-ink-3 bg-transparent'
+                    }`}
+                  />
+                </button>
               </div>
             );
           })}
@@ -1180,7 +1197,7 @@ export function FollowupForm({
         <MoreApps />
       </Panel>
       <Status state={state} />
-      <SaveButton />
+      <SaveButton full />
     </form>
   );
 }

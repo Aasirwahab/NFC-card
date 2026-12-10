@@ -221,6 +221,22 @@ export function leadTitle(
   return `Met ${time.format(new Date(session.registered_at))} · ${event || 'Unsorted'}`;
 }
 
+/** The one big action on a Reply now card: what the rep does for this prospect's ask. */
+export function askActionLabel(channel: RequestChannel, first: string): string {
+  switch (channel) {
+    case 'linkedin':
+      return `Message ${first} on LinkedIn`;
+    case 'whatsapp':
+      return `Message ${first} on WhatsApp`;
+    case 'email':
+      return `Email ${first}`;
+    case 'call':
+      return `Call ${first}`;
+    case 'text':
+      return `Text ${first}`;
+  }
+}
+
 export const requestAskLabels: Record<RequestChannel, string> = {
   linkedin: 'Message on LinkedIn',
   call: 'Call me',

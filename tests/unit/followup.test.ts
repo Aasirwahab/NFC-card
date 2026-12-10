@@ -33,6 +33,13 @@ describe('the no-tap follow-up draft (§19.3)', () => {
     expect(composeFollowupDraft({ ...base, channel: 'linkedin' }).length).toBeLessThanOrEqual(300);
   });
 
+  it('does not capitalise after the comma in the one-line version', () => {
+    const line = composeFollowupDraft({ ...base, channel: 'linkedin' });
+    expect(line).toMatch(/^Hi Tom, good to meet you at Property Nexus\./);
+    // The email draft puts the greeting on its own line, so it keeps the capital.
+    expect(composeFollowupDraft({ ...base, channel: 'email' })).toContain('\nGood to meet you');
+  });
+
   it('still reads well with nothing but a name', () => {
     const draft = composeFollowupDraft({
       ...base,

@@ -302,7 +302,11 @@ export function DetailsForm({
     memorable,
   };
   const draftJson = JSON.stringify(draftNow);
-  const action = draftAction({ saved, dirty: !sameDraft(draftNow, baseline) });
+  const dirty = !sameDraft(draftNow, baseline);
+  const action = draftAction({ saved, dirty });
+  // With a follow-up dock on this lead, the Save bar only shows while there is something to save
+  // (or a save is running or has failed), so the two never stack on a small screen.
+  const showSaveBar = !reach || dirty || saving || offline || Boolean(error);
   useEffect(() => {
     if (action === 'skip') return;
     const timer = setTimeout(() => {
@@ -1256,49 +1260,54 @@ export function DetailsForm({
 
       {/* Always in reach: pinned to the bottom (the tab bar is hidden while capturing), with the result of Saving beside it,
           so a long form never hides the button or its feedback. */}
-      <div className={signal.saveBar} ref={saveBar}>
-        {offline && !saving ? (
-          <p
-            className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
-            role="status"
-          >
-            {status.label}
-          </p>
-        ) : null}
-        {error ? (
-          <p
-            className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
-            role="alert"
-          >
-            {error}
-          </p>
-        ) : null}
-        {saved && !error ? (
-          <p className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium" role="status">
-            {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            className={signal.saveSecondary}
-            onClick={() => void save()}
-            disabled={saving}
-          >
-            Save
-          </Button>
-          <button
-            type="button"
-            className={signal.primary}
-            onClick={() =>
-              status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
-            }
-            disabled={saving}
-          >
-            {saving ? 'Saving…' : 'Save & next'}
-          </button>
+      {showSaveBar ? (
+        <div className={signal.saveBar} ref={saveBar}>
+          {offline && !saving ? (
+            <p
+              className="bg-warn-bg text-warn rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="status"
+            >
+              {status.label}
+            </p>
+          ) : null}
+          {error ? (
+            <p
+              className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="alert"
+            >
+              {error}
+            </p>
+          ) : null}
+          {saved && !error ? (
+            <p
+              className="bg-ok-bg text-ok rounded-lg px-3 py-2.5 text-sm font-medium"
+              role="status"
+            >
+              {session.card_id ? 'Saved. We’re putting their page together now.' : 'Lead saved.'}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              className={signal.saveSecondary}
+              onClick={() => void save()}
+              disabled={saving}
+            >
+              Save
+            </Button>
+            <button
+              type="button"
+              className={signal.primary}
+              onClick={() =>
+                status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
+              }
+              disabled={saving}
+            >
+              {saving ? 'Saving…' : 'Save & next'}
+            </button>
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }
