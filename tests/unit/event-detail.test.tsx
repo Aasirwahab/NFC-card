@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 import EventDetailPage from '@/app/(app)/events/[id]/results/page';
-import { DotNumber } from '@/app/(app)/events/event-detail';
+import { DotNumber, HourlyDots } from '@/app/(app)/events/event-detail';
 import {
   chartFoot,
   dayHourSlots,
@@ -193,6 +193,73 @@ describe('by hour', () => {
     expect(ones.map(({ count }) => count)).toEqual([1, 2]);
     expect(new Set(ones.map(({ zone }) => zone)).size).toBe(2);
     expect(slotText(ones[1]!)).toContain('GMT');
+  });
+
+  it('keeps every count through a half-hour clock change', () => {
+    // Lord Howe, 2026-10-04: 02:00 at +10:30 jumps to 02:30 at +11.
+    const met = ['2026-10-03T14:40:00Z', '2026-10-03T15:40:00Z', '2026-10-03T16:10:00Z'];
+    const slots = todaySlots(
+      met,
+      'Australia/Lord_Howe',
+      '2026-10-04',
+      new Date('2026-10-03T17:05:00Z'),
+    );
+    expect(slots.reduce((sum, { count }) => sum + count, 0)).toBe(3);
+    expect(slots.slice(-4).map(({ hour, count }) => [hour, count])).toEqual([
+      [1, 1],
+      [2, 1],
+      [3, 1],
+      [4, 0],
+    ]);
+  });
+
+  it('keeps both zones and the true end hour when a repeated hour is binned', () => {
+    // London, 2026-10-25: 01:00 BST then 01:00 GMT share the first two-hour column.
+    const met = ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z'];
+    const slots = todaySlots(met, 'Europe/London', '2026-10-25', new Date('2026-10-25T13:10:00Z'));
+    expect(slots[0]).toMatchObject({ hour: 1, endHour: 1, span: 2, count: 2 });
+    expect(slotText(slots[0]!)).toBe('01:00 GMT+1 to 01:00 GMT+0, 2 met');
+  });
+
+  it('keeps both half-hours when Lord Howe clocks go back', () => {
+    // 2026-04-05: 02:00 at +11 goes back to 01:30 at +10:30.
+    const met = ['2026-04-04T14:20:00Z', '2026-04-04T15:10:00Z', '2026-04-04T15:40:00Z'];
+    const slots = todaySlots(
+      met,
+      'Australia/Lord_Howe',
+      '2026-04-05',
+      new Date('2026-04-04T15:45:00Z'),
+    );
+    const ones = slots.filter(({ hour }) => hour === 1);
+    expect(ones.map(({ count, zone }) => [count, zone])).toEqual([
+      [1, 'GMT+11'],
+      [1, 'GMT+10:30'],
+    ]);
+    expect(slots.at(-1)).toMatchObject({ hour: 2, count: 1, current: true });
+  });
+
+  it('skips the hour that never happens when the clocks go forward', () => {
+    // London, 2026-03-29: 01:00 GMT jumps to 02:00 BST.
+    const met = ['2026-03-29T00:30:00Z', '2026-03-29T01:30:00Z'];
+    const slots = todaySlots(met, 'Europe/London', '2026-03-29', new Date('2026-03-29T02:10:00Z'));
+    expect(slots.slice(-3).map(({ hour, count }) => [hour, count])).toEqual([
+      [0, 1],
+      [2, 1],
+      [3, 0],
+    ]);
+  });
+
+  it('says the real hour for Now when the last two-hour column holds one hour', () => {
+    const slots = todaySlots(
+      ['2026-12-10T00:10:00Z', '2026-12-10T12:15:00Z'],
+      'UTC',
+      '2026-12-10',
+      new Date('2026-12-10T12:30:00Z'),
+    );
+    expect(slots.at(-1)).toMatchObject({ hour: 12, endHour: 12, span: 1, current: true });
+    expect(slotText(slots.at(-1)!)).toBe('12:00, 1 met');
+    expect(renderToStaticMarkup(<HourlyDots slots={slots} />)).toContain('Now 12:00.');
+    expect(chartFoot(slots, true)).toBe('By 2 hours · 00:00 to 12:00');
   });
 
   it('folds every date into the local hour of the day for a past event', () => {

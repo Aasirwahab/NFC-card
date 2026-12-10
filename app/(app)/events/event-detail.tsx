@@ -57,8 +57,8 @@ export function HourlyDots({ slots }: { slots: HourSlot[] }) {
   if (!first || !last) return null;
   const peak = Math.max(5, ...slots.map(({ count }) => count));
   const summary = slots.flatMap((slot) => (slot.count ? [slotText(slot)] : [])).join('; ');
-  const now = last.current ? ` Now ${hourLabel(last.hour + last.span - 1)}.` : '';
-  const endLabel = last.current ? 'Now' : String(last.hour + last.span - 1).padStart(2, '0');
+  const now = last.current ? ` Now ${hourLabel(last.endHour)}.` : '';
+  const endLabel = last.current ? 'Now' : String(last.endHour).padStart(2, '0');
 
   return (
     <figure

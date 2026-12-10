@@ -90,11 +90,15 @@ export type HourSlot = {
   /** The clock hour (0-23) the slot starts at, or the first of two when `span` is 2. */
   hour: number;
   span: 1 | 2;
+  /** The clock hour the slot ends in (its own hour, or the second of two). */
+  endHour: number;
   count: number;
   /** The last slot of a today chart: the hour it is now. */
   current: boolean;
   /** Set only where the same clock hour happens twice that day (clocks going back). */
   zone?: string;
+  /** For two hours in one: the zone of the second hour, where it differs from the first. */
+  endZone?: string;
 };
 
 function zoneParts(timeZone: string) {
@@ -125,11 +129,16 @@ function binByTwo(slots: HourSlot[], aligned: boolean): HourSlot[] {
     const pair = slots.slice(Math.max(0, i), i + 2);
     const [first] = pair;
     if (!first) continue;
+    const end = pair.at(-1) ?? first;
     bins.push({
       hour: i < 0 ? first.hour - 1 : first.hour,
-      span: 2,
+      // A last column left with one hour says so ("12:00", not "12:00 to 12:00").
+      span: i < 0 || pair.length === 2 ? 2 : 1,
+      endHour: end.hour,
       count: pair.reduce((sum, slot) => sum + slot.count, 0),
       current: pair.some((slot) => slot.current),
+      ...(first.zone ? { zone: first.zone } : {}),
+      ...(end.zone && end !== first ? { endZone: end.zone } : {}),
     });
   }
   return bins;
@@ -157,15 +166,21 @@ export function todaySlots(
     counts.set(start, (counts.get(start) ?? 0) + 1);
   }
   const last = hourStart(now.getTime());
-  const first = Math.min(last - (min - 1) * HOUR, ...counts.keys());
+  const first = Math.min(hourStart(last - (min - 1) * HOUR), ...counts.keys());
+  // Step from one local hour start to the next, so a half-hour clock change (Lord Howe) keeps
+  // every slot on the same boundaries as the counts.
+  const next = (start: number) => Math.max(start + 1000, hourStart(start + HOUR));
   const slots: HourSlot[] = [];
-  for (let start = first; start <= last; start += HOUR) {
+  for (let start = first, end = next(start); start <= last; start = end, end = next(start)) {
+    // Named by its last moment: after a half-hour jump the start can be a clock time that never was.
+    const label = at(end - 1);
     slots.push({
-      hour: at(start).hour,
+      hour: label.hour,
       span: 1,
+      endHour: label.hour,
       count: counts.get(start) ?? 0,
       current: start === last,
-      zone: at(start).zone,
+      zone: label.zone,
     });
   }
   const repeated = new Set(
@@ -195,9 +210,13 @@ export function dayHourSlots(registeredAt: string[], timeZone: string, min = 6):
     if (to < 23) to++;
     else from--;
   }
-  const slots = hourly
-    .slice(from, to + 1)
-    .map((count, i): HourSlot => ({ hour: from + i, span: 1, count, current: false }));
+  const slots = hourly.slice(from, to + 1).map((count, i): HourSlot => ({
+    hour: from + i,
+    span: 1,
+    endHour: from + i,
+    count,
+    current: false,
+  }));
   return binByTwo(slots, true);
 }
 
@@ -223,14 +242,15 @@ export function chartFoot(slots: HourSlot[], today: boolean): string {
       : 'By hour'
     : `${binned ? 'Local 2-hour blocks' : 'Local hour of day'} · all dates`;
   if (!first || !last) return unit;
-  return `${unit} · ${hourLabel(first.hour)} to ${hourLabel(last.hour + last.span - 1)}`;
+  return `${unit} · ${hourLabel(first.hour)} to ${hourLabel(last.endHour)}`;
 }
 
 /** One slot as text: "09:00, 3 met" (with the zone where an hour repeats, "to 10:00" for 2 hours). */
 export function slotText(slot: HourSlot): string {
+  const zone = (value?: string) => (value ? ` ${value}` : '');
   const range =
     slot.span === 2
-      ? `${hourLabel(slot.hour)} to ${hourLabel(slot.hour + 1)}`
-      : hourLabel(slot.hour);
-  return `${range}${slot.zone ? ` ${slot.zone}` : ''}, ${slot.count} met`;
+      ? `${hourLabel(slot.hour)}${zone(slot.zone)} to ${hourLabel(slot.endHour)}${zone(slot.endZone)}`
+      : `${hourLabel(slot.hour)}${zone(slot.zone)}`;
+  return `${range}, ${slot.count} met`;
 }
