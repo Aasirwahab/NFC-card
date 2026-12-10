@@ -68,7 +68,7 @@ export function Today({
 
   return (
     <section className={styles.board} aria-label="Today">
-      <RequestRefresh sessionIds={sessions.flatMap((s) => (s.openRequest ? [s.id] : []))} />
+      <RequestRefresh requestIds={sessions.flatMap((s) => s.openRequestIds ?? [])} />
       <div className={styles.boardHeader}>
         <h1 className={styles.pageTitle}>Today</h1>
         <div className={styles.headerEnd}>

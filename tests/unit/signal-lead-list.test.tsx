@@ -100,6 +100,7 @@ const lead = (id: string, over: Partial<PeopleLead> = {}): PeopleLead => ({
   company: null,
   subtitle: null,
   eventName: null,
+  meeting: null,
   initials: 'P',
   status: 'Waiting',
   age: '6d',
@@ -330,6 +331,7 @@ it('shows the specific state as the row status, not the group', () => {
   ] as BoardSession[]);
   expect(booked).toContain('Booked · Today 15:00');
   expect(booked).toContain('>Reply now<');
+  expect(booked).toMatch(/>Reply now<\/p><p[^>]*>Meeting · Today 15:00/);
   const review = rows([
     { ...complete, id: 'r', enrichment_status: 'completed', pitch_approved_revision: null },
     { ...complete, id: 'f', enrichment_status: 'failed', pitch_approved_revision: null },
@@ -460,4 +462,13 @@ it('orders events and chips by the latest person met, then date, with Unsorted l
     />,
   );
   expect(html).toMatch(/Plant Hire Expo.*Dated.*Empty.*Unsorted/);
+});
+
+it('buckets many leads of one event without losing any', () => {
+  const many = Array.from({ length: 50 }, (_, i) => lead(`b${i}`, { eventId: 'event' }));
+  const [section] = eventSections(
+    many,
+    events.map(({ id, name, event_date }) => ({ id, name, eventDate: event_date })),
+  );
+  expect(section?.leads).toHaveLength(50);
 });

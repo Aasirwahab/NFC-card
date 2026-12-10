@@ -56,6 +56,7 @@ export function People({
         name: lead.name,
         company: session.prospect_company?.trim() || null,
         subtitle: lead.company,
+        meeting: lead.asked && lead.state.booked ? lead.bookingTime : null,
         eventName: context.eventNames.get(session.event_id) ?? null,
         initials: lead.initials,
         status: peopleStatus({

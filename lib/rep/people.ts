@@ -15,6 +15,8 @@ export type PeopleLead = {
   /** What rows show under the name: the company, or for an unnamed lead the first problem. */
   subtitle: string | null;
   eventName: string | null;
+  /** Meeting time when the lead is booked but the row says Reply now. */
+  meeting: string | null;
   initials: string;
   /** Status word for the row: Reply now, Needs you, Waiting, Hot, Card-free, or the page state. */
   status: string;
@@ -109,7 +111,11 @@ export function eventSections(leads: PeopleLead[], events: PeopleEvent[]): Event
   // One pass; each bucket keeps the order the leads arrived in (newest first).
   for (const lead of leads) {
     if (!known.has(lead.eventId)) orphans.push(lead);
-    else byEvent.set(lead.eventId, [...(byEvent.get(lead.eventId) ?? []), lead]);
+    else {
+      const bucket = byEvent.get(lead.eventId);
+      if (bucket) bucket.push(lead);
+      else byEvent.set(lead.eventId, [lead]);
+    }
   }
   const sections = newestEventsFirst(events, leads).map(({ id, name, eventDate }) => ({
     id,

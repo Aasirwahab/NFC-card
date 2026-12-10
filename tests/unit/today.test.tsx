@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { Today } from '@/app/(app)/dashboard/today';
+import { signature } from '@/app/(app)/dashboard/request-refresh';
 import { RepNav, tabs } from '@/app/(app)/rep-nav';
 import { People } from '@/app/(app)/people/people-board';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
@@ -285,5 +286,26 @@ describe('People', () => {
     expect(html).toContain('Person a');
     expect(html).toContain('Person b');
     expect(html).not.toContain('<article');
+  });
+});
+
+describe('RequestRefresh', () => {
+  it('sees a replaced ask on the same lead as a change, and ignores order and repeats', () => {
+    expect(signature(['r2', 'r1'])).toBe(signature(['r1', 'r2', 'r1']));
+    expect(signature(['r1'])).not.toBe(signature(['r2']));
+    expect(signature([])).toBe('');
+  });
+
+  it('renders on Today with every open request id from the board projection', () => {
+    const html = renderToStaticMarkup(
+      <Today
+        sessions={[session('a', { openRequest: asked('call'), openRequestIds: ['r1', 'r2'] })]}
+        events={[]}
+        timezone="UTC"
+        reviewBeforeLive={false}
+        now={now}
+      />,
+    );
+    expect(html).toContain('Reply now');
   });
 });

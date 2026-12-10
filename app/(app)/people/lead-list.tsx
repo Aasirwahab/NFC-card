@@ -75,6 +75,7 @@ function ResultCard({ lead, search }: { lead: PeopleLead; search: string }) {
           <p className={styles.label}>
             {lead.status} · {lead.age}
           </p>
+          {lead.meeting ? <p className={styles.label}>Meeting · {lead.meeting}</p> : null}
         </div>
       </div>
       {lead.note ? (
@@ -115,7 +116,10 @@ function PersonRow({ lead }: { lead: PeopleLead }) {
           </p>
         ) : null}
       </div>
-      <p className={`${styles.label} ${styles.personStatus}`}>{lead.status}</p>
+      <div className={styles.personStatus}>
+        <p className={styles.label}>{lead.status}</p>
+        {lead.meeting ? <p className={styles.label}>Meeting · {lead.meeting}</p> : null}
+      </div>
     </li>
   );
 }

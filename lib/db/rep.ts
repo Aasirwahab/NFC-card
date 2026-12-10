@@ -129,6 +129,8 @@ export type BoardSession = SessionListItem &
       created_at: string;
       best_time?: BestTime | null;
     } | null;
+    /** Every open request id on this lead, so Today can tell when the set changes. */
+    openRequestIds?: string[];
     bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'starts_at'>>)[];
   };
 
@@ -179,13 +181,16 @@ export async function listSessions(
   };
 
   if (filter.board) {
-    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'openRequest'> & {
+    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'openRequest' | 'openRequestIds'> & {
       rep_pitch: string | null;
-      prospect_requests: (NonNullable<BoardSession['openRequest']> & { status: string })[];
+      prospect_requests: (NonNullable<BoardSession['openRequest']> & {
+        id: string;
+        status: string;
+      })[];
     };
     const readPage = async (after?: string) => {
       let query = sessionsQuery(
-        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, rep_pitch, bookings(status, starts_at), prospect_requests(status, channel, created_at, best_time)`,
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, rep_pitch, bookings(status, starts_at), prospect_requests(id, status, channel, created_at, best_time)`,
       )
         .eq('prospect_requests.status', 'open')
         .order('id')
@@ -200,6 +205,9 @@ export async function listSessions(
       return {
         ...row,
         has_rep_pitch: Boolean(rep_pitch?.trim()),
+        openRequestIds: prospect_requests
+          .filter(({ status }) => status === 'open')
+          .map(({ id }) => id),
         openRequest: openRequest
           ? {
               channel: openRequest.channel,
