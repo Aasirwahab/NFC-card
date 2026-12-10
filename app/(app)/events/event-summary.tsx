@@ -23,36 +23,20 @@ export function EventPhaseBar({ phase }: { phase: ReturnType<typeof eventPhase> 
   );
 }
 
-export function EventCounts({
-  counts,
-  funnel = false,
-}: {
-  counts: ReturnType<typeof eventCounts>;
-  funnel?: boolean;
-}) {
+export function EventCounts({ counts }: { counts: ReturnType<typeof eventCounts> }) {
   const steps = [
     { label: 'Met', value: counts.met },
-    ...(funnel ? [{ label: 'Page live', value: counts.live }] : []),
     { label: 'Viewed', value: counts.viewed },
     { label: 'Booked', value: counts.booked },
   ];
   return (
-    <dl className={`${styles.eventCounts} ${funnel ? styles.eventFunnel : ''}`}>
+    <dl className={styles.eventCounts}>
       {steps.map(({ label, value }) => {
         const share = percent(value, counts.met);
         return (
           <div key={label}>
             <dt className={styles.label}>{label}</dt>
             <dd className={styles.number}>{value}</dd>
-            {funnel ? (
-              <dd
-                className={styles.funnelTrack}
-                data-booked={label === 'Booked'}
-                aria-hidden="true"
-              >
-                <span style={{ height: `${share ?? 0}%` }} />
-              </dd>
-            ) : null}
             {label !== 'Met' && share !== null ? (
               <dd className={styles.label}>{share}% of met</dd>
             ) : null}

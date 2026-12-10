@@ -1216,17 +1216,13 @@ details[open] > .portfolioSummary svg {
   order: 2;
 }
 
-.eventCounts dd:last-child:not(.number, .funnelTrack) {
+.eventCounts dd:last-child:not(.number) {
   order: 3;
 }
 
 .eventCounts .number {
   margin-block: 0.25rem;
   font-size: 2rem;
-}
-
-.eventFunnel {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .funnelTrack {
@@ -1247,12 +1243,6 @@ details[open] > .portfolioSummary svg {
 
 .funnelTrack[data-booked='true'] span {
   background: var(--signal-live);
-}
-
-@media (max-width: 360px) {
-  .eventFunnel {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .themeOptions {
@@ -1901,4 +1891,200 @@ details[open] > .portfolioSummary svg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Event detail: people met, by hour, funnel */
+.detailHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.detailHeader > div {
+  flex: 1;
+}
+
+.detailHeader .cardControl {
+  min-width: 48px;
+  justify-content: center;
+  padding-inline: 0;
+  background: transparent;
+}
+
+.activeEvent {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.875rem;
+}
+
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 8.5rem);
+  align-items: end;
+  gap: 0.75rem;
+  padding: 0.875rem;
+}
+
+.hero h2,
+.tileFoot {
+  grid-column: 1 / -1;
+}
+
+.hero h2 {
+  padding-inline-end: 1rem;
+}
+
+.tileFoot {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--signal-hair);
+  color: var(--signal-muted);
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.liveDot {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: 0.875rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--signal-live);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .liveDot {
+    animation: signalPulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes signalPulse {
+  50% {
+    transform: scale(0.65);
+  }
+}
+
+.heroCount {
+  min-width: 0;
+}
+
+.dotNumber {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 4.5rem;
+  fill: var(--signal-ink);
+}
+
+.chart {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  gap: 0.125rem;
+}
+
+.chart svg {
+  width: min(100%, calc(var(--cols) * 1.125rem));
+  height: auto;
+  fill: var(--signal-ink);
+}
+
+.chart [data-current='true'] circle:not(.hourTick) {
+  fill: var(--signal-orange);
+}
+
+.chart [data-current='false'] .hourTick {
+  fill: var(--signal-field);
+}
+
+.chart [data-current='true'] .hourTick {
+  fill: var(--signal-orange);
+}
+
+.chartAxis {
+  position: relative;
+  min-height: 1lh;
+}
+
+.chartNow {
+  position: absolute;
+  /* Keep the entire label inside the plot, including next to the edge ticks. */
+  left: clamp(1.5em, var(--hour-position), calc(100% - 1.5em));
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.funnel {
+  display: grid;
+  gap: 0.875rem;
+  padding: 0.875rem;
+}
+
+.funnelBars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.funnelBars li {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.funnelBars .funnelTrack {
+  width: min(100%, 2.25rem);
+  height: 4.5rem;
+}
+
+.funnelBars .number {
+  margin-block: 0.5rem 0.25rem;
+  font-size: 2.5rem;
+}
+
+.funnelNote {
+  text-transform: none;
+  font: inherit;
+  letter-spacing: normal;
+  color: var(--signal-ink);
+}
+
+.signalScreen > .attention {
+  border: 1px solid var(--signal-accent);
+}
+
+.detailActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+  margin-top: 0.5rem;
+}
+
+.detailActions a {
+  display: inline-flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  color: var(--signal-ink);
+  font-weight: 600;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.detailActions a[data-primary='true'] {
+  border-color: var(--signal-ink);
+  background: var(--signal-ink);
+  color: var(--signal-ground);
 }

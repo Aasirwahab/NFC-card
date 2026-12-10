@@ -231,7 +231,7 @@ export async function listEventCountSessions(userId: string, eventId?: string) {
     let query = db
       .from('sessions')
       .select(
-        'id, event_id, card_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
+        'id, event_id, card_id, registered_at, details_completed_at, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status), cards(status, written_at, verified_at, screen_issued_at, prospect_details_removed)',
       )
       .eq('user_id', userId)
       .eq('status', 'active')

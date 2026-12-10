@@ -20,18 +20,15 @@ import {
   listPlaybookProblems,
   listSessions,
 } from '@/lib/db/rep';
-import { eventResults } from '@/lib/domain/event-results';
 import styles from '@/app/(app)/signal.module.css';
 
 const from = vi.hoisted(() => vi.fn());
 const listCardLeads = vi.hoisted(() => vi.fn());
-const resultsForEvent = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from }) }));
 vi.mock('@/lib/db/server', () => ({ requireRep: async () => ({ userId: 'rep' }) }));
 vi.mock('@/lib/env', () => ({ env: {} }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => null }));
 vi.mock('@/lib/db/card-leads', () => ({ listCardLeads }));
-vi.mock('@/lib/db/results', () => ({ resultsForEvent }));
 vi.mock('@/lib/ops/audit', () => ({ audit: async () => undefined }));
 vi.mock('@/lib/db/bookings', () => ({ listUpcomingBookings: async () => [] }));
 vi.mock('@/lib/db/removals', () => ({ listProspectRemovals: async () => [] }));
@@ -179,17 +176,14 @@ describe('rep reads', () => {
             : [session];
       return builder({ data, error: null });
     });
-    resultsForEvent.mockResolvedValueOnce({
-      event,
-      results: eventResults({ sessions: [], events: [], bookings: [], ratings: [] }),
-    });
-
     const pages = await Promise.all([
       EventsPage(),
       EventResultsPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }),
     ]);
     const resultsHtml = renderToStaticMarkup(pages[1]);
-    expect(resultsHtml).toContain(`class="${styles.cardControl}" href="/events"`);
+    expect(resultsHtml).toContain(
+      `class="${styles.cardControl}" aria-label="Events" href="/events"`,
+    );
     for (const page of pages) {
       const html = renderToStaticMarkup(page);
       expect(html).toContain(
