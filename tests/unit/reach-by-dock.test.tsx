@@ -118,11 +118,16 @@ it('offers a retry that revalidates after a hand-off, and says Copied only after
     request: { ...ask, channel: 'linkedin' as const },
     initial: 'linkedin' as const,
   };
-  const opened = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' } }, linkedin);
+  // Checked moments ago (state 5): a plain link that keeps the tap's activation.
+  const opened = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' }, 5: 'r1|linkedin' }, linkedin);
   expect(opened).toContain('Did it open? Try again.');
   expect(opened).not.toContain('Draft copied.');
   expect(opened).not.toMatch(/Opened\./);
   expect(opened).toContain('target="_blank"');
+  // Expired: no live link to long-press, a button that checks the ask first.
+  const stale = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' } }, linkedin);
+  expect(stale).toMatch(/<button[^>]*>Did it open\? Try again\.<\/button>/);
+  expect(stale).not.toContain('target="_blank"');
   expect(seeded({ 4: { key: 'r1|linkedin', kind: 'copied' } }, linkedin)).toContain(
     'Draft copied. Paste it in LinkedIn, then tap Mark as sent.',
   );

@@ -70,8 +70,9 @@ export function ReachBy({
   const sentSheet = useRef<HTMLDialogElement>(null);
   // Where the hand-off to another app has got to; see lib/domain/sent-prompt.
   const phase = useRef<HandoffPhase>('idle');
-  /** When the open ask was last confirmed still open (0: not confirmed). */
-  const verifiedAt = useRef(0);
+  /** One check of the ask at a time: a second tap while it runs does nothing. */
+  const checking = useRef(false);
+  const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const launchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reachButton = useRef<HTMLButtonElement>(null);
   // One send at a time, shared by the dock and the sheet: set before any state can catch up.
@@ -92,6 +93,9 @@ export function ReachBy({
   const [doneFor, setDoneFor] = useState<{ key: string; kind: 'copied' | 'opened' } | null>(null);
   const actionKey = `${requestKey}|${channel ?? ''}`;
   const done = doneFor?.key === actionKey ? doneFor.kind : null;
+  // The ask was confirmed open moments ago, for this ask and channel: a retry may be a plain link.
+  const [freshFor, setFreshFor] = useState<string | null>(null);
+  const fresh = freshFor === actionKey;
   // Pending actions belong to the token they started under. It moves on when the lead, ask or
   // channel changes and when the dock unmounts, so an abandoned action can never copy or navigate.
   const token = useRef(0);
@@ -119,7 +123,13 @@ export function ReachBy({
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [sessionId, actionKey, followActive]);
-  useEffect(() => () => clearTimeout(launchTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(launchTimer.current);
+      clearTimeout(freshTimer.current);
+    },
+    [],
+  );
   // Leaving Follow up drops a hand-off that was waiting for its return.
   useEffect(() => {
     if (followActive) return;
@@ -204,10 +214,12 @@ export function ReachBy({
    * it), so the destination used is the verified one.
    */
   async function stillOpen(live: () => boolean): Promise<boolean> {
+    if (checking.current) return false;
+    checking.current = true;
     try {
       if (request && !(await recheckRequest({ ...request, sessionId }))) {
-        verifiedAt.current = 0;
         if (!live()) return false;
+        setFreshFor(null);
         setError('This request has changed or was cancelled. Refreshing.');
         router.refresh();
         return false;
@@ -215,9 +227,28 @@ export function ReachBy({
     } catch {
       if (live()) setError('Could not check this request. Please try again in a moment.');
       return false;
+    } finally {
+      checking.current = false;
     }
-    verifiedAt.current = Date.now();
-    return live();
+    if (!live()) return false;
+    const key = actionKey;
+    setFreshFor(key);
+    clearTimeout(freshTimer.current);
+    freshTimer.current = setTimeout(
+      () => setFreshFor((current) => (current === key ? null : current)),
+      RETRY_FRESH_MS,
+    );
+    return true;
+  }
+
+  /** An expired retry: check the exact ask again, then reopen it (no second copy). */
+  async function reopen(url: string) {
+    const { live } = start();
+    setError('');
+    if (!(await stillOpen(live)) || !live()) return;
+    arm();
+    if (channel === 'linkedin') window.open(url, '_blank', 'noopener,noreferrer');
+    else window.location.href = url;
   }
 
   /**
@@ -435,27 +466,31 @@ export function ReachBy({
                       : `Sent you to ${channel ? channelLabels[channel] : 'the app'}. Did it open? Try again below. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                   </p>
                 )}
-                {link ? (
-                  // Verified at launch, so a quick retry is a plain link: it navigates in the tap
-                  // itself and keeps the browser's activation. Once that check is older than
-                  // RETRY_FRESH_MS, an ask is checked again first (the inbox poll is slow).
+                {link && (fresh || !request) ? (
+                  // Confirmed open moments ago (or there is no ask), so this is a plain link: it
+                  // navigates in the tap itself and keeps the browser's activation.
                   <a
                     href={link}
                     {...(channel === 'linkedin'
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
-                    onClick={(event) => {
-                      if (request && Date.now() - verifiedAt.current > RETRY_FRESH_MS) {
-                        event.preventDefault();
-                        void (channel === 'linkedin' ? copyThenOpen(link) : openLink(link));
-                        return;
-                      }
+                    onClick={() => {
                       arm();
                     }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
                   >
                     Did it open? Try again.
                   </a>
+                ) : link ? (
+                  // After RETRY_FRESH_MS the ask may have changed (the inbox poll is slow): no live
+                  // link to long-press, the tap checks it first.
+                  <button
+                    type="button"
+                    onClick={() => void reopen(link)}
+                    className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
+                  >
+                    Did it open? Try again.
+                  </button>
                 ) : null}
                 <button
                   type="button"

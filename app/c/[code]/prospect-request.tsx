@@ -76,9 +76,10 @@ export function ProspectRequest({
       setRequest(next);
     }
     if (pendingId) return pollRequests<RequestStatus>(path, updateRequest);
-    // shortcut: always reads, even with no proof flag. Request proofs issued before v0.3 have no
-    // readable flag, and skipping would hide a real ask from its own prospect. Skip again with
-    // hasProspectProof (lib/browser/prospect-seen) 30 days after v0.3 is live, when those expire.
+    // shortcut: always reads, even with no proof flag. Proofs issued before v0.3 have no readable
+    // flag, and skipping would hide a real ask from its own prospect. prospect_answers proofs can
+    // authorise this read and last 365 days (lib/landing/cookies.ts), so only skip again with
+    // hasProspectProof once every pre-v0.3 proof has expired, and keep Phone Cards always reading.
     let active = true;
     void apiGet<RequestStatus>(path)
       .then((state) => {
