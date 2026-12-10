@@ -255,6 +255,10 @@ export function ReachBy({
     const { live } = start();
     setError('');
     if (!(await stillOpen(live)) || !live()) return;
+    open(url);
+  }
+
+  function open(url: string) {
     arm();
     if (channel === 'linkedin') window.open(url, '_blank', 'noopener,noreferrer');
     else window.location.href = url;
@@ -475,20 +479,14 @@ export function ReachBy({
                       : `Sent you to ${channel ? channelLabels[channel] : 'the app'}. Did it open? Try again below. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                   </p>
                 )}
-                {link && (fresh || !request) ? (
-                  // Confirmed open moments ago (or there is no ask), so this is a plain link: it
-                  // navigates in the tap itself and keeps the browser's activation.
+                {link && !request ? (
+                  // No ask to go stale: a plain link that navigates in the tap itself.
                   <a
                     href={link}
                     {...(channel === 'linkedin'
                       ? { target: '_blank', rel: 'noopener noreferrer' }
                       : {})}
-                    onClick={(event) => {
-                      if (request && Date.now() > freshUntil.current) {
-                        event.preventDefault();
-                        void reopen(link);
-                        return;
-                      }
+                    onClick={() => {
                       arm();
                     }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
@@ -496,11 +494,14 @@ export function ReachBy({
                     Did it open? Try again.
                   </a>
                 ) : link ? (
-                  // After RETRY_FRESH_MS the ask may have changed (the inbox poll is slow): no live
-                  // link to long-press, the tap checks it first.
+                  // An ask: no live href to long-press. Within RETRY_FRESH_MS of the last check it
+                  // opens in the tap itself (keeps the browser's activation); later it checks first.
                   <button
                     type="button"
-                    onClick={() => void reopen(link)}
+                    onClick={() => {
+                      if (fresh && Date.now() <= freshUntil.current) open(link);
+                      else void reopen(link);
+                    }}
                     className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
                   >
                     Did it open? Try again.
