@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowRight, ChevronRight } from 'lucide-react';
-import { buildLead } from '../lead-card';
+import type { ReactNode } from 'react';
+import { Avatar, buildLead } from '../lead-card';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import { boardDateContext, boardTimestamp, peopleHref } from '@/lib/rep/board';
 import { todayMode, todaySections } from '@/lib/rep/today';
@@ -15,6 +16,7 @@ export function Today({
   reviewBeforeLive,
   phoneOff = false,
   now,
+  action,
 }: {
   sessions: BoardSession[];
   events: EventSummary[];
@@ -22,6 +24,8 @@ export function Today({
   reviewBeforeLive: boolean;
   phoneOff?: boolean;
   now: Date;
+  /** The round + in the header (when no event is live). */
+  action?: ReactNode;
 }) {
   const dateContext = boardDateContext(now, timezone);
   const zone = dateContext.timezone;
@@ -47,6 +51,7 @@ export function Today({
     reviewBeforeLive,
     phoneOff,
     now,
+    compact: true,
   };
   const { mode, event } = todayMode(events, dateContext.today);
   const sections = todaySections(
@@ -64,9 +69,12 @@ export function Today({
     <section className={styles.board} aria-label="Today">
       <div className={styles.boardHeader}>
         <h1 className={styles.pageTitle}>Today</h1>
-        <time className={styles.label} dateTime={now.toISOString()}>
-          {date}
-        </time>
+        <div className={styles.headerEnd}>
+          <time className={styles.label} dateTime={now.toISOString()}>
+            {date}
+          </time>
+          {action}
+        </div>
       </div>
 
       {event ? (
@@ -188,9 +196,7 @@ function PersonRows({ leads, when }: { leads: Lead[]; when: (lead: Lead) => stri
     <ul className={`${styles.tile} ${styles.personRows}`}>
       {leads.map((lead) => (
         <li key={lead.id} className={styles.personRow}>
-          <span className={styles.avatar} aria-hidden="true">
-            {lead.initials}
-          </span>
+          <Avatar initials={lead.initials} />
           <div className="min-w-0">
             <p className="font-semibold wrap-anywhere">
               <Link className={styles.openLead} href={`/sessions/${lead.id}/edit`}>

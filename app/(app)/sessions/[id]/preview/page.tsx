@@ -2,8 +2,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ProspectView } from '@/app/c/[code]/prospect-view';
 import { previewForRep, shownPitch } from '@/lib/db/landing';
-import { getEvent, getProfile, getSessionForRep } from '@/lib/db/rep';
-import { boardDateContext, leadTitle } from '@/lib/rep/board';
+import { getSessionForRep } from '@/lib/db/rep';
+import { leadTitle } from '@/lib/rep/board';
 import { LeadTabs } from '../lead-tabs';
 import { ConnectCard } from '../connect-card';
 import { requireRep } from '@/lib/db/server';
@@ -39,10 +39,8 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   const stored = await getSessionForRep(rep.userId, id);
   if (!stored || stored.status !== 'active') notFound();
 
-  const [resolved, event, profile, { data: rating }] = await Promise.all([
+  const [resolved, { data: rating }] = await Promise.all([
     stored.card_id ? previewForRep(rep.userId, id) : null,
-    getEvent(rep.userId, stored.event_id),
-    getProfile(rep.userId),
     stored.generated_pitch
       ? serviceClient()
           .from('pitch_ratings')
@@ -53,11 +51,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
           .maybeSingle()
       : { data: null },
   ]);
-  const title = leadTitle(
-    stored,
-    event?.name,
-    boardDateContext(new Date(), profile?.timezone ?? 'UTC').timezone,
-  );
+  const title = leadTitle(stored);
   const header = (
     <>
       <header className={signal.captureHeader}>

@@ -1,4 +1,7 @@
 import Link from 'next/link';
+import { Lock, Mail, MessageCircle, MessageSquare, Phone, User } from 'lucide-react';
+import type { ComponentType } from 'react';
+import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 import type { ReactNode } from 'react';
 import { LeadContactActions } from './lead-contact-actions';
 import { printedCode } from '@/lib/cards/issue-batch';
@@ -8,6 +11,7 @@ import {
   boardLeadState,
   leadGroup,
   leadStatus,
+  leadSubtitle,
   leadTitle,
   relativeTime,
   requestAskLabels,
@@ -21,6 +25,24 @@ import styles from './signal.module.css';
 
 const graphemes = new Intl.Segmenter();
 
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clockFormatter(timeZone: string) {
+  let format = clocks.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
+    clocks.set(timeZone, format);
+  }
+  return format;
+}
+
+export function Avatar({ initials, className }: { initials: string; className?: string }) {
+  return (
+    <span className={`${styles.avatar} ${className ?? ''}`} aria-hidden="true">
+      {initials || <User size={18} />}
+    </span>
+  );
+}
+
 export function initialsOf(name: string | null | undefined): string {
   return (
     name
@@ -32,7 +54,7 @@ export function initialsOf(name: string | null | undefined): string {
         return first?.segment;
       })
       .join('')
-      .toLocaleUpperCase() || '–'
+      .toLocaleUpperCase() ?? ''
   );
 }
 
@@ -43,6 +65,8 @@ export type LeadContext = {
   reviewBeforeLive: boolean;
   phoneOff: boolean;
   now: Date;
+  /** Today's compact cards for Reply now and Needs you; People keeps the full card. */
+  compact?: boolean;
 };
 
 /** One board session as the rows the lists need: its group, sort keys, search text and card. */
@@ -50,7 +74,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
   const nowMs = ctx.now.getTime();
   const state = boardLeadState(session, ctx.reviewBeforeLive);
   const event = ctx.eventNames.get(session.event_id);
-  const name = leadTitle(session, event, ctx.timezone);
+  const name = leadTitle(session);
   const group: LeadGroup | null = leadGroup(state, Boolean(session.openRequest), {
     cardFree: !session.cards,
   });
@@ -68,6 +92,16 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
       ask={ask}
       phoneOff={ctx.phoneOff}
       askTime={askTimestamp === undefined ? undefined : ctx.formatTimestamp(askTimestamp)}
+      variant={
+        ctx.compact
+          ? group === 'reply-now'
+            ? 'reply'
+            : group === 'needs-you'
+              ? 'needs'
+              : 'full'
+          : 'full'
+      }
+      metTime={clockFormatter(ctx.timezone).format(new Date(session.registered_at))}
       bookingTime={Number.isFinite(bookedAt) ? ctx.formatTimestamp(bookedAt) : undefined}
     />
   );
@@ -77,7 +111,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
     group,
     name,
     state,
-    company: session.prospect_company,
+    company: leadSubtitle(session),
     initials: initialsOf(session.prospect_name),
     status: leadStatus(state, !session.cards),
     askedAt: askTimestamp ?? Infinity,
@@ -99,6 +133,23 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
   };
 }
 
+const askIcons: Record<RequestChannel, ComponentType<{ size?: number }>> = {
+  call: Phone,
+  whatsapp: MessageCircle,
+  email: Mail,
+  text: MessageSquare,
+  // lucide dropped its brand icons: a plain "in" mark for LinkedIn.
+  linkedin: LinkedInMark,
+};
+
+function LinkedInMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M4.5 9h3v10.5h-3zM6 4.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM10 9h2.9v1.4c.5-.9 1.6-1.7 3.2-1.7 3 0 3.9 1.9 3.9 4.6v6.2h-3v-5.5c0-1.3-.1-2.6-1.7-2.6s-1.8 1.2-1.8 2.5v5.6h-3z" />
+    </svg>
+  );
+}
+
 export function LeadCard({
   session,
   name,
@@ -109,6 +160,8 @@ export function LeadCard({
   askTime,
   phoneOff,
   bookingTime,
+  variant = 'full',
+  metTime,
 }: {
   session: BoardSession;
   name: string;
@@ -119,12 +172,115 @@ export function LeadCard({
   askTime?: string;
   phoneOff?: boolean;
   bookingTime?: string;
+  variant?: 'full' | 'reply' | 'needs';
+  metTime?: string;
 }) {
   const initials = initialsOf(session.prospect_name);
+  const subtitle = leadSubtitle(session);
   const status = leadStatus(state, !session.cards);
   const open = `/sessions/${session.id}/edit`;
-  // With an ask, the event and age sit on one line below the ask; otherwise ("1 d ago") follows
-  // the event on the same line, in its usual place.
+  const first = session.prospect_name?.trim().split(/\s+/)[0];
+  const age = (
+    <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
+  );
+  const note = session.memorable_info?.trim();
+  // The private note is shown to the rep only: the lock marks it.
+  const noteLine = note ? (
+    <p className={styles.privateNote}>
+      <Lock size={16} aria-hidden="true" />
+      <span className="wrap-anywhere">{note}</span>
+    </p>
+  ) : null;
+  const askLine = ask ? (
+    <p className={`${styles.label} ${styles.requestAsk}`}>
+      {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]} ·{' '}
+      {askTime ? (
+        <time dateTime={ask.created_at}>
+          {variant === 'reply' ? askTime.replace(/^Today /, '') : askTime}
+        </time>
+      ) : (
+        'Unknown time'
+      )}
+    </p>
+  ) : null;
+  const callLines =
+    ask?.channel === 'call'
+      ? askedCallLines({
+          bestTime: ask.best_time ? bestTimeLabels[ask.best_time] : null,
+          phoneOff: Boolean(phoneOff),
+          first: first || 'They',
+        }).map((line) => (
+          <p key={line} className={styles.label}>
+            {line}
+          </p>
+        ))
+      : null;
+  const AskIcon = ask ? askIcons[ask.channel] : null;
+  const askButton =
+    ask && AskIcon ? (
+      <Link className={`${styles.reply} mt-3 w-full`} href={open}>
+        <AskIcon size={18} />
+        {askActionLabel(ask.channel, first || 'them')}
+      </Link>
+    ) : null;
+
+  const title = (
+    <>
+      <h3 className="font-semibold wrap-anywhere">
+        <Link className={styles.openLead} href={open}>
+          <bdi>{name}</bdi>
+        </Link>
+      </h3>
+      {subtitle ? (
+        <p className="wrap-anywhere">
+          <bdi>{subtitle}</bdi>
+        </p>
+      ) : null}
+    </>
+  );
+
+  if (variant === 'reply') {
+    return (
+      <article className={`${styles.tile} ${styles.lead}`}>
+        <div className={styles.leadTop}>
+          <Avatar initials={initials} />
+          <div className="min-w-0">
+            {title}
+            {askLine}
+            {callLines}
+          </div>
+        </div>
+        {noteLine}
+        {askButton}
+      </article>
+    );
+  }
+
+  if (variant === 'needs') {
+    const review = status === 'Review note' || status === 'Safe note';
+    return (
+      <article className={`${styles.tile} ${styles.lead}`}>
+        <div className={styles.needsTop}>
+          <Avatar initials={initials} />
+          <div className="min-w-0">{title}</div>
+          <Link className={`${styles.reply} ${styles.replySmall}`} href={open}>
+            {review ? 'Review' : 'Add notes'}
+          </Link>
+        </div>
+        <p className={`${styles.label} ${styles.needsLine}`}>
+          <span className={styles.stripDot} aria-hidden="true" />
+          <span>
+            {status === 'Safe note' ? 'Safe note · ' : ''}
+            Met {metTime} · {age}
+          </span>
+        </p>
+        {noteLine}
+      </article>
+    );
+  }
+
+  // With an ask, the event and age sit on one line below the ask; otherwise the age follows the
+  // event on the same line, in its usual place.
   const eventLine = (
     <p className={styles.label}>
       {event ? (
@@ -132,45 +288,21 @@ export function LeadCard({
           <bdi className={styles.leadEvent}>{event}</bdi> ·{' '}
         </>
       ) : null}
-      <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
+      {age}
     </p>
   );
 
   return (
     <article className={`${styles.tile} ${styles.lead}`}>
       <div className={styles.leadTop}>
-        <span className={styles.avatar} aria-hidden="true">
-          {initials}
-        </span>
+        <Avatar initials={initials} />
         <div className="min-w-0">
-          <h3 className="font-semibold wrap-anywhere">
-            <Link className={styles.openLead} href={open}>
-              <bdi>{name}</bdi>
-            </Link>
-          </h3>
-          {session.prospect_company ? (
-            <p className="wrap-anywhere">
-              <bdi>{session.prospect_company}</bdi>
-            </p>
-          ) : null}
+          {title}
           {ask ? null : eventLine}
           {ask ? (
             <>
-              <p className={`${styles.label} ${styles.requestAsk}`}>
-                {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]} ·{' '}
-                {askTime ? <time dateTime={ask.created_at}>{askTime}</time> : 'Unknown time'}
-              </p>
-              {ask.channel === 'call'
-                ? askedCallLines({
-                    bestTime: ask.best_time ? bestTimeLabels[ask.best_time] : null,
-                    phoneOff: Boolean(phoneOff),
-                    first: session.prospect_name?.trim().split(/\s+/)[0] || 'They',
-                  }).map((line) => (
-                    <p key={line} className={styles.label}>
-                      {line}
-                    </p>
-                  ))
-                : null}
+              {askLine}
+              {callLines}
             </>
           ) : status === 'Booked' && bookingTime ? (
             <p className={`${styles.label} ${styles.requestAsk}`}>Meeting · {bookingTime}</p>
@@ -183,6 +315,7 @@ export function LeadCard({
           </span>
         ) : null}
       </div>
+      {noteLine}
       {session.problems?.length ? (
         <ul className={styles.problems} aria-label="Problems">
           {session.problems.map((problem, index) => (
@@ -190,11 +323,7 @@ export function LeadCard({
           ))}
         </ul>
       ) : null}
-      {ask ? (
-        <Link className={`${styles.primary} mt-3 w-full`} href={open}>
-          {askActionLabel(ask.channel, session.prospect_name?.trim().split(/\s+/)[0] || 'them')}
-        </Link>
-      ) : null}
+      {askButton}
       <LeadContactActions
         name={name}
         phone={session.prospect_phone}

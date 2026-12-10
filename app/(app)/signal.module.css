@@ -8,7 +8,7 @@
   --signal-ground: light-dark(var(--signal-paper), #0b0b0c);
   --signal-tile: light-dark(#f3f4f1, #161618);
   --signal-raised: light-dark(#e9ebe6, #1e1e21);
-  --signal-hair: light-dark(#dcddd8, #2a2a2e);
+  --signal-hair: light-dark(#d2d3ce, #3a3a40);
   --signal-field: light-dark(#767874, #73737c);
   --signal-search-line: light-dark(#8b8d87, #63636c);
   --signal-ink: light-dark(#0b0b0c, #f2f2ee);
@@ -159,7 +159,7 @@
 }
 
 .shell:has(.dock .fab) .main {
-  padding-bottom: 5.5rem;
+  padding-bottom: 9rem;
 }
 
 .main:has(.capture) {
@@ -479,44 +479,9 @@
 .tile {
   min-width: 0;
   padding: 0.5rem 0.625rem;
+  border: 1px solid var(--signal-hair);
   border-radius: var(--signal-tile-radius);
   background: var(--signal-tile);
-}
-
-.hero {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 8.5rem);
-  align-items: end;
-  gap: 0.375rem 0.75rem;
-  padding: 0.625rem 0.875rem 0.75rem;
-}
-
-.hero h2 {
-  grid-column: 1 / -1;
-  padding-inline-end: 1rem;
-}
-
-.liveDot {
-  position: absolute;
-  inset-block-start: 1rem;
-  inset-inline-end: 0.875rem;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--signal-live);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .liveDot {
-    animation: signalPulse 1.6s ease-in-out infinite;
-  }
-}
-
-@keyframes signalPulse {
-  50% {
-    transform: scale(0.65);
-  }
 }
 
 .number {
@@ -527,53 +492,6 @@
   font-variant-numeric: tabular-nums;
   line-height: 0.95;
   overflow-wrap: anywhere;
-}
-
-.heroCount {
-  container-type: inline-size;
-}
-
-.heroCount .number {
-  /* Allow up to 0.65em per digit, including while the display font loads. */
-  --digit-width: calc(var(--count-digits) * 0.65);
-  white-space: nowrap;
-}
-
-.heroCount .number {
-  font-size: min(4.25rem, 18vw, calc(100cqi / var(--digit-width)));
-}
-
-.chart {
-  display: grid;
-  min-width: 0;
-  gap: 0.125rem;
-}
-
-.chart svg {
-  width: 100%;
-  height: auto;
-  fill: var(--signal-ink);
-}
-
-.chart [data-current='false'] .hourTick {
-  fill: var(--signal-field);
-}
-
-.chart [data-current='true'] .hourTick {
-  fill: var(--signal-orange);
-}
-
-.chartAxis {
-  position: relative;
-  min-height: 1lh;
-}
-
-.chartNow {
-  position: absolute;
-  /* Keep the entire label inside the plot, including next to the edge ticks. */
-  left: clamp(1.5em, var(--hour-position), calc(100% - 1.5em));
-  transform: translateX(-50%);
-  white-space: nowrap;
 }
 
 .staffHeader a {
@@ -911,10 +829,6 @@
 }
 
 @container (max-width: 11rem) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .attention {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -1689,11 +1603,94 @@ details[open] > .portfolioSummary svg {
 .sheetActions {
   display: grid;
   gap: 10px;
-  padding: 1.25rem var(--signal-gutter) max(1rem, env(safe-area-inset-bottom, 0px));
+  padding: 1.25rem var(--signal-gutter) calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.sheetActions > .primary {
+  box-shadow: none;
 }
 
 .shell .sheetActions > button {
   min-height: 56px;
   border-radius: var(--signal-control-radius);
   text-transform: uppercase;
+}
+
+.headerEnd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.headerPlus {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--signal-orange);
+  color: var(--signal-on-orange);
+}
+
+.shell .headerPlus {
+  min-height: 48px;
+}
+
+.reply {
+  display: inline-flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--signal-control-radius);
+  background: var(--signal-ink);
+  color: var(--signal-ground);
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.replySmall {
+  width: auto;
+  min-height: 48px;
+  align-self: center;
+  white-space: nowrap;
+}
+
+.needsTop {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.needsTop p {
+  color: var(--signal-muted);
+}
+
+.needsLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.privateNote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--signal-muted);
+}
+
+.privateNote svg {
+  flex: none;
+  margin-top: 0.2em;
+}
+
+.label time,
+.personMeta time {
+  white-space: nowrap;
 }

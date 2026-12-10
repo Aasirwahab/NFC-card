@@ -197,7 +197,7 @@ it('renders only the five newest of 300 rows before expansion', () => {
   expect(html.match(/<article/g)).toHaveLength(5);
   expect(html).toMatch(/lead-299.*lead-298.*lead-297.*lead-296.*lead-295/);
   expect(html).toContain('A'.repeat(120));
-  expect(html).toContain('Met 12:04 · Unsorted');
+  expect(html).toContain('Unnamed lead');
   expect(html).toContain('Show all (300)');
   const expanded = boardMarkup(
     Array.from({ length: 6 }, (_, i) => ({ ...incomplete, id: `item-${i}` })),

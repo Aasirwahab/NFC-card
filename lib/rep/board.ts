@@ -170,9 +170,9 @@ export function relativeTime(iso: string, now: Date): string {
   if (!Number.isFinite(elapsed)) return 'Unknown time';
   const minutes = Math.floor(elapsed / 60_000);
   if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
-  return `${Math.floor(minutes / 1440)} d ago`;
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+  return `${Math.floor(minutes / 1440)}d ago`;
 }
 
 // Mirrors the date window and tie-breaks used when a new card is registered.
@@ -207,17 +207,18 @@ export function nearestBoardEvent<T extends { name: string; event_date: string |
     .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
 }
 
-export function leadTitle(
-  session: Pick<BoardSession, 'prospect_name' | 'problems' | 'registered_at'>,
-  event: string | null | undefined,
-  timeZone: string,
-): string {
-  const name = session.prospect_name?.trim();
-  const problem = session.problems.find((value) => value.trim())?.trim();
-  if (name) return name;
-  if (problem) return problem;
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
-  return `Met ${time.format(new Date(session.registered_at))} · ${event || 'Unsorted'}`;
+export function leadTitle(session: Pick<BoardSession, 'prospect_name'>): string {
+  return session.prospect_name?.trim() || 'Unnamed lead';
+}
+
+/** The muted line under the title: the company, or for an unnamed lead the first problem. */
+export function leadSubtitle(
+  session: Pick<BoardSession, 'prospect_name' | 'prospect_company' | 'problems'>,
+): string | null {
+  const company = session.prospect_company?.trim();
+  if (company) return company;
+  if (session.prospect_name?.trim()) return null;
+  return session.problems.find((value) => value.trim())?.trim() ?? null;
 }
 
 /** The one big action on a Reply now card: what the rep does for this prospect's ask. */

@@ -91,7 +91,6 @@ export function DetailsForm({
   eventName,
   cardCode,
   cardActivity,
-  timeZone,
   events,
   lookupEnabled,
   scanEnabled,
@@ -108,7 +107,6 @@ export function DetailsForm({
   /** The printed code of the card, the handle for this lead. */
   cardCode: string;
   cardActivity?: string;
-  timeZone: string;
   events: { id: string; name: string }[];
   /** True when a search provider is configured, so the "find it" buttons can work. */
   lookupEnabled: boolean;
@@ -676,7 +674,7 @@ export function DetailsForm({
     );
   }
 
-  const title = leadTitle(session, eventName, timeZone);
+  const title = leadTitle(session);
   const hex = COLOUR_HEX[session.colour_tag as ColourTag] ?? '#6F685F';
 
   return (

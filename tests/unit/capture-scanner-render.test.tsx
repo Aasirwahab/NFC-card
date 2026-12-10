@@ -38,7 +38,6 @@ it('saves a dirty carded lead with a conversation before showing Their page', as
       lookupEnabled={false}
       scanEnabled={false}
       aiEnabled={false}
-      timeZone="UTC"
       justRegistered={false}
     />,
   );
@@ -69,7 +68,6 @@ describe('capture scanner', () => {
         lookupEnabled={false}
         scanEnabled={scanEnabled}
         aiEnabled={false}
-        timeZone="UTC"
         justRegistered={false}
       />,
     );
@@ -78,6 +76,6 @@ describe('capture scanner', () => {
     expect(html).toMatch(
       /Details<\/a>.*Their page<\/a>.*Connect a card.*Their name.*Company.*WhatsApp or phone.*What did they raise\?.*Private · Only you.*Shown to them/,
     );
-    expect(html).toContain('Met 09:00 · Unsorted');
+    expect(html).toContain('Unnamed lead');
   });
 });

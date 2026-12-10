@@ -111,9 +111,9 @@ describe('Signal board', () => {
   it.each([
     ['2026-12-08T12:01:00Z', 'just now'],
     ['2026-12-08T12:00:00Z', 'just now'],
-    ['2026-12-08T11:59:00Z', '1 min ago'],
-    ['2026-12-08T11:00:00Z', '1 h ago'],
-    ['2026-12-07T12:00:00Z', '1 d ago'],
+    ['2026-12-08T11:59:00Z', '1m ago'],
+    ['2026-12-08T11:00:00Z', '1h ago'],
+    ['2026-12-07T12:00:00Z', '1d ago'],
     ['invalid-date', 'Unknown time'],
   ])('formats relative time for %s', (iso, expected) => {
     expect(relativeTime(iso, new Date('2026-12-08T12:00:00Z'))).toBe(expected);

@@ -107,8 +107,56 @@ describe('Today sections', () => {
     expect(html).not.toContain('Needs you');
   });
 
-  it('keeps the private note and review states out of Today rows but not off the cards', () => {
-    expect(today(leads(), [])).toContain('data-status="Needs conversation"');
+  it('compact cards: ask line without Today, lock note, channel icon, no chips or event line', () => {
+    const html = today(
+      [
+        session('ask', {
+          openRequest: asked('linkedin'),
+          memorable_info: 'Ops director signs off',
+          prospect_name: 'Mei Lin',
+        }),
+      ],
+      [summit('2026-12-08')],
+    );
+    expect(html).toContain('Message on LinkedIn · <time');
+    expect(html).toContain('>18:00</time>');
+    expect(html).not.toContain('Today 18:00');
+    expect(html).toContain('Ops director signs off');
+    expect(html).toContain('Message Mei on LinkedIn');
+    expect(html).toContain('<svg');
+    expect(html).not.toContain('aria-label="Problems"');
+    expect(html).not.toContain('just now');
+  });
+
+  it('needs-you cards: plain action on the right and one status line', () => {
+    const html = today(leads(), [summit('2026-12-08')]);
+    expect(html).toContain('Add notes');
+    expect(html.replace(/<!-- -->/g, '')).toContain('Met 18:00 · <time');
+    expect(html).toContain('just now');
+  });
+
+  it('shows Unnamed lead with the problem as subtitle and a person glyph', () => {
+    const html = today(
+      [session('u', { prospect_name: null, prospect_company: null, details_completed_at: null })],
+      [],
+    );
+    expect(html).toContain('<bdi>Unnamed lead</bdi>');
+    expect(html).toContain('<bdi>Delivery</bdi>');
+    expect(html).toContain('lucide-user');
+  });
+
+  it('puts the + in the header only when it is passed in', () => {
+    const html = renderToStaticMarkup(
+      <Today
+        sessions={[]}
+        events={[]}
+        timezone="UTC"
+        reviewBeforeLive={false}
+        now={now}
+        action={<button>plus</button>}
+      />,
+    );
+    expect(html).toContain('<button>plus</button>');
   });
 });
 

@@ -15,9 +15,10 @@ const noSlot = () => null;
 
 /**
  * New lead and My QR, rendered into the nav's dock slot. `dock` puts them side by side (an event is
- * on); `fab` is a round + that opens a bottom sheet with the same two actions.
+ * on); `header` and `fab` are a round + (in the page header, or floating above the nav) that opens
+ * a bottom sheet with the same two actions.
  */
-export function DockActions({ mode }: { mode: 'dock' | 'fab' }) {
+export function DockActions({ mode }: { mode: 'dock' | 'fab' | 'header' }) {
   const router = useRouter();
   const slot = useSyncExternalStore(noSubscription, findSlot, noSlot);
   const sheet = useRef<HTMLDialogElement>(null);
@@ -46,7 +47,7 @@ export function DockActions({ mode }: { mode: 'dock' | 'fab' }) {
     }
   }
 
-  if (!slot) return null;
+  if (mode !== 'header' && !slot) return null;
 
   const newLead = (
     <button
@@ -64,6 +65,35 @@ export function DockActions({ mode }: { mode: 'dock' | 'fab' }) {
     </p>
   ) : null;
 
+  const sheetUi = (
+    <>
+      <button
+        type="button"
+        className={mode === 'header' ? styles.headerPlus : styles.fab}
+        aria-label="New lead or My QR"
+        aria-haspopup="dialog"
+        onClick={() => sheet.current?.showModal()}
+      >
+        <Plus size={mode === 'header' ? 24 : 26} aria-hidden="true" />
+      </button>
+      <dialog
+        ref={sheet}
+        className={styles.sheet}
+        aria-label="Add"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) sheet.current?.close();
+        }}
+      >
+        <div className={styles.sheetActions}>
+          {newLead}
+          <ShowQr label="My QR" variant="secondary" />
+          {alert}
+        </div>
+      </dialog>
+    </>
+  );
+  if (mode === 'header') return sheetUi;
+
   return createPortal(
     mode === 'dock' ? (
       <>
@@ -74,32 +104,8 @@ export function DockActions({ mode }: { mode: 'dock' | 'fab' }) {
         {alert}
       </>
     ) : (
-      <>
-        <button
-          type="button"
-          className={styles.fab}
-          aria-label="New lead or My QR"
-          aria-haspopup="dialog"
-          onClick={() => sheet.current?.showModal()}
-        >
-          <Plus size={26} aria-hidden="true" />
-        </button>
-        <dialog
-          ref={sheet}
-          className={styles.sheet}
-          aria-label="Add"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) sheet.current?.close();
-          }}
-        >
-          <div className={styles.sheetActions}>
-            {newLead}
-            <ShowQr label="My QR" variant="secondary" />
-            {alert}
-          </div>
-        </dialog>
-      </>
+      sheetUi
     ),
-    slot,
+    slot!,
   );
 }

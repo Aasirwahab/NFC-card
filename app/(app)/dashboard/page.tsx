@@ -1,4 +1,3 @@
-import { ProspectRequestInbox } from '@/components/prospect-request-inbox';
 import { SharedDetailsList } from '@/components/shared-details';
 import { getStaff } from '@/lib/auth/staff';
 import { listUpcomingBookings } from '@/lib/db/bookings';
@@ -40,6 +39,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const [events, profile] = await Promise.all([listEvents(rep.userId), getProfile(rep.userId)]);
   const now = new Date();
   const { today, timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
+  const live = todayMode(events, today).mode === 'live';
   const panelEventId =
     event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
 
@@ -96,21 +96,12 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
         phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
+        action={live ? undefined : <DockActions mode="header" />}
       />
-      <DockActions mode={todayMode(events, today).mode === 'live' ? 'dock' : 'fab'} />
+      {live ? <DockActions mode="dock" /> : null}
       {steps ? <FirstRunChecklist steps={steps} /> : null}
 
       <EmailAlertsNotice />
-
-      {requestsRead.ok ? (
-        <ProspectRequestInbox
-          key={panelEventId ?? 'all'}
-          initial={requests}
-          eventId={panelEventId}
-        />
-      ) : (
-        <PanelError label="Requests" />
-      )}
 
       {sharedRead.ok ? (
         <SharedDetailsList initial={sharedDetails} />

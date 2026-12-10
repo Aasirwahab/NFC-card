@@ -165,7 +165,6 @@ export default async function EditSessionPage({
           eventName={event?.name ?? null}
           cardCode={card?.code ?? ''}
           cardActivity={card?.code ? cardActivity : undefined}
-          timeZone={timezone}
           events={events.map((e) => ({ id: e.id, name: e.name }))}
           lookupEnabled={Boolean(env.SEARCH_PROVIDER)}
           scanEnabled={visionModel() !== null}
