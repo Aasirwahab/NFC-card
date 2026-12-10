@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -69,7 +69,8 @@ export function ReachBy({
   // Pending actions belong to the token they started under. It moves on when the lead, ask or
   // channel changes and when the dock unmounts, so an abandoned action can never copy or navigate.
   const token = useRef(0);
-  useEffect(() => {
+  // Layout effect: the token moves on as the change commits, before any late answer can act.
+  useLayoutEffect(() => {
     token.current += 1;
     return () => {
       token.current += 1;
@@ -174,7 +175,7 @@ export function ReachBy({
   async function openLink(href: string) {
     const { captured, live } = start();
     setError('');
-    if (!(await stillOpen(live))) return;
+    if (!(await stillOpen(live)) || !live()) return;
     setDoneFor({ key: captured, kind: 'opened' });
     // Verified: from here a failed launch is retried with a plain link, tapped by the rep.
     window.location.href = href;
