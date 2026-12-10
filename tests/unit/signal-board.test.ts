@@ -15,7 +15,7 @@ import {
   relativeTime,
   whatsappHref,
 } from '@/lib/rep/board';
-import { filterLeads } from '@/app/(app)/people/lead-list';
+import { filterLeads } from '@/lib/rep/people';
 
 const countSession = {
   first_viewed_at: null,

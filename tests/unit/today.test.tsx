@@ -230,6 +230,8 @@ describe('People', () => {
     );
     expect(html).toContain('<h1');
     expect(html).toContain('placeholder="Search people or notes"');
-    expect(html.match(/<article/g)).toHaveLength(2);
+    expect(html).toContain('Person a');
+    expect(html).toContain('Person b');
+    expect(html).not.toContain('<article');
   });
 });

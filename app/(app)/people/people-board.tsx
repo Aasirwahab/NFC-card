@@ -1,9 +1,8 @@
-import Link from 'next/link';
-import { ChevronDown } from 'lucide-react';
 import { buildLead } from '../lead-card';
 import { LeadList } from './lead-list';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
-import { boardDateContext, boardTimestamp, nearestBoardEvent, peopleHref } from '@/lib/rep/board';
+import { boardDateContext, boardTimestamp, relativeTime } from '@/lib/rep/board';
+import { peopleStatus, shortAge, type PeopleChip, type PeopleLead } from '@/lib/rep/people';
 import styles from '../signal.module.css';
 
 export function People({
@@ -23,64 +22,45 @@ export function People({
   phoneOff?: boolean;
   now: Date;
 }) {
-  const eventNames = new Map(events.map(({ id, name }) => [id, name]));
   const dateContext = boardDateContext(now, timezone);
-  const current = nearestBoardEvent(events, dateContext.today);
-  const earlierEvents = events
-    .filter(
-      (event) =>
-        !eventId &&
-        event.name !== 'Unsorted' &&
-        event.event_date &&
-        current?.event_date &&
-        event.event_date < current.event_date,
-    )
-    .sort((a, b) => b.event_date!.localeCompare(a.event_date!));
   const context = {
-    eventNames,
+    eventNames: new Map(events.map(({ id, name }) => [id, name])),
     timezone: dateContext.timezone,
     formatTimestamp: boardTimestamp(dateContext),
     reviewBeforeLive,
     phoneOff,
     now,
   };
-  const leads = [...sessions]
-    .sort((a, b) => Date.parse(b.registered_at) - Date.parse(a.registered_at))
-    .map((session) => buildLead(session, context));
+  const leads: PeopleLead[] = sessions.map((session) => {
+    const lead = buildLead(session, context);
+    return {
+      id: lead.id,
+      eventId: lead.eventId,
+      group: lead.group,
+      name: lead.name,
+      company: lead.company,
+      initials: lead.initials,
+      status: peopleStatus(lead.group, lead.status, !session.cards),
+      age: shortAge(relativeTime(session.registered_at, now)),
+      searchText: lead.searchText,
+      note: session.memorable_info?.trim() || null,
+      problems: session.problems,
+      customProblems: session.custom_problems?.trim() || null,
+      registeredAt: lead.registeredAt,
+    };
+  });
+  const chip: PeopleChip = events.some(({ id }) => id === eventId) ? `event:${eventId}` : 'all';
 
   return (
     <section className={styles.board} aria-label="People">
       <div className={styles.boardHeader}>
         <h1 className={styles.pageTitle}>People</h1>
-        {events.length ? (
-          <details key={eventId ?? 'all'} className={styles.eventPicker}>
-            <summary>
-              <span>{eventNames.get(eventId ?? '') ?? 'All events'}</span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </summary>
-            <ul>
-              <li>
-                <Link href={peopleHref()} aria-current={!eventId ? 'true' : undefined}>
-                  All events
-                </Link>
-              </li>
-              {events.map(({ id, name }) => (
-                <li key={id}>
-                  <Link href={peopleHref(id)} aria-current={id === eventId ? 'true' : undefined}>
-                    {name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
       </div>
       <LeadList
-        key={eventId ?? 'all'}
-        eventId={eventId}
-        earlierEvents={earlierEvents}
-        now={now.getTime()}
+        key={chip}
         leads={leads}
+        events={events.map(({ id, name, event_date }) => ({ id, name, eventDate: event_date }))}
+        chip={chip}
       />
     </section>
   );

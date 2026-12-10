@@ -1,17 +1,20 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { People } from '@/app/(app)/people/people-board';
+import { PeopleView, type PeopleViewState } from '@/app/(app)/people/lead-list';
 import { LeadAttention } from '@/app/(app)/lead-attention';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
-
-const useState = vi.hoisted(() => vi.fn());
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useState,
-}));
+import {
+  chipMatches,
+  eventSections,
+  highlightParts,
+  type PeopleChip,
+  type PeopleLead,
+} from '@/lib/rep/people';
 
 const now = new Date('2026-12-08T12:00:00Z');
-const incomplete: BoardSession = {
+const day = 86_400_000;
+const base: BoardSession = {
   id: 'missing',
   event_id: 'event',
   event_sequence_number: 1,
@@ -37,230 +40,275 @@ const incomplete: BoardSession = {
   has_rep_pitch: false,
   bookings: [],
 };
+const complete = {
+  ...base,
+  cards: { code: 'STRS0001' },
+  problems: ['Delivery'],
+  details_completed_at: now.toISOString(),
+  enrichment_status: 'completed',
+  pitch_approved_revision: 1,
+};
+const event = (id: string, name: string, event_date: string | null) =>
+  ({
+    id,
+    name,
+    event_date,
+    location: null,
+    target_cards: null,
+    next_card_sequence: 1,
+  }) as EventSummary;
+const events = [
+  event('older', 'Port Forum', '2026-12-02'),
+  event('event', 'Fleet Summit', '2026-12-08'),
+  event('undated', 'Side Meet', null),
+];
 
-function boardMarkup(
-  sessions: BoardSession[],
-  eventId?: string,
-  timezone = 'UTC',
-  reviewBeforeLive = true,
-  events: EventSummary[] = [],
-  search = '',
-  openDetails = false,
-  phoneOff = false,
-) {
-  useState.mockImplementation((initial: string | boolean) => [
-    typeof initial === 'string' ? search : openDetails,
-    () => {},
-  ]);
+function people(sessions: BoardSession[], eventId?: string, timezone = 'UTC') {
   return renderToStaticMarkup(
     <People
       sessions={sessions}
       events={events}
       eventId={eventId}
       timezone={timezone}
-      reviewBeforeLive={reviewBeforeLive}
-      phoneOff={phoneOff}
+      reviewBeforeLive={false}
       now={now}
     />,
   );
 }
 
-it('puts explicit requests first by ask time, including requests from earlier events', () => {
-  const complete = {
-    ...incomplete,
-    cards: { code: 'STRS0001' },
-    problems: ['Delivery'],
-    details_completed_at: now.toISOString(),
-  };
-  const html = boardMarkup(
-    [
-      incomplete,
-      { ...complete, id: 'review', enrichment_status: 'completed' },
-      { ...complete, id: 'failed', enrichment_status: 'failed' },
-      {
-        ...complete,
-        id: 'reply',
-        openRequest: { channel: 'call', created_at: '2026-12-08T05:00:00Z' },
-      },
-      {
-        ...complete,
-        id: 'old-ask',
-        event_id: 'older',
-        openRequest: { channel: 'whatsapp', created_at: '2026-12-07T17:30:00Z' },
-      },
-      {
-        ...complete,
-        id: 'email-ask',
-        openRequest: { channel: 'email', created_at: '2026-12-08T08:00:00Z' },
-      },
-      {
-        ...complete,
-        id: 'text-ask',
-        openRequest: { channel: 'text', created_at: '2026-12-08T07:00:00Z' },
-      },
-      {
-        ...complete,
-        id: 'viewed',
-        event_id: 'older',
-        first_viewed_at: '2026-12-08T11:00:00Z',
-        prospect_phone: '+447700900123',
-      },
-      { ...complete, id: 'waiting', enrichment_status: 'completed', pitch_approved_revision: 1 },
-      { ...complete, id: 'booked', bookings: [{ status: 'confirmed' }] },
-      { ...complete, id: 'saved', cards: null, enrichment_status: 'failed' },
-    ],
-    undefined,
-    'UTC',
-    true,
-    [
-      {
-        id: 'event',
-        name: 'STRESS Expo 2',
-        event_date: '2026-12-08',
-        location: null,
-        target_cards: null,
-        next_card_sequence: 10,
-      },
-      {
-        id: 'older',
-        name: 'STRESS Expo 1',
-        event_date: '2026-12-07',
-        location: null,
-        target_cards: null,
-        next_card_sequence: 2,
-      },
-    ],
+function view(leads: PeopleLead[], state: Partial<PeopleViewState> = {}) {
+  return renderToStaticMarkup(
+    <PeopleView
+      leads={leads}
+      events={events.map(({ id, name, event_date }) => ({ id, name, eventDate: event_date }))}
+      state={{ search: '', chip: 'all', open: {}, expanded: {}, ...state }}
+      onChange={() => {}}
+    />,
   );
+}
+
+const lead = (id: string, over: Partial<PeopleLead> = {}): PeopleLead => ({
+  id,
+  eventId: 'event',
+  group: 'waiting',
+  name: `Person ${id}`,
+  company: null,
+  initials: 'P',
+  status: 'Waiting',
+  age: '6d',
+  searchText: `Person ${id}`,
+  note: null,
+  problems: [],
+  customProblems: null,
+  registeredAt: now.getTime(),
+  ...over,
+});
+
+it('renders the header, the search box and a chip per group and per event, newest event first', () => {
+  const html = people([{ ...complete, id: 'a' }]);
+  expect(html).toContain('<h1');
+  expect(html).toContain('placeholder="Search people or notes"');
   expect(html).toMatch(
-    /Reply now · 4.*sessions\/old-ask\/edit.*Message on WhatsApp · <time[^>]*>Yesterday 17:30.*sessions\/reply\/edit.*Asked to call · <time[^>]*>Today 05:00.*sessions\/text-ask\/edit.*Text me.*sessions\/email-ask\/edit.*Email me.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/booked\/edit.*sessions\/waiting\/edit.*Hot.*sessions\/viewed\/edit.*Saved.*sessions\/saved\/edit/,
+    /aria-pressed="true"[^>]*><bdi>All<\/bdi>.*Hot.*Waiting.*Card-free.*Fleet Summit.*Port Forum.*Side Meet/,
   );
-  expect(html).not.toContain('Lead filters');
+  expect(html).not.toContain('Clear search');
 });
 
-it('renders every Reply now request and puts unknown ask times last', () => {
-  const leads: BoardSession[] = Array.from({ length: 7 }, (_, i) => ({
-    ...incomplete,
-    id: `ask-${i}`,
-    cards: { code: 'STRS0001' },
-    openRequest: {
-      channel: 'call',
-      created_at: i === 0 ? 'invalid' : `2026-12-08T0${i}:00:00Z`,
-    },
-  }));
-  const html = boardMarkup(leads);
-  expect(html.match(/<article/g)).toHaveLength(7);
-  expect(html).toMatch(/Reply now · 7.*ask-1.*ask-6.*ask-0.*Asked to call ·.*Unknown time/);
-  expect(html).not.toContain('Show all');
+it('shows a clear button and the match count while searching', () => {
+  const html = view([lead('a', { name: 'Tariq', searchText: 'Tariq customs' })], {
+    search: 'customs',
+  });
+  expect(html).toContain('aria-label="Clear search"');
+  expect(html).toMatch(/1 match<\/h2>.*Name, note, problem/);
+  expect(html).toContain('No other matches. Browse everyone by event.');
+  expect(html).toContain('Everyone, by event');
+  expect(view([lead('a'), lead('b')], { search: 'person' })).toContain('2 matches');
+  expect(view([lead('a')], { search: 'zzz' })).toMatch(/0 matches.*No matches\. Browse everyone/);
 });
 
-it('sorts booked leads ahead of other waiting leads and labels their appointment time', () => {
-  const complete = {
-    ...incomplete,
-    cards: { code: 'STRS0001' },
-    problems: ['Delivery'],
-    enrichment_status: 'completed',
-    pitch_approved_revision: 1,
-  };
-  const html = boardMarkup([
-    { ...complete, id: 'page-live' },
-    {
-      ...complete,
-      id: 'later',
-      bookings: [{ status: 'confirmed', starts_at: '2026-12-09T15:00:00Z' }],
-    },
-    {
-      ...complete,
-      id: 'booked-early',
-      bookings: [{ status: 'rescheduled', starts_at: '2026-12-08T13:30:00Z' }],
-    },
-    {
-      ...complete,
-      id: 'past',
-      bookings: [{ status: 'confirmed', starts_at: '2026-12-07T15:00:00Z' }],
-    },
-    { ...incomplete, id: 'unfinished', cards: complete.cards, bookings: [{ status: 'confirmed' }] },
-  ]);
-  expect(html).toMatch(
-    /Needs you.*unfinished.*Needs conversation.*Waiting on them.*booked-early.*Meeting · Today 13:30.*later.*Meeting · Wed 09.12 · 15:00.*past.*Meeting · Yesterday 15:00.*page-live.*Page live/,
-  );
-});
-
-it('renders only the five newest of 300 rows before expansion', () => {
-  const html = boardMarkup(
-    Array.from({ length: 300 }, (_, i) => ({
-      ...incomplete,
-      id: `lead-${i}`,
-      prospect_name: i === 299 ? 'A'.repeat(120) : null,
-      registered_at: new Date(now.getTime() + i * 1000).toISOString(),
-    })),
-  );
-  expect(html.match(/<article/g)).toHaveLength(5);
-  expect(html).toMatch(/lead-299.*lead-298.*lead-297.*lead-296.*lead-295/);
-  expect(html).toContain('A'.repeat(120));
-  expect(html).toContain('Unnamed lead');
-  expect(html).toContain('Show all (300)');
-  const expanded = boardMarkup(
-    Array.from({ length: 6 }, (_, i) => ({ ...incomplete, id: `item-${i}` })),
-    undefined,
-    'UTC',
-    true,
-    [],
-    '',
-    true,
-  );
-  expect(expanded.match(/<article/g)).toHaveLength(6);
-  expect(expanded).toContain('aria-expanded="true"');
-  expect(expanded).toContain('Show fewer');
-});
-
-it('handles an empty list and a single row without expansion', () => {
-  expect(boardMarkup([])).not.toContain('<article');
-  const html = boardMarkup([incomplete]);
-  expect(html.match(/<article/g)).toHaveLength(1);
-  expect(html).not.toContain('Show all (');
-});
-
-it('archives earlier events with their own counts and searches across event scopes', () => {
-  const events = [
-    { id: 'current', name: 'Current Expo', event_date: '2026-12-08' },
-    { id: 'older', name: 'Earlier Expo', event_date: '2026-12-02' },
-    { id: 'first', name: 'First Expo', event_date: '2026-11-02' },
-  ].map((event) => ({ ...event, location: null, target_cards: null, next_card_sequence: 1 }));
-  const rows = [
-    { ...incomplete, id: 'current', event_id: 'current', prospect_name: 'Current lead' },
-    {
-      ...incomplete,
-      id: 'older',
-      event_id: 'older',
-      prospect_name: 'Earlier lead',
-      prospect_company: 'Northstar',
-    },
-    {
-      ...incomplete,
-      id: 'first',
-      event_id: 'first',
-      prospect_name: 'First lead',
-      prospect_company: 'Northstar',
-      registered_at: '2026-11-02T10:00:00Z',
-    },
+it('searches name, company, private note and problems and marks the matched word', () => {
+  const leads = [
+    lead('name', { name: 'Customs Carl', searchText: 'Customs Carl' }),
+    lead('company', { company: 'Customs Co', searchText: 'Person company Customs Co' }),
+    lead('note', {
+      note: 'Port bottleneck: customs delays at Jebel Ali.',
+      searchText: 'Person note Port bottleneck: customs delays at Jebel Ali.',
+    }),
+    lead('problem', { problems: ['Customs delays'], searchText: 'Person problem Customs delays' }),
+    lead('other', { searchText: 'Person other' }),
   ];
-  const collapsed = boardMarkup(rows, undefined, 'UTC', true, events);
-  expect(collapsed).toMatch(
-    /<details[^>]+><summary[^>]+><bdi>Earlier events<\/bdi><span[^>]+>2<\/span>/,
-  );
-  expect(collapsed).not.toContain('Earlier lead');
+  const html = view(leads, { search: 'CUSTOMS' });
+  expect(html).toContain('4 matches');
+  expect(html.match(/<article/g)).toHaveLength(4);
+  expect(html).toMatch(/<mark[^>]*>Customs<\/mark> Carl/);
+  expect(html).toMatch(/<mark[^>]*>Customs<\/mark> Co/);
+  expect(html).toMatch(/Port bottleneck: <mark[^>]*>customs<\/mark> delays at Jebel Ali\./);
+  expect(html).toMatch(/<li[^>]*><mark[^>]*>Customs<\/mark> delays<\/li>/);
+  expect(html).toContain('Private note: ');
+  expect(html).toContain('Waiting · 6d');
+});
 
-  const expanded = boardMarkup(rows, undefined, 'UTC', true, events, '', true);
-  expect(expanded).toMatch(
-    /Earlier events.*Earlier Expo<\/bdi><span[^>]+>1<\/span>.*Earlier lead.*First Expo<\/bdi><span[^>]+>1<\/span>.*First lead/,
+it('searches typed problems and shows them as a chip when they match', () => {
+  const html = view(
+    [
+      lead('a', {
+        customProblems: 'Late customs paperwork',
+        searchText: 'Person a Late customs paperwork',
+      }),
+    ],
+    { search: 'paperwork' },
   );
+  expect(html).toMatch(/Late customs <mark[^>]*>paperwork<\/mark>/);
+});
 
-  const searched = boardMarkup(rows, 'current', 'UTC', true, events, ' NORTHSTAR ');
-  expect(searched).toMatch(/Search results · 2.*Earlier lead.*First lead/);
-  expect(searched).not.toMatch(/Needs you|Earlier events|Current lead/);
-  expect(boardMarkup(rows, 'current', 'UTC', true, events, 'absent')).toContain(
-    'No leads match your search.',
+it('builds the searchable note, company and problems from the session and keeps the note off the browse list', () => {
+  const page = people([
+    {
+      ...complete,
+      id: 'n',
+      prospect_company: 'Gulf Freight',
+      memorable_info: 'Renewal next month',
+      custom_problems: 'Customs delays',
+    },
+  ]);
+  // Browse mode lists people only: the private note shows in search results.
+  expect(page).not.toContain('Renewal next month');
+  expect(page).toContain('Gulf Freight');
+});
+
+it('highlights case-insensitively, escapes the query and keeps the original casing', () => {
+  expect(highlightParts('Customs delays', 'CUSTOMS')).toEqual([
+    { text: 'Customs', match: true },
+    { text: ' delays', match: false },
+  ]);
+  expect(highlightParts('a (b) c', '(b)')).toEqual([
+    { text: 'a ', match: false },
+    { text: '(b)', match: true },
+    { text: ' c', match: false },
+  ]);
+  expect(highlightParts('plain', '  ')).toEqual([{ text: 'plain', match: false }]);
+  expect(highlightParts('plain', 'x')).toEqual([{ text: 'plain', match: false }]);
+});
+
+it('narrows by chip: Hot, Waiting and Card-free map to the lead groups', () => {
+  const leads = [
+    lead('w', { group: 'waiting' }),
+    lead('h', { group: 'hot' }),
+    lead('s', { group: 'saved' }),
+    lead('r', { group: 'reply-now' }),
+    lead('n', { group: null, eventId: 'other' }),
+  ];
+  const ids = (chip: PeopleChip) =>
+    leads.filter((item) => chipMatches(item, chip)).map(({ id }) => id);
+  expect(ids('all')).toEqual(['w', 'h', 's', 'r', 'n']);
+  expect(ids('hot')).toEqual(['h']);
+  expect(ids('waiting')).toEqual(['w']);
+  expect(ids('saved')).toEqual(['s']);
+  expect(ids('event:other')).toEqual(['n']);
+  const html = view(leads, { chip: 'hot' });
+  expect(html).toContain('Person h');
+  expect(html).not.toContain('Person w');
+  expect(html).toMatch(/aria-pressed="true"[^>]*><bdi>Hot<\/bdi>/);
+  expect(html).toContain('Hot, by event');
+  expect(view(leads, { chip: 'event:undated' })).toContain('Nobody here yet.');
+});
+
+it('combines a chip with the search', () => {
+  const leads = [
+    lead('a', { group: 'hot', searchText: 'Ann customs' }),
+    lead('b', { group: 'waiting', searchText: 'Bob customs' }),
+  ];
+  const html = view(leads, { chip: 'hot', search: 'customs' });
+  expect(html).toContain('1 match');
+  expect(html.match(/<article/g)).toHaveLength(1);
+});
+
+it('preselects the event chip from ?event= and ignores an unknown event', () => {
+  const sessions = [
+    { ...complete, id: 'a', event_id: 'event' },
+    { ...complete, id: 'b', event_id: 'older', prospect_name: 'Older Person' },
+  ];
+  const picked = people(sessions, 'older');
+  expect(picked).toMatch(/aria-pressed="true"[^>]*><bdi>Port Forum<\/bdi>/);
+  expect(picked).not.toMatch(/aria-pressed="true"[^>]*><bdi>All<\/bdi>/);
+  expect(picked).toContain('Older Person');
+  expect(picked).not.toContain('Missing Details');
+  expect(people(sessions, '00000000-0000-4000-8000-000000000000')).toMatch(
+    /aria-pressed="true"[^>]*><bdi>All<\/bdi>/,
   );
+});
+
+it('orders event sections newest first, dated before undated, with No event last', () => {
+  const leads = [
+    lead('1', { eventId: 'older' }),
+    lead('2', { eventId: 'event' }),
+    lead('3', { eventId: 'undated' }),
+    lead('4', { eventId: 'gone' }),
+  ];
+  const sections = eventSections(
+    leads,
+    events.map(({ id, name, event_date }) => ({ id, name, eventDate: event_date })),
+  );
+  expect(sections.map(({ name }) => name)).toEqual([
+    'Fleet Summit',
+    'Port Forum',
+    'Side Meet',
+    'No event',
+  ]);
+  expect(sections[0]?.date).toBe('08.12');
+  expect(sections[1]?.date).toBe('02.12');
+  expect(sections[2]?.date).toBeNull();
+  const html = view(leads);
+  expect(html).toMatch(/Fleet Summit<\/bdi> 08\.12.*Port Forum<\/bdi> 02\.12.*Side Meet.*No event/);
+  expect(eventSections([lead('x', { eventId: 'older' })], []).map(({ name }) => name)).toEqual([
+    'No event',
+  ]);
+});
+
+it('opens the newest section, shows two rows then Show N more, and collapses the rest', () => {
+  const leads = [
+    ...Array.from({ length: 8 }, (_, i) =>
+      lead(`s${i}`, { registeredAt: now.getTime() - i * day, group: null, status: 'Met' }),
+    ),
+    lead('old', { eventId: 'older', name: 'Old Person' }),
+  ];
+  const html = view(leads);
+  expect(html).toMatch(/aria-expanded="true".*Fleet Summit<\/bdi> 08\.12<\/span><span[^>]*>8</);
+  expect(html).toContain('Person s0');
+  expect(html).toContain('Person s1');
+  expect(html).not.toContain('Person s2');
+  expect(html).toContain('Show 6 more');
+  expect(html).toMatch(/aria-expanded="false".*Port Forum/);
+  expect(html).not.toContain('Old Person');
+  const more = view(leads, { expanded: { event: true } });
+  expect(more).toContain('Person s7');
+  expect(more).toContain('Show fewer');
+  const opened = view(leads, { open: { older: true, event: false } });
+  expect(opened).toContain('Old Person');
+  expect(opened).not.toContain('Person s0');
+});
+
+it('shows each lead state as a status word instead of Reply now or Needs you groups', () => {
+  const html = people([
+    { ...complete, id: 'ask', openRequest: { channel: 'call', created_at: now.toISOString() } },
+    { ...base, id: 'needs', cards: { code: 'STRS0002' } },
+    { ...complete, id: 'viewed', first_viewed_at: now.toISOString() },
+    { ...complete, id: 'free', cards: null },
+  ] as BoardSession[]);
+  expect(html).toContain('>Reply now<');
+  expect(html).toContain('>Needs you<');
+  expect(html).toContain('>Hot<');
+  expect(html).toContain('>Card-free<');
+  expect(html).not.toMatch(/Reply now · \d|Needs you · \d|Waiting on them|Preparing pages/);
+  expect(html).not.toContain('Earlier events');
+});
+
+it('lists people whose event is missing under No event, and handles an empty list', () => {
+  const html = people([{ ...complete, id: 'p', event_id: 'nowhere' }]);
+  expect(html).toContain('No event');
+  expect(people([])).toContain('No people yet.');
+  expect(people([])).not.toContain('<article');
+  expect(people([])).not.toContain('Hot');
 });
 
 it('clamps negative attention counts before displaying the badge and breakdown', () => {
@@ -274,82 +322,5 @@ it('clamps negative attention counts before displaying the badge and breakdown',
 });
 
 it('falls back to UTC for dates and hours when the stored timezone is invalid', () => {
-  expect(boardMarkup([incomplete], undefined, 'Invalid/Zone')).toBe(boardMarkup([incomplete]));
-});
-
-it('renders Call first and uses the same validated rep or submitted phone for WhatsApp', () => {
-  const html = boardMarkup([
-    {
-      ...incomplete,
-      prospect_name: 'Rep Phone',
-      prospect_phone: '+44\u00a020 7946 0958',
-      prospect_submitted_phone: '+1 202 555 0100',
-    },
-    {
-      ...incomplete,
-      id: 'submitted',
-      prospect_name: 'Submitted Phone',
-      prospect_phone: 'invalid',
-      prospect_submitted_phone: '+1 202 555 0147',
-    },
-    {
-      ...incomplete,
-      id: 'invalid',
-      prospect_phone: 'ext 12',
-      prospect_submitted_phone: '123456',
-    },
-  ]);
-  expect(html).toMatch(
-    /href="tel:\+442079460958" aria-label="Call Rep Phone".*href="https:\/\/wa.me\/442079460958" aria-label="WhatsApp Rep Phone"/,
-  );
-  expect(html).toMatch(
-    /href="tel:\+12025550147" aria-label="Call Submitted Phone".*href="https:\/\/wa.me\/12025550147" aria-label="WhatsApp Submitted Phone"/,
-  );
-  expect(html).not.toContain('aria-label="Call Missing Details"');
-  expect(html).not.toContain('aria-label="WhatsApp Missing Details"');
-});
-
-it('searches conversation, private note, chosen problems and event across the board', () => {
-  const lead = {
-    ...incomplete,
-    prospect_name: null,
-    problems: ['Container demurrage'],
-    custom_problems: 'Customs delays',
-    memorable_info: 'Renewal next month',
-  };
-  const events = [
-    {
-      id: 'event',
-      name: 'Shipping Expo',
-      location: null,
-      event_date: null,
-      target_cards: null,
-      next_card_sequence: 2,
-    },
-  ];
-  for (const query of ['customs DELAYS', 'renewal', 'demurrage', 'shipping expo']) {
-    expect(boardMarkup([lead], undefined, 'UTC', true, events, query)).toContain(
-      'Container demurrage',
-    );
-  }
-});
-
-it('shows an asked-to-call badge, the best time when given, and the Phone-off line', () => {
-  const ask = (best_time: 'today' | null) =>
-    ({
-      ...incomplete,
-      id: 'diego',
-      prospect_name: 'Diego Alvarez',
-      cards: { code: 'STRS0001' },
-      openRequest: { channel: 'call', created_at: '2026-12-08T05:00:00Z', best_time },
-    }) as BoardSession;
-  const withTime = boardMarkup([ask('today')], undefined, 'UTC', true, [], '', false, true);
-  expect(withTime).toMatch(/Asked to call · <time[^>]*>Today 05:00.*Best time: Today/);
-  expect(withTime).toContain(
-    'Phone is off in your channels. Diego asked for a call, so it stays here.',
-  );
-  const bare = boardMarkup([ask(null)]);
-  expect(bare).toContain('Asked to call');
-  expect(bare).not.toContain('Best time');
-  expect(bare).not.toContain('Phone is off');
+  expect(people([base], undefined, 'Invalid/Zone')).toBe(people([base]));
 });
