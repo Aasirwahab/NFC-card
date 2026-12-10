@@ -38,7 +38,7 @@ export function leadAttentionCounts(states: LeadState[]) {
       case 'Review note':
         counts.review++;
         break;
-      case 'Needs details':
+      case 'Needs conversation':
         counts.missing++;
         break;
       case 'Safe note':

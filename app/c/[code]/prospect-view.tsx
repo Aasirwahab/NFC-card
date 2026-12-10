@@ -68,7 +68,8 @@ export function ProspectView({
     prospectName: session.prospect_name,
     prospectCompany: session.prospect_company,
     problems: session.problems,
-    customProblems: null, // the template is public: only the rep's chosen topics, never typed text
+    customProblems: null,
+    hasTypedConversation: Boolean(session.custom_problems?.trim()),
     repName: firstName(rep.fullName),
     businessName: business?.companyName ?? null,
     services: business?.services ?? [],
@@ -87,6 +88,7 @@ export function ProspectView({
   const publicEvent = publicEventName(eventName);
   const prospectFirst = greetingName(session.prospect_name);
   const topics = session.problems.filter((problem) => problem.trim());
+  const company = session.prospect_company?.trim();
   const customTopic = session.custom_problems?.trim();
   // Only the rep's chosen topics are shown: free text they typed may be rough
   // or private, so it informs the pitch but never appears verbatim here.
@@ -172,12 +174,9 @@ export function ProspectView({
         <div className={styles.arrive}>
           {/* The rep's own one-line promise, from their business profile. Nothing is made up. */}
           {tagline ? <p className={styles.outcomeLine}>{tagline}</p> : null}
-          {session.prospect_company || topics.length > 1 ? (
+          {company || topics.length > 1 ? (
             <p className={styles.companyLine}>
-              {[
-                session.prospect_company,
-                topics.length > 1 ? `Also: ${topics.slice(1).join(', ')}` : null,
-              ]
+              {[company, topics.length > 1 ? `Also: ${topics.slice(1).join(', ')}` : null]
                 .filter(Boolean)
                 .join(' · ')}
             </p>

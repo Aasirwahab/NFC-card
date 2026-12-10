@@ -1,14 +1,7 @@
 import type { BoardSession } from '@/lib/db/rep';
+import { hasConversation } from '@/lib/domain/pitch';
 import { heldForReview } from '@/lib/domain/render-state';
 import { phoneHref } from '@/lib/landing/contact-links';
-
-export const boardFilters = [
-  { key: 'follow-up', index: '02', label: 'Follow up' },
-  { key: 'viewed', index: '03', label: 'Viewed' },
-  { key: 'booked', index: '04', label: 'Booked' },
-] as const;
-
-export type BoardFilter = (typeof boardFilters)[number]['key'] | 'all' | 'to-fix';
 
 export type LeadState = {
   viewed: boolean;
@@ -23,7 +16,8 @@ export type LeadState = {
 export type LeadStateSession = Pick<
   BoardSession,
   | 'first_viewed_at'
-  | 'details_completed_at'
+  | 'problems'
+  | 'custom_problems'
   | 'enrichment_status'
   | 'has_rep_pitch'
   | 'details_revision'
@@ -37,7 +31,7 @@ export function boardLeadState(session: LeadStateSession, reviewBeforeLive: bool
     booked: session.bookings.some(
       ({ status }) => status === 'confirmed' || status === 'rescheduled',
     ),
-    complete: Boolean(session.details_completed_at),
+    complete: hasConversation(session),
     enrichment: session.enrichment_status,
     held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
     edited: session.has_rep_pitch,
@@ -45,10 +39,8 @@ export function boardLeadState(session: LeadStateSession, reviewBeforeLive: bool
   };
 }
 
-export function boardHref(eventId?: string, filter?: BoardFilter): string {
-  const query = new URLSearchParams();
-  query.set('event', eventId ?? 'all');
-  if (filter && filter !== 'all') query.set('filter', filter);
+export function boardHref(eventId?: string): string {
+  const query = new URLSearchParams({ event: eventId ?? 'all' });
   return `/dashboard?${query}`;
 }
 
@@ -82,28 +74,32 @@ export function needsAttention(lead: LeadState): boolean {
   );
 }
 
-export function boardMatches(filter: BoardFilter, lead: LeadState): boolean {
-  switch (filter) {
-    case 'follow-up':
-      return lead.viewed && !lead.booked;
-    case 'viewed':
-      return lead.viewed;
-    case 'booked':
-      return lead.booked;
-    case 'to-fix':
-      return needsAttention(lead);
-    case 'all':
-      return true;
-  }
+export const leadGroups = [
+  { key: 'needs-you', label: 'Needs you' },
+  { key: 'waiting', label: 'Waiting on them' },
+  { key: 'hot', label: 'Hot' },
+] as const;
+
+export type LeadGroup = (typeof leadGroups)[number]['key'];
+
+export function leadGroup(lead: LeadState, hasReply: boolean): LeadGroup | null {
+  if (hasReply || needsAttention(lead)) return 'needs-you';
+  if (lead.viewed || lead.booked) return 'hot';
+  if (
+    !lead.held &&
+    (lead.edited || lead.enrichment === 'completed' || lead.enrichment === 'failed')
+  )
+    return 'waiting';
+  return null;
 }
 
 export function leadStatus(lead: LeadState): string {
-  if (!lead.complete) return 'Needs details';
+  if (!lead.complete) return 'Needs conversation';
   if (lead.booked) return 'Booked';
   if (lead.held && needsAttention(lead)) return 'Review note';
   if (!lead.edited && lead.enrichment === 'failed') return 'Safe note';
   if (lead.viewed) return 'Viewed';
-  if (lead.edited || lead.enrichment === 'completed') return 'Page live';
+  if (!lead.held && (lead.edited || lead.enrichment === 'completed')) return 'Page live';
   if (lead.enrichment === 'processing' || lead.enrichment === 'queued') return 'Writing note';
   return 'Met';
 }
@@ -135,6 +131,22 @@ export function activeBoardEvent<T extends { name: string; event_date: string | 
       if (!event.event_date || event.name === 'Unsorted') return [];
       const offset = (Date.parse(event.event_date) - start) / 86_400_000;
       return offset >= -2 && offset <= 1 ? [{ event, offset }] : [];
+    })
+    .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
+}
+
+/** Outside the registration window, use the closest dated event for the archive cutoff. */
+export function nearestBoardEvent<T extends { name: string; event_date: string | null }>(
+  events: T[],
+  today: string,
+): T | undefined {
+  const active = activeBoardEvent(events, today);
+  if (active) return active;
+  const date = Date.parse(today);
+  return events
+    .flatMap((event) => {
+      const offset = Date.parse(event.event_date ?? '') - date;
+      return event.name !== 'Unsorted' && Number.isFinite(offset) ? [{ event, offset }] : [];
     })
     .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
 }

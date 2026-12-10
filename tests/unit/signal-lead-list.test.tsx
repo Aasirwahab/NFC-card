@@ -1,63 +1,14 @@
-import { Children, isValidElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { Board } from '@/app/(app)/dashboard/board';
 import { LeadAttention } from '@/app/(app)/lead-attention';
-import { LeadList } from '@/app/(app)/dashboard/lead-list';
-import type { BoardSession } from '@/lib/db/rep';
+import type { BoardSession, EventSummary } from '@/lib/db/rep';
 
 const useState = vi.hoisted(() => vi.fn());
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useState,
 }));
-
-it('keeps search visible without leads and resets search when the board key changes', () => {
-  let search: string | undefined;
-  let previousKey: React.Key | null = null;
-  useState.mockImplementation((initial: string) => [
-    (search ??= initial),
-    (next: string) => {
-      search = next;
-    },
-  ]);
-  const leads = [{ id: 'maya', searchText: 'Maya Lane', card: <p>Maya Lane</p> }];
-
-  function render(filter: string, rows: typeof leads) {
-    const board = Board({
-      sessions: [],
-      events: [],
-      filter,
-      timezone: 'UTC',
-      reviewBeforeLive: false,
-      now: new Date('2026-12-08T12:00:00Z'),
-    });
-    const list = Children.toArray(board.props.children).find(
-      (child) => isValidElement(child) && child.type === LeadList,
-    );
-    if (!isValidElement<ComponentProps<typeof LeadList>>(list)) throw new Error('Missing LeadList');
-    // Apply React's keyed remount behavior to the mocked state slot.
-    if (list.key !== previousKey) search = undefined;
-    previousKey = list.key;
-    const tree = LeadList({ ...list.props, leads: rows });
-    const input = Children.toArray(tree.props.children).find(
-      (child) => isValidElement(child) && child.type === 'input',
-    );
-    return { html: renderToStaticMarkup(tree), input };
-  }
-
-  const { input } = render('all', leads);
-  if (!isValidElement<ComponentProps<'input'>>(input)) throw new Error('Missing search input');
-  input.props.onChange?.({ target: { value: 'missing' } } as React.ChangeEvent<HTMLInputElement>);
-
-  const empty = render('all', []).html;
-  expect(empty).toMatch(/<input[^>]+type="search"[^>]+value="missing"/);
-  expect(empty).toContain('No leads match your search.');
-
-  const reset = render('to-fix', leads).html;
-  expect(reset).toMatch(/<input[^>]+type="search"[^>]+value=""/);
-  expect(reset).toContain('Maya Lane');
-});
 
 const now = new Date('2026-12-08T12:00:00Z');
 const incomplete: BoardSession = {
@@ -78,6 +29,8 @@ const incomplete: BoardSession = {
   prospect_submitted_phone: null,
   cards: null,
   problems: [],
+  custom_problems: null,
+  has_open_reply: false,
   details_revision: 1,
   pitch_approved_revision: null,
   has_rep_pitch: false,
@@ -86,16 +39,22 @@ const incomplete: BoardSession = {
 
 function boardMarkup(
   sessions: BoardSession[],
-  filter?: string,
+  eventId?: string,
   timezone = 'UTC',
   reviewBeforeLive = true,
+  events: EventSummary[] = [],
+  search = '',
+  openDetails = false,
 ) {
-  useState.mockImplementation((initial: string) => [initial, () => {}]);
+  useState.mockImplementation((initial: string | boolean) => [
+    typeof initial === 'string' ? search : openDetails,
+    () => {},
+  ]);
   return renderToStaticMarkup(
     <Board
       sessions={sessions}
-      events={[]}
-      filter={filter}
+      events={events}
+      eventId={eventId}
       timezone={timezone}
       reviewBeforeLive={reviewBeforeLive}
       now={now}
@@ -103,44 +62,108 @@ function boardMarkup(
   );
 }
 
-it('links to the attention filter with the breakdown below the leads heading', () => {
-  const review: BoardSession = {
+it('groups missing conversations, failures, review notes and new replies ahead of opened leads', () => {
+  const complete = {
     ...incomplete,
-    id: 'review',
+    problems: ['Delivery'],
     details_completed_at: now.toISOString(),
-    enrichment_status: 'completed',
   };
-  const html = boardMarkup([incomplete, review]);
+  const html = boardMarkup([
+    incomplete,
+    { ...complete, id: 'review', enrichment_status: 'completed' },
+    { ...complete, id: 'failed', enrichment_status: 'failed' },
+    { ...complete, id: 'reply', has_open_reply: true, first_viewed_at: now.toISOString() },
+    { ...complete, id: 'waiting', enrichment_status: 'completed', pitch_approved_revision: 1 },
+    {
+      ...complete,
+      id: 'hot',
+      enrichment_status: 'completed',
+      pitch_approved_revision: 1,
+      bookings: [{ status: 'confirmed' }],
+    },
+  ]);
   expect(html).toMatch(
-    /All leads · 2<\/h2>.*href="\/dashboard\?event=all&amp;filter=to-fix".*2 to fix<\/span>.*1 review note, 1 missing detail/,
+    /Needs you.*sessions\/missing\/edit.*sessions\/review\/preview.*sessions\/failed\/preview.*sessions\/reply\/edit.*Waiting on them.*sessions\/waiting\/edit.*Hot.*sessions\/hot\/edit/,
   );
-  expect(boardMarkup([incomplete], 'to-fix')).toMatch(
-    /aria-current="true"[^>]*href="\/dashboard\?event=all"[^>]*>.*1 to fix<\/span>.*1 missing detail/,
-  );
-  expect(boardMarkup([])).not.toContain(' to fix</span>');
+  expect(html).not.toContain('Lead filters');
 });
 
-it('uses the Safe note and Booked statuses in the breakdown when auto-publishing', () => {
-  const failed: BoardSession = {
-    ...incomplete,
-    id: 'safe',
-    details_completed_at: now.toISOString(),
-    enrichment_status: 'failed',
-  };
+it('renders only the five newest of 300 rows before expansion', () => {
   const html = boardMarkup(
-    [
-      failed,
-      { ...failed, id: 'booked', bookings: [{ status: 'confirmed' }] },
-      { ...failed, id: 'live', enrichment_status: 'completed' },
-    ],
+    Array.from({ length: 300 }, (_, i) => ({
+      ...incomplete,
+      id: `lead-${i}`,
+      prospect_name: i === 299 ? 'A'.repeat(120) : null,
+      registered_at: new Date(now.getTime() + i * 1000).toISOString(),
+    })),
+  );
+  expect(html.match(/<article/g)).toHaveLength(5);
+  expect(html).toMatch(/lead-299.*lead-298.*lead-297.*lead-296.*lead-295/);
+  expect(html).toContain('A'.repeat(120));
+  expect(html).toContain('Card 1');
+  expect(html).toContain('Show all (300)');
+  const expanded = boardMarkup(
+    Array.from({ length: 6 }, (_, i) => ({ ...incomplete, id: `item-${i}` })),
     undefined,
     'UTC',
-    false,
+    true,
+    [],
+    '',
+    true,
   );
-  expect(html).toContain('2 to fix</span>');
-  expect(html).toContain('1 safe note, 1 booked lead');
-  expect(html).toContain('data-status="Safe note"');
-  expect(html).not.toContain('review note');
+  expect(expanded.match(/<article/g)).toHaveLength(6);
+  expect(expanded).toContain('aria-expanded="true"');
+  expect(expanded).toContain('Show fewer');
+});
+
+it('handles an empty list and a single row without expansion', () => {
+  expect(boardMarkup([])).not.toContain('<article');
+  const html = boardMarkup([incomplete]);
+  expect(html.match(/<article/g)).toHaveLength(1);
+  expect(html).not.toContain('Show all (');
+});
+
+it('archives earlier events with their own counts and searches across event scopes', () => {
+  const events = [
+    { id: 'current', name: 'Current Expo', event_date: '2026-12-08' },
+    { id: 'older', name: 'Earlier Expo', event_date: '2026-12-02' },
+    { id: 'first', name: 'First Expo', event_date: '2026-11-02' },
+  ].map((event) => ({ ...event, location: null, target_cards: null, next_card_sequence: 1 }));
+  const rows = [
+    { ...incomplete, id: 'current', event_id: 'current', prospect_name: 'Current lead' },
+    {
+      ...incomplete,
+      id: 'older',
+      event_id: 'older',
+      prospect_name: 'Earlier lead',
+      prospect_company: 'Northstar',
+    },
+    {
+      ...incomplete,
+      id: 'first',
+      event_id: 'first',
+      prospect_name: 'First lead',
+      prospect_company: 'Northstar',
+      registered_at: '2026-11-02T10:00:00Z',
+    },
+  ];
+  const collapsed = boardMarkup(rows, undefined, 'UTC', true, events);
+  expect(collapsed).toMatch(
+    /<details[^>]+><summary[^>]+><bdi>Earlier events<\/bdi><span[^>]+>2<\/span>/,
+  );
+  expect(collapsed).not.toContain('Earlier lead');
+
+  const expanded = boardMarkup(rows, undefined, 'UTC', true, events, '', true);
+  expect(expanded).toMatch(
+    /Earlier events.*Earlier Expo<\/bdi><span[^>]+>1<\/span>.*Earlier lead.*First Expo<\/bdi><span[^>]+>1<\/span>.*First lead/,
+  );
+
+  const searched = boardMarkup(rows, 'current', 'UTC', true, events, ' NORTHSTAR ');
+  expect(searched).toMatch(/Search results · 2.*Earlier lead.*First lead/);
+  expect(searched).not.toMatch(/Needs you|Earlier events|Current lead/);
+  expect(boardMarkup(rows, 'current', 'UTC', true, events, 'absent')).toContain(
+    'No leads match your search.',
+  );
 });
 
 it('clamps negative attention counts before displaying the badge and breakdown', () => {
@@ -148,7 +171,7 @@ it('clamps negative attention counts before displaying the badge and breakdown',
     <LeadAttention counts={{ review: -1, missing: 2, safe: -3, booked: 0 }} />,
   );
   expect(html).toContain('2 to fix</span>');
-  expect(html).toContain('2 missing details');
+  expect(html).toContain('2 missing conversations');
   expect(html).not.toContain('review note');
   expect(html).not.toContain('safe note');
 });

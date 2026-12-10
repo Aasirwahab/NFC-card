@@ -55,7 +55,7 @@ const business = {
 const session = {
   id: '11111111-1111-4111-8111-111111111111',
   user_id: '22222222-2222-4222-8222-222222222222',
-  event_id: null,
+  event_id: 'event-1',
   details_completed_at: '2026-12-01T10:00:00Z',
   prospect_name: 'Tom Hargreaves',
   prospect_company: 'Hargreaves Build',
@@ -68,6 +68,8 @@ const session = {
   pitch_approved_revision: null,
   first_viewed_at: null,
   chat_response_count: 0,
+  registered_at: '2026-12-01T09:00:00Z',
+  followup_outcome: null,
 };
 const prospect = (over: Partial<Prospect> = {}, repOver: Partial<Owner['rep']> = {}): Prospect =>
   ({
@@ -356,4 +358,25 @@ describe('a written-but-unverified card', () => {
     expect(page).not.toContain('/api/chat');
     expect(page).not.toContain('linkedin-opened');
   });
+});
+
+it('shows a natural, private fallback when the conversation is the only lead detail', () => {
+  const html = renderToStaticMarkup(
+    createElement(ProspectView, {
+      resolved: prospect({
+        eventName: null,
+        session: {
+          ...session,
+          prospect_name: null,
+          prospect_company: '  ',
+          problems: [],
+          custom_problems: 'Exact free-text phrase to keep off the page',
+        },
+        view: { state: 'failed' },
+      }),
+    }),
+  );
+  expect(html).toContain('Nice to meet you');
+  expect(html).toContain('pick up our conversation');
+  expect(html).not.toMatch(/Hi ,|undefined|Exact free-text phrase|companyLine/);
 });

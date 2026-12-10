@@ -18,6 +18,7 @@ import { qualityGate, type GateFailure } from './gate';
 import { htmlToText } from './html';
 import { PITCH_PROMPT_VERSION, pitchPrompt, researchPrompt } from './prompts';
 import { EMPTY_RESEARCH, researchOutputSchema, verifyFacts, type Research } from './research';
+import { hasConversation } from '@/lib/domain/pitch';
 import { snapshotSchema, type Snapshot } from './snapshot';
 
 /**
@@ -317,6 +318,10 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
       payload.details_revision !== snapshot.session.details_revision
     ) {
       throw new RestartJobError('the session was edited before its snapshot was read');
+    }
+
+    if (!hasConversation(snapshot.session)) {
+      throw new PermanentJobError('session has no conversation');
     }
 
     const resolved = await step('resolve', STEP_MS.resolve, () => resolveDomain(snapshot, deps));

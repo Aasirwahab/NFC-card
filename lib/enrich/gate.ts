@@ -98,6 +98,8 @@ const TELLS: readonly [RegExp, string][] = [
     'placeholder text',
   ],
   [/\b(?:TBD|TODO|XXX)\b/, 'placeholder text'],
+  // A plain "Hi," is a valid greeting. A blank name slot or literal null is not.
+  [/\b(?:hi|hello|dear)[ \t]+(?:(?:null|undefined)\b|[,!])/i, 'unfilled greeting'],
   // Salesy or presumptuous phrasing (pitch-v2). A closer who reads it should not
   // cringe: nothing that assumes the reader's situation or shouts about the seller.
   [

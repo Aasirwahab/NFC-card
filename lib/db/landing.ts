@@ -9,7 +9,7 @@ import {
   type ProspectView,
 } from '@/lib/domain/render-state';
 import type { ContactCard } from '@/lib/domain/vcard';
-import { publicEventName, templatePitch } from '@/lib/domain/pitch';
+import { hasConversation, publicEventName, templatePitch } from '@/lib/domain/pitch';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 import { mayOpenCard } from '@/lib/cards/screen-access';
 import { parseBookingUrl } from '@/lib/booking/link';
@@ -339,7 +339,7 @@ async function lookupCode(code: string, repId: string | null): Promise<Resolved>
   // Operating model v2 (2026-09-29): a live session with no details yet is the
   // same page. There is no research to show, so the prospect gets the portfolio,
   // and the tap still counts (`sessionId`).
-  if (!session || !session.details_completed_at) {
+  if (!session || !session.details_completed_at || !hasConversation(session)) {
     const face = await repFace(card.user_id);
     return face
       ? {
@@ -422,7 +422,7 @@ async function readGate(code: string): Promise<PageGate> {
   if (session?.erasure_requested_at || !(await mayOpenCard(card, code, session)))
     return { kind: 'missing' };
   if (!session) return { kind: 'no_session' };
-  if (!session.details_completed_at)
+  if (!session.details_completed_at || !hasConversation(session))
     return { kind: 'no_details', session, screenQr: Boolean(card.screen_issued_at) };
 
   const profile = readOne(
@@ -737,7 +737,8 @@ export function shownPitch(resolved: ProspectResolved): string {
     prospectName: session.prospect_name,
     prospectCompany: session.prospect_company,
     problems: session.problems,
-    customProblems: null, // the template is public: only the rep's chosen topics, never typed text
+    customProblems: null,
+    hasTypedConversation: Boolean(session.custom_problems?.trim()),
     repName: repFirstName,
     businessName: business?.companyName ?? null,
     services: business?.services ?? [],

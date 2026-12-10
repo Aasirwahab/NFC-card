@@ -7,15 +7,13 @@ import styles from './signal.module.css';
 export function LeadAttention({
   eventId,
   counts,
-  selected = false,
 }: {
   eventId?: string;
   counts: ReturnType<typeof leadAttentionCounts>;
-  selected?: boolean;
 }) {
   const reasons = [
     [Math.max(0, counts.review), 'review note'],
-    [Math.max(0, counts.missing), 'missing detail'],
+    [Math.max(0, counts.missing), 'missing conversation'],
     [Math.max(0, counts.safe), 'safe note'],
     [Math.max(0, counts.booked), 'booked lead'],
   ] as const;
@@ -29,8 +27,7 @@ export function LeadAttention({
   return (
     <Link
       className={`${styles.toFix} ${styles.attention}`}
-      href={boardHref(eventId, selected ? 'all' : 'to-fix')}
-      aria-current={selected ? 'true' : undefined}
+      href={`${boardHref(eventId)}#needs-you`}
     >
       <span className={styles.checkBadge}>{total} to fix</span>
       <span className={styles.attentionReasons}>{breakdown}</span>

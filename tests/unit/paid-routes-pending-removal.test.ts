@@ -50,7 +50,11 @@ const post = (body: unknown) =>
     body: JSON.stringify(body),
   });
 const params = { params: Promise.resolve({ id: ID }) };
-const live = { id: ID, details_completed_at: '2026-12-08T10:00:00Z' };
+const live = {
+  id: ID,
+  details_completed_at: '2026-12-08T10:00:00Z',
+  problems: ['Delivery delays'],
+};
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -85,7 +89,7 @@ it('PATCH reuses a live job only for a session not pending removal', async () =>
     new Request('http://localhost/x', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prospect_name: 'Ana' }),
+      body: JSON.stringify({ prospect_name: 'Ana', problems: ['Delivery delays'] }),
     }),
     params,
   );

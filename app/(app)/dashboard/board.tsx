@@ -1,23 +1,23 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { Check, ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
+import { ChevronDown, Mail, MessageCircle, Phone } from 'lucide-react';
 import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 import { LeadList } from './lead-list';
 import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
-  boardFilters,
   boardDateContext,
   boardHref,
   boardLeadState,
-  boardMatches,
+  leadGroup,
   leadStatus,
+  nearestBoardEvent,
+  needsAttention,
   relativeTime,
   whatsappHref,
   type LeadState,
 } from '@/lib/rep/board';
-import { eventPhase, leadAttentionCounts } from '@/lib/rep/events';
-import { LeadAttention } from '../lead-attention';
+import { eventPhase } from '@/lib/rep/events';
 import styles from '../signal.module.css';
 
 const graphemes = new Intl.Segmenter();
@@ -26,7 +26,6 @@ export function Board({
   sessions,
   events,
   eventId,
-  filter,
   timezone,
   reviewBeforeLive,
   now,
@@ -34,13 +33,10 @@ export function Board({
   sessions: BoardSession[];
   events: EventSummary[];
   eventId?: string;
-  filter?: string | string[];
   timezone: string;
   reviewBeforeLive: boolean;
   now: Date;
 }) {
-  const selected =
-    boardFilters.find(({ key }) => key === filter)?.key ?? (filter === 'to-fix' ? 'to-fix' : 'all');
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
   const dateContext = boardDateContext(now, timezone);
   const day = new Intl.DateTimeFormat('en-GB', {
@@ -54,26 +50,36 @@ export function Board({
   });
   const today = day.format(now);
   const currentHour = Number(hour.format(now));
-  const eventDate = events.find(({ id }) => id === eventId)?.event_date;
+  const current = nearestBoardEvent(events, dateContext.today);
+  const eventDate = eventId
+    ? events.find(({ id }) => id === eventId)?.event_date
+    : current?.event_date;
+  const earlierEvents = events
+    .filter(
+      (event) =>
+        !eventId &&
+        event.name !== 'Unsorted' &&
+        event.event_date &&
+        current?.event_date &&
+        event.event_date < current.event_date,
+    )
+    .sort((a, b) => b.event_date!.localeCompare(a.event_date!));
   const eventLive = eventPhase(eventDate ?? null, dateContext.today) === 'Live';
   const hourly = Array<number>(24).fill(0);
   let metToday = 0;
 
-  const leads = sessions.map((session) => {
+  const leads = [...sessions].sort(
+    (a, b) => Date.parse(b.registered_at) - Date.parse(a.registered_at),
+  );
+  for (const session of leads) {
+    if (eventId && session.event_id !== eventId) continue;
     const registered = new Date(session.registered_at);
     if (Number.isFinite(registered.getTime()) && day.format(registered) === today) {
       metToday++;
       const slot = Number(hour.format(registered));
       hourly[slot] = (hourly[slot] ?? 0) + 1;
     }
-    const state = boardLeadState(session, reviewBeforeLive);
-    return { session, state };
-  });
-  const visible = leads.filter(({ state }) => boardMatches(selected, state));
-  const attention = leadAttentionCounts(leads.map(({ state }) => state));
-  const showing =
-    boardFilters.find(({ key }) => key === selected)?.label ??
-    (selected === 'to-fix' ? 'To fix' : 'All leads');
+  }
 
   return (
     <section className={styles.board} aria-label="Board">
@@ -87,19 +93,13 @@ export function Board({
             </summary>
             <ul>
               <li>
-                <Link
-                  href={boardHref(undefined, selected)}
-                  aria-current={!eventId ? 'true' : undefined}
-                >
+                <Link href={boardHref()} aria-current={!eventId ? 'true' : undefined}>
                   All events
                 </Link>
               </li>
               {events.map(({ id, name }) => (
                 <li key={id}>
-                  <Link
-                    href={boardHref(id, selected)}
-                    aria-current={id === eventId ? 'true' : undefined}
-                  >
+                  <Link href={boardHref(id)} aria-current={id === eventId ? 'true' : undefined}>
                     {name}
                   </Link>
                 </li>
@@ -130,45 +130,19 @@ export function Board({
         <HourlyDots hourly={hourly} currentHour={currentHour} />
       </section>
 
-      <nav className={styles.filters} aria-label="Lead filters">
-        {boardFilters.map(({ key, index, label }) => {
-          const count = leads.filter(({ state }) => boardMatches(key, state)).length;
-          return (
-            <Link
-              key={key}
-              href={boardHref(eventId, selected === key ? 'all' : key)}
-              aria-current={selected === key ? 'true' : undefined}
-              className={styles.tile}
-            >
-              <span className={styles.label}>
-                {index} {label}
-              </span>
-              <strong
-                className={styles.number}
-                style={{ '--count-digits': String(count).length } as CSSProperties}
-              >
-                {count}
-              </strong>
-              {selected === key ? <Check size={14} aria-hidden="true" /> : null}
-            </Link>
-          );
-        })}
-      </nav>
-
       <LeadList
-        key={`${eventId ?? 'all'}:${selected}`}
-        showing={showing}
-        filtered={selected !== 'all'}
-        controls={selected !== 'all' ? <Link href={boardHref(eventId)}>Show all</Link> : null}
-        attention={
-          <LeadAttention eventId={eventId} counts={attention} selected={selected === 'to-fix'} />
-        }
-        leads={visible.map(({ session, state }) => {
+        key={eventId ?? 'all'}
+        eventId={eventId}
+        earlierEvents={earlierEvents}
+        leads={leads.map((session) => {
+          const state = boardLeadState(session, reviewBeforeLive);
           const name =
             session.prospect_name?.trim() ||
             `Card ${session.cards ? printedCode(session.cards.code) : session.event_sequence_number}`;
           return {
             id: session.id,
+            eventId: session.event_id,
+            group: leadGroup(state, session.has_open_reply),
             searchText: [name, session.prospect_company].join(' '),
             card: (
               <LeadCard
@@ -261,8 +235,9 @@ function LeadCard({
     repCall ? session.prospect_phone : session.prospect_submitted_phone,
   );
   const email = emailHref(session.prospect_email) ?? emailHref(session.prospect_submitted_email);
-  const status = leadStatus(state);
-  const open = `/sessions/${session.id}/${state.complete && boardMatches('to-fix', state) ? 'preview' : 'edit'}`;
+  const status = session.has_open_reply ? 'New reply' : leadStatus(state);
+  const review = !session.has_open_reply && state.complete && needsAttention(state);
+  const open = `/sessions/${session.id}/${review ? 'preview' : 'edit'}`;
 
   return (
     <article className={`${styles.tile} ${styles.lead}`}>

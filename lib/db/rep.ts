@@ -113,9 +113,14 @@ const SESSION_LIST_COLUMNS =
 export type BoardSession = SessionListItem &
   Pick<
     Row<'sessions'>,
-    'prospect_phone' | 'problems' | 'details_revision' | 'pitch_approved_revision'
+    | 'prospect_phone'
+    | 'problems'
+    | 'custom_problems'
+    | 'details_revision'
+    | 'pitch_approved_revision'
   > & {
     has_rep_pitch: boolean;
+    has_open_reply: boolean;
     bookings: Pick<Row<'bookings'>, 'status'>[];
   };
 
@@ -126,6 +131,20 @@ export type SessionFilter = {
   enrichmentStatus?: Row<'sessions'>['enrichment_status'];
 };
 
+const SESSION_PAGE_SIZE = 500;
+
+async function readSessionPages<T extends { id: string }>(
+  readPage: (after?: string) => Promise<T[]>,
+): Promise<T[]> {
+  let page = await readPage();
+  const rows = [...page];
+  while (page.length === SESSION_PAGE_SIZE) {
+    page = await readPage(page.at(-1)!.id);
+    rows.push(...page);
+  }
+  return rows;
+}
+
 export function listSessions(
   userId: string,
   filter: SessionFilter & { board: true },
@@ -135,63 +154,69 @@ export async function listSessions(
   userId: string,
   filter: SessionFilter & { board?: boolean } = {},
 ): Promise<SessionListItem[]> {
-  let query = serviceClient()
-    .from('sessions')
-    .select(
-      filter.board
-        ? `${SESSION_LIST_COLUMNS}, prospect_phone, problems, details_revision, pitch_approved_revision, rep_pitch, bookings(status)`
-        : SESSION_LIST_COLUMNS,
-    )
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .is('erasure_requested_at', null)
-    .order('registered_at', { ascending: false });
+  const db = serviceClient();
+  const sessionsQuery = (columns: string) => {
+    let query = db
+      .from('sessions')
+      .select(columns)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null);
 
-  if (filter.eventId) query = query.eq('event_id', filter.eventId);
-  if (filter.enrichmentStatus) query = query.eq('enrichment_status', filter.enrichmentStatus);
-  if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
-  if (filter.tapped === false) query = query.is('first_viewed_at', null);
+    if (filter.eventId) query = query.eq('event_id', filter.eventId);
+    if (filter.enrichmentStatus) query = query.eq('enrichment_status', filter.enrichmentStatus);
+    if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
+    if (filter.tapped === false) query = query.is('first_viewed_at', null);
+    return query;
+  };
 
   if (filter.board) {
-    const rows = readMany(
-      'rep sessions read',
-      await query.returns<(Omit<BoardSession, 'has_rep_pitch'> & { rep_pitch: string | null })[]>(),
-    );
-    return rows.map(({ rep_pitch, ...row }) => ({
+    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'has_open_reply'> & {
+      rep_pitch: string | null;
+      prospect_requests: { status: string }[];
+    };
+    const readPage = async (after?: string) => {
+      let query = sessionsQuery(
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, details_revision, pitch_approved_revision, rep_pitch, bookings(status), prospect_requests(status)`,
+      )
+        .eq('prospect_requests.status', 'open')
+        .order('id')
+        .limit(SESSION_PAGE_SIZE);
+      if (after) query = query.gt('id', after);
+      return readMany('rep sessions read', await query.returns<BoardRow[]>());
+    };
+
+    const rows = await readSessionPages(readPage);
+    return rows.map(({ rep_pitch, prospect_requests, ...row }) => ({
       ...row,
       has_rep_pitch: Boolean(rep_pitch?.trim()),
+      has_open_reply: prospect_requests.length > 0,
     }));
   }
+
+  const query = sessionsQuery(SESSION_LIST_COLUMNS).order('registered_at', { ascending: false });
   return readMany('rep sessions read', await query.returns<SessionListItem[]>());
 }
 
 export async function listEventCountSessions(userId: string, eventId?: string) {
   const db = serviceClient();
-  const pageSize = 500;
   const readPage = async (after?: string) => {
     let query = db
       .from('sessions')
       .select(
-        'id, event_id, first_viewed_at, details_completed_at, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
+        'id, event_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)',
       )
       .eq('user_id', userId)
       .eq('status', 'active')
       .is('erasure_requested_at', null)
       .order('id')
-      .limit(pageSize);
+      .limit(SESSION_PAGE_SIZE);
     if (eventId) query = query.eq('event_id', eventId);
     if (after) query = query.gt('id', after);
     return readMany('rep event count sessions read', await query);
   };
 
-  let page = await readPage();
-  const sessions = [...page];
-  while (page.length === pageSize) {
-    const lastId = page.at(-1)?.id;
-    if (!lastId) break;
-    page = await readPage(lastId);
-    sessions.push(...page);
-  }
+  const sessions = await readSessionPages(readPage);
   return sessions.map(({ rep_pitch, ...session }) => ({
     ...session,
     has_rep_pitch: Boolean(rep_pitch?.trim()),
@@ -226,12 +251,15 @@ export async function getSessionForRep(
 export async function liveRepSession(
   userId: string,
   sessionId: string,
-): Promise<Pick<Row<'sessions'>, 'id' | 'details_completed_at'> | null> {
+): Promise<Pick<
+  Row<'sessions'>,
+  'id' | 'details_completed_at' | 'problems' | 'custom_problems'
+> | null> {
   return readOne(
     'live session read',
     await serviceClient()
       .from('sessions')
-      .select('id, details_completed_at')
+      .select('id, details_completed_at, problems, custom_problems')
       .eq('id', sessionId)
       .eq('user_id', userId)
       .eq('status', 'active')

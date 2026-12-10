@@ -2,6 +2,7 @@ import 'server-only';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { sendEmail } from '@/lib/email/mailer';
+import { hasConversation } from '@/lib/domain/pitch';
 import { env } from '@/lib/env';
 import type { EventDigestData, EventDigestDeps } from './digest';
 
@@ -27,7 +28,7 @@ export function productionEventDigestDeps(): EventDigestDeps {
         await db
           .from('sessions')
           .select(
-            'id, event_sequence_number, colour_tag, prospect_name, details_completed_at, first_viewed_at, linkedin_url, prospect_email',
+            'id, event_sequence_number, colour_tag, prospect_name, problems, custom_problems, first_viewed_at, linkedin_url, prospect_email',
           )
           .eq('event_id', eventId)
           .eq('user_id', userId)
@@ -64,15 +65,14 @@ export function productionEventDigestDeps(): EventDigestDeps {
         opened: rows.filter((s) => s.first_viewed_at).length,
         booked: booked ?? 0,
         needsDetails: rows
-          .filter((s) => !s.details_completed_at)
+          .filter((s) => !hasConversation(s))
           .map((s) => ({
             sequence: s.event_sequence_number,
             colour: s.colour_tag,
             firstName: s.prospect_name?.trim().split(/\s+/)[0] ?? null,
           })),
-        noChannel: rows.filter(
-          (s) => s.details_completed_at && !s.linkedin_url && !s.prospect_email,
-        ).length,
+        noChannel: rows.filter((s) => hasConversation(s) && !s.linkedin_url && !s.prospect_email)
+          .length,
       };
     },
     send: sendEmail,

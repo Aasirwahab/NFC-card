@@ -63,6 +63,14 @@ describe('the baseline', () => {
     expect(result.pass).toBe(true);
   });
 
+  it.each(['Hi ,', 'Hi undefined,', 'Dear null,'])(
+    'rejects a broken greeting on a nameless pitch (%s)',
+    (greeting) => {
+      const noIdentity = brief({ prospect: { firstName: null, company: null } });
+      expect(checks(`${greeting} ${GOOD}`, noIdentity)).toContain('placeholder_or_tell');
+    },
+  );
+
   it('rejects an empty pitch', () => {
     expect(checks('   ')).toEqual(['empty']);
   });
@@ -531,8 +539,13 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
     expect(instructions).toMatch(/Never quote it, repeat its/);
   });
 
+  it('tells the writer how to follow up without prospect identity', () => {
+    const { instructions } = pitchPrompt(brief({ prospect: { firstName: null, company: null } }));
+    expect(instructions).toContain('If their name or company is missing, leave it out');
+  });
+
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v6');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v7');
   });
 });

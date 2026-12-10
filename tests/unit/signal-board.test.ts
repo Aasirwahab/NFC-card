@@ -4,7 +4,8 @@ import {
   boardDate,
   boardHref,
   boardLeadState,
-  boardMatches,
+  leadGroup,
+  nearestBoardEvent,
   leadStatus,
   needsAttention,
   relativeTime,
@@ -14,7 +15,8 @@ import { filterLeads } from '@/app/(app)/dashboard/lead-list';
 
 const countSession = {
   first_viewed_at: null,
-  details_completed_at: '2026-12-08T12:00:00Z',
+  problems: ['Deliveries'],
+  custom_problems: null,
   enrichment_status: 'completed',
   details_revision: 2,
   pitch_approved_revision: null,
@@ -39,9 +41,9 @@ describe('Signal board', () => {
     expect(boardDate(now, 'America/Los_Angeles')).toBe('2026-12-07');
   });
 
-  it('keeps the selected event and filter in board links', () => {
-    expect(boardHref('event-id', 'to-fix')).toBe('/dashboard?event=event-id&filter=to-fix');
-    expect(boardHref(undefined, 'all')).toBe('/dashboard?event=all');
+  it('links to a selected event or the full board', () => {
+    expect(boardHref('event-id')).toBe('/dashboard?event=event-id');
+    expect(boardHref()).toBe('/dashboard?event=all');
   });
 
   it('derives lead state from the current revision, the rep edit and booking statuses', () => {
@@ -67,6 +69,15 @@ describe('Signal board', () => {
       approved: true,
       held: false,
     });
+  });
+
+  it('counts a typed conversation with no selected chips as complete', () => {
+    expect(
+      boardLeadState({ ...countSession, problems: [], custom_problems: 'Delays' }, false),
+    ).toMatchObject({ complete: true });
+    expect(
+      boardLeadState({ ...countSession, problems: [], custom_problems: '   ' }, false),
+    ).toMatchObject({ complete: false });
   });
 
   it('searches names, companies and displayed card codes without case or outer whitespace', () => {
@@ -104,19 +115,23 @@ describe('Signal board', () => {
     expect(relativeTime(iso, new Date('2026-12-08T12:00:00Z'))).toBe(expected);
   });
 
-  it('keeps viewed leads in Follow up until a booking is recorded', () => {
-    const warm = { ...lead, viewed: true };
-    const booked = { ...warm, booked: true };
-    expect(boardMatches('follow-up', lead)).toBe(false);
-    expect(boardMatches('follow-up', warm)).toBe(true);
-    expect(boardMatches('follow-up', booked)).toBe(false);
-    expect(boardMatches('viewed', booked)).toBe(true);
-    expect(boardMatches('booked', { ...booked, viewed: false })).toBe(true);
-    expect(boardMatches('all', lead)).toBe(true);
+  it('groups by next action, with unfinished drafts separate until live', () => {
+    expect(leadGroup(lead, false)).toBe('waiting');
+    expect(leadGroup({ ...lead, viewed: true }, false)).toBe('hot');
+    expect(leadGroup({ ...lead, booked: true }, false)).toBe('hot');
+    expect(leadGroup({ ...lead, viewed: true }, true)).toBe('needs-you');
+    expect(leadGroup({ ...lead, enrichment: 'processing', held: true }, false)).toBeNull();
+  });
+
+  it('uses the nearest dated event when none is within the registration window', () => {
+    const recent = { name: 'Recent', event_date: '2026-12-02' };
+    const earlier = { name: 'Earlier', event_date: '2026-11-28' };
+    const future = { name: 'Future', event_date: '2026-12-18' };
+    expect(nearestBoardEvent([earlier, future, recent], '2026-12-08')).toBe(recent);
   });
 
   it('separates missing details, held notes and live fallback notes', () => {
-    expect(leadStatus({ ...lead, complete: false, viewed: true })).toBe('Needs details');
+    expect(leadStatus({ ...lead, complete: false, viewed: true })).toBe('Needs conversation');
     expect(leadStatus({ ...lead, booked: true, viewed: true })).toBe('Booked');
     expect(leadStatus({ ...lead, held: true, viewed: true })).toBe('Review note');
     expect(leadStatus({ ...lead, enrichment: 'failed', viewed: true })).toBe('Safe note');
@@ -125,14 +140,14 @@ describe('Signal board', () => {
     expect(needsAttention({ ...lead, enrichment: 'failed', edited: true })).toBe(false);
     expect(needsAttention({ ...lead, enrichment: 'queued', held: true })).toBe(false);
     expect(needsAttention({ ...lead, enrichment: 'failed' })).toBe(true);
-    expect(boardMatches('to-fix', { ...lead, complete: false })).toBe(true);
+    expect(needsAttention({ ...lead, complete: false })).toBe(true);
   });
 
   it('clears an explicitly kept safe note from To check', () => {
     const kept = { ...lead, enrichment: 'failed', approved: true };
-    expect(boardMatches('to-fix', kept)).toBe(false);
+    expect(needsAttention(kept)).toBe(false);
     expect(leadStatus(kept)).toBe('Safe note');
-    expect(boardMatches('to-fix', { ...kept, complete: false })).toBe(true);
+    expect(needsAttention({ ...kept, complete: false })).toBe(true);
   });
 
   it.each([

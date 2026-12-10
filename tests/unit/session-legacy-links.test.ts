@@ -90,7 +90,7 @@ describe('grandfatherLinks', () => {
 
 describe('PATCH with a legacy stored row', () => {
   it('saves an unrelated edit when the stored links are sent back unchanged', async () => {
-    const r = await save({ prospect_name: 'Ana', ...legacy });
+    const r = await save({ prospect_name: 'Ana', custom_problems: 'Delivery delays', ...legacy });
     expect(r.status).toBe(200);
     expect(mocks.rpc).toHaveBeenCalledWith(
       'save_session_details',

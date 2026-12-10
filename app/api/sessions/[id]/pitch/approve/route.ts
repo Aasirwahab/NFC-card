@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { liveRepSession } from '@/lib/db/rep';
+import { hasConversation } from '@/lib/domain/pitch';
 import { serviceClient } from '@/lib/db/service';
 import { isUuid } from '@/lib/domain/ids';
 
@@ -26,6 +28,12 @@ export const POST = withRep(async (rep, request, context: Context) => {
   if (!isUuid(id)) return fail('not_found', 404);
   const parsed = bodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
+
+  if (parsed.data.approved) {
+    const session = await liveRepSession(rep.userId, id);
+    if (!session) return fail('session_not_found', 404);
+    if (!hasConversation(session)) return fail('details_missing', 409);
+  }
 
   const { data, error } = await serviceClient().rpc('approve_pitch', {
     p_session_id: id,

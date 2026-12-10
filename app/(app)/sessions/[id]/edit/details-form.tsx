@@ -12,6 +12,7 @@ import type { Niche } from '@/lib/db/rep';
 import type { Row } from '@/lib/db/types';
 import { LookupPicker, type LookupPickerApi } from '@/components/lookup-picker';
 import { shrinkToJpeg } from '@/lib/browser/image';
+import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { readQrFromPhoto } from '@/lib/browser/qr-photo';
 import { cleanWebsite, NO_CARD, type CardFields } from '@/lib/capture/card-fields';
 import type { NoteFill } from '@/lib/capture/note';
@@ -479,6 +480,13 @@ export function DetailsForm({
   }
 
   async function save(moveOn = false) {
+    const selectedProblems = keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS);
+    if (!hasConversation({ problems: selectedProblems, custom_problems: customProblems })) {
+      setOffline(false);
+      setError(CONVERSATION_REQUIRED);
+      publicNote.current?.focus();
+      return;
+    }
     const sent = formJson;
     const sentDraft = draftNow;
     setSaving(true);
@@ -496,7 +504,7 @@ export function DetailsForm({
           prospect_phone: phone,
           linkedin_url: linkedin,
           niche,
-          problems: keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS),
+          problems: selectedProblems,
           custom_problems: customProblems,
           memorable_info: memorable,
         },
@@ -1125,7 +1133,7 @@ export function DetailsForm({
 
         <EventPicker sessionId={session.id} eventId={session.event_id} events={events} />
 
-        {session.details_completed_at ? (
+        {hasConversation(session) ? (
           <EnrichmentStatus status={session.enrichment_status} onRegenerate={regenerate} />
         ) : null}
 
@@ -1531,7 +1539,7 @@ function NoteBox({
         className="mt-1"
       />
       <p className={signal.noteHint} id="public-hint">
-        May appear on their page.
+        Add a note or choose a topic for their pitch. Name and contact details are optional.
       </p>
       {enabled && value.trim().length >= 3 ? (
         <button

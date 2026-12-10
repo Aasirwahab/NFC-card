@@ -65,7 +65,8 @@ describe('event counts', () => {
   it('counts held, edited, failed and approved notes according to the review setting', () => {
     const completed = {
       first_viewed_at: null,
-      details_completed_at: '2026-12-08T12:00:00Z',
+      problems: ['Delivery'],
+      custom_problems: null,
       enrichment_status: 'completed',
       details_revision: 2,
       pitch_approved_revision: null,
@@ -73,7 +74,7 @@ describe('event counts', () => {
       bookings: [],
     } satisfies Parameters<typeof eventCounts>[0][number];
     const sessions: Parameters<typeof eventCounts>[0] = [
-      { ...completed, details_completed_at: null, enrichment_status: 'pending' },
+      { ...completed, problems: [], enrichment_status: 'pending' },
       completed,
       { ...completed, has_rep_pitch: true, enrichment_status: 'failed' },
       { ...completed, enrichment_status: 'failed' },

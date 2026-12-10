@@ -135,10 +135,10 @@ const baseSession = {
   user_id: '22222222-2222-4222-8222-222222222222',
   event_id: null,
   details_completed_at: '2026-12-01T10:00:00Z',
-  prospect_name: 'Tom',
-  prospect_company: 'BuildRite',
-  problems: [],
-  custom_problems: null,
+  prospect_name: 'Tom' as string | null,
+  prospect_company: 'BuildRite' as string | null,
+  problems: ['Delivery delays'],
+  custom_problems: null as string | null,
   enrichment_status: 'completed',
   generated_pitch: 'Hello Tom.',
   rep_pitch: null,
@@ -410,6 +410,28 @@ describe('status poll without details', () => {
       status: 'completed',
     });
   });
+  it('holds back a legacy generated pitch when there is no conversation', async () => {
+    set('ready');
+    state.session = { ...baseSession, problems: [] };
+    expect(await (await status(new Request('https://example.com'), params)).json()).toEqual({
+      status: 'writing',
+    });
+  });
+
+  it('treats a typed conversation as ready without a name or company', async () => {
+    set('ready');
+    state.session = {
+      ...baseSession,
+      problems: [],
+      custom_problems: 'Delivery delays',
+      prospect_name: null,
+      prospect_company: null,
+    };
+    expect(await (await status(new Request('https://example.com'), params)).json()).toEqual({
+      status: 'completed',
+    });
+  });
+
   it('still 404s with no session', async () => {
     set('unverified');
     expect((await status(new Request('https://example.com'), params)).status).toBe(404);

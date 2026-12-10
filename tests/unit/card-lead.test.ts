@@ -273,7 +273,7 @@ describe('POST /api/landing/[code]/share elsewhere', () => {
       event_id: null,
       details_completed_at: '2026-12-01T10:00:00Z',
       prospect_name: 'Tom',
-      problems: [],
+      problems: ['Delivery delays'],
       enrichment_status: 'completed',
       details_revision: 1,
     };
@@ -340,7 +340,7 @@ describe('junk cannot spend limits or lock a booth card', () => {
       event_id: null,
       details_completed_at: '2026-12-01T10:00:00Z',
       prospect_name: 'Tom',
-      problems: [],
+      problems: ['Delivery delays'],
       enrichment_status: 'completed',
       details_revision: 1,
     };
@@ -475,6 +475,7 @@ describe('sharing from a bound Phone Card', () => {
       status: 'active',
       details_completed_at: null,
       details_revision: 0,
+      problems: ['Delivery delays'],
     };
   });
 

@@ -73,6 +73,7 @@ beforeEach(() => {
             id: sessionId,
             user_id: userId,
             details_completed_at: '2026-12-01T10:00:00Z',
+            problems: ['Delivery delays'],
             research: { facts: ['SECRET RESEARCH FACT'], domainSource: 'provided' },
             chat_response_count: mocks.responseCount,
           };

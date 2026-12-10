@@ -8,7 +8,11 @@ vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ rpc: m.rpc }) }));
 vi.mock('@/lib/security/budget', () => ({ spendDailyBudget: m.budget }));
 vi.mock('@/lib/db/rep', () => ({
-  liveRepSession: async () => ({ id: ID, details_completed_at: '2026-12-08T10:00:00Z' }),
+  liveRepSession: async () => ({
+    id: ID,
+    details_completed_at: '2026-12-08T10:00:00Z',
+    problems: ['Delivery delays'],
+  }),
 }));
 vi.mock('@/lib/jobs/kick', () => ({ kickWorkers: async () => undefined }));
 vi.mock('next/server', async (orig) => ({

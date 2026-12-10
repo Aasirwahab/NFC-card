@@ -221,6 +221,31 @@ async function makeDue(jobId: string) {
 // ------------------------------------------------------------------ tests
 
 describe('the happy path', () => {
+  it('writes a grounded pitch from a conversation without prospect identity or contact details', async () => {
+    const web = deps({});
+    const { sessionId } = await prospect({
+      prospect_name: null,
+      prospect_company: null,
+      prospect_email: null,
+    });
+    await drain(runner(web), 5);
+    const saved = await session(sessionId);
+    expect(saved.enrichment_status).toBe('completed');
+    expect(saved.generated_pitch).toMatch(/idle machine/i);
+    expect(saved.generated_pitch).not.toMatch(/Hi ,|undefined|Arsenal fan/);
+    expect(web.fetched).toEqual([]);
+  });
+
+  it('does not call the model for a legacy queued job without a conversation', async () => {
+    const pitchModel = scriptedPitchModel(['mock']);
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const { sessionId, jobId } = await prospect({ problems: [], custom_problems: null });
+    await drain(runner(web), 5);
+    expect((await job(jobId)).status).toBe('dead');
+    expect((await session(sessionId)).generated_pitch).toBeNull();
+    expect(pitchModel.doGenerateCalls).toHaveLength(0);
+  });
+
   it('researches the company from a work email and commits a pitch that passes the gate', async () => {
     const web = deps({ 'https://buildrite.co.uk/': BUILDRITE_HOME });
     const { sessionId } = await prospect({

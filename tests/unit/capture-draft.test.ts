@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasConversation } from '@/lib/domain/pitch';
 
 describe('capture drafts', () => {
   const draft = {
@@ -29,6 +30,16 @@ describe('capture drafts', () => {
     expect(stored.base).toEqual({ name: '', company: '', niche: '', problems: [] });
     expect(stored.savedAt).toBeGreaterThanOrEqual(before);
     expect(stored.savedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('restores a draft that can make a pitch from the conversation alone', () => {
+    const conversation = { ...empty, customProblems: 'They raised delivery delays' };
+    const stored = JSON.parse(serializeCaptureDraft(conversation, empty));
+    const restored = restorableDraft(stored, empty, Date.now());
+    expect(restored).toEqual(conversation);
+    expect(
+      hasConversation({ problems: restored!.problems, custom_problems: restored!.customProblems }),
+    ).toBe(true);
   });
 
   it('keeps the private note on the phone, and nothing outside the known fields', () => {

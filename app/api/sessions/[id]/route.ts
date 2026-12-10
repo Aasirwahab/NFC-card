@@ -11,6 +11,7 @@ import {
   sessionDetailsSchema,
   type SessionDetails,
 } from '@/lib/schemas/sessions';
+import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { isUuid } from '@/lib/domain/ids';
 
 function kickEnrichmentAfterResponse(sessionId: string) {
@@ -64,6 +65,12 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   if (!details) {
     return fail('invalid_request', 400, {
       issues: parsed.error?.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+
+  if (!hasConversation(details)) {
+    return fail('invalid_request', 400, {
+      issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
     });
   }
 

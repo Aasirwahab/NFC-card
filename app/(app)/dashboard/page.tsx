@@ -21,8 +21,6 @@ import {
   listSessions,
 } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
-import { readMany } from '@/lib/db/read';
-import { serviceClient } from '@/lib/db/service';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDateContext } from '@/lib/rep/board';
@@ -33,22 +31,22 @@ export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage({ searchParams }: PageProps<'/dashboard'>) {
   const rep = await requireRep();
-  const { event, filter } = await searchParams;
+  const { event } = await searchParams;
   const eventId = z.uuid().safeParse(event).data;
 
   const [events, profile] = await Promise.all([listEvents(rep.userId), getProfile(rep.userId)]);
   const now = new Date();
   const { today, timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
-  const boardEventId =
+  const panelEventId =
     event === 'all' ? undefined : (eventId ?? activeBoardEvent(events, today)?.id);
 
   // Core reads throw (the error boundary handles them). The four optional panels
   // degrade on their own: a failure shows a notice in that panel, not a 500.
   const [sessions, allFollowups, requestsRead, sharedRead, bookingsRead, removalsRead] =
     await Promise.all([
-      listSessions(rep.userId, { eventId: boardEventId, board: true }),
-      listFollowups(rep.userId, boardEventId),
-      panel('requests', () => listProspectRequests(rep.userId, undefined, boardEventId)),
+      listSessions(rep.userId, { board: true }),
+      listFollowups(rep.userId, panelEventId),
+      panel('requests', () => listProspectRequests(rep.userId, undefined, panelEventId)),
       panel('card_leads', () => listCardLeads(rep.userId)),
       panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),
       panel('removals', () => listProspectRemovals(rep.userId)),
@@ -61,19 +59,21 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const anyPanelFailed = [requestsRead, sharedRead, bookingsRead, removalsRead].some(
     (read) => !read.ok,
   );
+  const shown = new Set(
+    sessions.filter((session) => !eventId || session.event_id === eventId).map((s) => s.id),
+  );
   const empty =
-    !sessions.length &&
+    !shown.size &&
     !requests.length &&
     !sharedDetails.length &&
     !bookings.length &&
     !removals.length &&
     !anyPanelFailed;
-  const firstRun = empty && (!boardEventId || !(await hasLeadsInOtherEvents(rep.userId)));
+  const firstRun = empty && !sessions.length;
   const steps = firstRun
     ? firstLeadSteps(profile, await getSetupProgress(rep.userId, profile))
     : null;
   const hasBooking = Boolean(parseBookingUrl(profile?.booking_url));
-  const shown = new Set(sessions.map((s) => s.id));
   const requested = new Set(requests.map((request) => request.sessionId));
   const followups = allFollowups.filter(
     (f) => shown.has(f.sessionId) && !requested.has(f.sessionId),
@@ -84,22 +84,20 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       <Board
         sessions={sessions}
         events={events}
-        eventId={boardEventId}
-        filter={filter}
+        eventId={eventId}
         timezone={timezone}
         now={now}
         reviewBeforeLive={profile?.review_before_live ?? false}
       />
       {steps ? <FirstRunChecklist steps={steps} /> : null}
-      {empty && !firstRun ? <p className="mt-3">No leads for this event yet.</p> : null}
 
       <EmailAlertsNotice />
 
       {requestsRead.ok ? (
         <ProspectRequestInbox
-          key={boardEventId ?? 'all'}
+          key={panelEventId ?? 'all'}
           initial={requests}
-          eventId={boardEventId}
+          eventId={panelEventId}
         />
       ) : (
         <PanelError label="Requests" />
@@ -223,15 +221,4 @@ function PanelError({ label }: { label: string }) {
       <p className="text-ink-3 mt-1 text-sm">Couldn&rsquo;t load this right now.</p>
     </section>
   );
-}
-
-async function hasLeadsInOtherEvents(userId: string): Promise<boolean> {
-  const result = await serviceClient()
-    .from('sessions')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .is('erasure_requested_at', null)
-    .limit(1);
-  return readMany('rep lead existence read', result).length > 0;
 }

@@ -115,6 +115,33 @@ describe('rep reads', () => {
     }
   });
 
+  it('reads all board pages and flags only open replies within the rep’s active sessions', async () => {
+    const rows = Array.from({ length: 500 }, (_, index) => ({
+      id: String(index + 1),
+      rep_pitch: null,
+      prospect_requests: [],
+    }));
+    const first = builder({ data: rows, error: null });
+    const last = builder({
+      data: [{ id: '501', rep_pitch: null, prospect_requests: [{ status: 'open' }] }],
+      error: null,
+    });
+    last.gt = vi.fn(() => last);
+    from.mockReturnValueOnce(first).mockReturnValueOnce(last);
+
+    const sessions = await listSessions('rep', { board: true });
+    expect(sessions).toHaveLength(501);
+    expect(sessions[0]).toMatchObject({ id: '1', has_open_reply: false });
+    expect(sessions[500]).toMatchObject({ id: '501', has_open_reply: true });
+    expect(last.gt).toHaveBeenCalledWith('id', '500');
+    for (const query of [first, last]) {
+      expect(query.eq).toHaveBeenCalledWith('user_id', 'rep');
+      expect(query.eq).toHaveBeenCalledWith('status', 'active');
+      expect(query.eq).toHaveBeenCalledWith('prospect_requests.status', 'open');
+      expect(query.is).toHaveBeenCalledWith('erasure_requested_at', null);
+    }
+  });
+
   it('renders the styled Needs You link on both event routes with an invalid rep timezone', async () => {
     const id = 'd0593ee1-abce-40b2-98df-5a789d1dc5d8';
     const event = { id, name: 'Conference', event_date: '2026-12-08' };
@@ -147,10 +174,10 @@ describe('rep reads', () => {
     for (const page of pages) {
       const html = renderToStaticMarkup(page);
       expect(html).toContain(
-        `class="${styles.toFix} ${styles.attention}" href="/dashboard?event=${id}&amp;filter=to-fix"`,
+        `class="${styles.toFix} ${styles.attention}" href="/dashboard?event=${id}#needs-you"`,
       );
       expect(html).toContain('1 to fix');
-      expect(html).toContain('1 missing detail');
+      expect(html).toContain('1 missing conversation');
     }
   });
 
@@ -234,10 +261,43 @@ describe('rep reads', () => {
     expect(from).toHaveBeenCalledWith('business_profiles');
   });
 
-  it('shows the event empty state when an active lead exists on another event', async () => {
+  it('keeps the default follow-up panel on the active event while loading the full board', async () => {
+    const eventId = 'd0593ee1-abce-40b2-98df-5a789d1dc5d8';
+    const events = builder({
+      data: [
+        { id: eventId, name: 'Today’s Expo', event_date: new Date().toISOString().slice(0, 10) },
+      ],
+      error: null,
+    });
     const board = builder(empty);
-    const elsewhere = builder({ data: [{ id: 'another-lead' }], error: null });
-    const sessionQueries = [board, elsewhere];
+    const followups = builder(empty);
+    const reads = [board, builder(empty)];
+    from.mockImplementation((table) => {
+      if (table === 'events') return events;
+      if (table === 'followup_drafts') return followups;
+      return table === 'sessions' ? reads.shift() : builder(empty);
+    });
+
+    await renderDashboard();
+    expect(board.eq).not.toHaveBeenCalledWith('event_id', eventId);
+    expect(followups.eq).toHaveBeenCalledWith('sessions.event_id', eventId);
+  });
+
+  it('shows the event empty state when an active lead exists on another event', async () => {
+    const board = builder({
+      data: [
+        {
+          id: 'another-lead',
+          event_id: 'another-event',
+          registered_at: '2026-12-08T12:00:00Z',
+          problems: [],
+          bookings: [],
+          prospect_requests: [],
+        },
+      ],
+      error: null,
+    });
+    const sessionQueries = [board, builder(empty)];
     from.mockImplementation((table) =>
       table === 'sessions' ? sessionQueries.shift() : builder(empty),
     );
@@ -251,11 +311,10 @@ describe('rep reads', () => {
     expect(html).toContain('No leads for this event yet.');
     expect(html).not.toContain('Three steps to your first lead');
     expect(from).not.toHaveBeenCalledWith('business_profiles');
-    expect(board.eq).toHaveBeenCalledWith('event_id', event);
-    expect(elsewhere.select).toHaveBeenCalledWith('id');
-    expect(elsewhere.limit).toHaveBeenCalledWith(1);
-    expect(elsewhere.eq).toHaveBeenCalledWith('status', 'active');
-    expect(elsewhere.is).toHaveBeenCalledWith('erasure_requested_at', null);
+    expect(board.eq).not.toHaveBeenCalledWith('event_id', event);
+    expect(html).toContain('Search name or company');
+    expect(board.eq).toHaveBeenCalledWith('status', 'active');
+    expect(board.is).toHaveBeenCalledWith('erasure_requested_at', null);
   });
 
   it.each([

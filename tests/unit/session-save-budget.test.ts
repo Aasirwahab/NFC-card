@@ -7,7 +7,12 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   kick: vi.fn(),
   disabled: false,
-  session: { id: '11111111-1111-4111-8111-111111111111' } as { id: string } | null,
+  session: { id: '11111111-1111-4111-8111-111111111111' } as {
+    id: string;
+    details_completed_at?: string;
+    problems?: string[];
+    custom_problems?: string;
+  } | null,
   nullChecks: [] as [string, unknown][],
 }));
 vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => mocks.disabled }));
@@ -38,12 +43,15 @@ vi.mock('@/lib/security/rate-limit', () => ({ checkDailyBudget: mocks.limit }));
 vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
 
 import { PATCH } from '@/app/api/sessions/[id]/route';
+import { PUT as editPitch } from '@/app/api/sessions/[id]/pitch/route';
+import { POST as approvePitch } from '@/app/api/sessions/[id]/pitch/approve/route';
+import { POST as regeneratePitch } from '@/app/api/sessions/[id]/re-enrich/route';
 import { sessionDetailsSchema } from '@/lib/schemas/sessions';
 
 const liveJob = (revision: number) => ({
   payload_revision: revision,
   sessions: {
-    ...sessionDetailsSchema.parse({ prospect_name: 'Ana' }),
+    ...sessionDetailsSchema.parse({ prospect_name: 'Ana', problems: ['Late deliveries'] }),
     id: ID,
     details_completed_at: '2026-12-08T12:00:00Z',
     details_revision: 2,
@@ -51,11 +59,14 @@ const liveJob = (revision: number) => ({
 });
 
 const save = (prospectName = 'Ana') =>
+  patch({ prospect_name: prospectName, problems: ['Late deliveries'] });
+
+const patch = (details: Record<string, unknown>) =>
   PATCH(
     new Request('http://localhost/api/sessions/x', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prospect_name: prospectName }),
+      body: JSON.stringify(details),
     }),
     { params: Promise.resolve({ id: ID }) },
   );
@@ -71,6 +82,30 @@ beforeEach(() => {
 });
 
 describe('PATCH /api/sessions/[id] enrichment budget', () => {
+  it('queues a pitch with only a typed conversation', async () => {
+    expect((await patch({ custom_problems: 'Late deliveries' })).status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'save_session_details',
+      expect.objectContaining({
+        p_enqueue: true,
+        p_details: expect.objectContaining({
+          custom_problems: 'Late deliveries',
+          prospect_name: null,
+          prospect_email: null,
+        }),
+      }),
+    );
+  });
+
+  it('requires a conversation before spending budget or saving a pitch', async () => {
+    expect(
+      (await patch({ prospect_name: 'Ana', custom_problems: '  ', memorable_info: 'Private' }))
+        .status,
+    ).toBe(400);
+    expect(mocks.limit).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it('spends no budget on a session pending removal (or not live, or not the rep’s)', async () => {
     mocks.session = null;
     expect((await save()).status).toBe(404);
@@ -148,5 +183,98 @@ describe('PATCH /api/sessions/[id] enrichment budget', () => {
     );
     expect(mocks.limit).not.toHaveBeenCalled();
     expect(mocks.kick).not.toHaveBeenCalled();
+  });
+});
+
+describe('pitch publication and regeneration', () => {
+  const request = (body: Record<string, unknown>) =>
+    new Request('http://localhost/api/sessions/x', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const route = { params: Promise.resolve({ id: ID }) };
+
+  it('approves the displayed revision with only a conversation on the lead', async () => {
+    mocks.session = { id: ID, details_completed_at: '2026-12-08', custom_problems: 'Long waits' };
+    expect(
+      (
+        await approvePitch(
+          request({ approved: true, seenRevision: 2, seenStatus: 'completed' }),
+          route,
+        )
+      ).status,
+    ).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'approve_pitch',
+      expect.objectContaining({
+        p_approved: true,
+        p_seen_revision: 2,
+      }),
+    );
+  });
+
+  it('refuses to approve or regenerate a legacy lead with blank conversation', async () => {
+    mocks.session = {
+      id: ID,
+      details_completed_at: '2026-12-08',
+      problems: [],
+      custom_problems: ' ',
+    };
+    expect((await approvePitch(request({ approved: true }), route)).status).toBe(409);
+    expect((await regeneratePitch(request({}), route)).status).toBe(409);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.limit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { conversation: 'Long waits', status: 200 },
+    { conversation: ' ', status: 409 },
+  ])(
+    'validates conversation before publishing a handwritten pitch ($status)',
+    async ({ conversation, status }) => {
+      mocks.rpc.mockImplementation(async (operation: string) => ({
+        data:
+          operation === 'enrichment_snapshot'
+            ? {
+                session: {
+                  id: ID,
+                  user_id: ID,
+                  status: 'active',
+                  details_revision: 2,
+                  problems: [],
+                  custom_problems: conversation,
+                },
+              }
+            : { id: ID },
+        error: null,
+      }));
+
+      const response = await editPitch(
+        new Request('http://localhost/api/sessions/x/pitch', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            text: 'It was good to meet you. Let’s pick up our conversation about those long waits.',
+          }),
+        }),
+        route,
+      );
+      expect(response.status).toBe(status);
+      expect(mocks.rpc.mock.calls.some(([operation]) => operation === 'set_rep_pitch')).toBe(
+        status === 200,
+      );
+    },
+  );
+
+  it('regenerates a lead whose only detail is the typed conversation', async () => {
+    mocks.session = { id: ID, details_completed_at: '2026-12-08', custom_problems: 'Long waits' };
+    expect((await regeneratePitch(request({}), route)).status).toBe(200);
+    expect(mocks.rpc).toHaveBeenCalledWith(
+      'requeue_enrichment',
+      expect.objectContaining({
+        p_session_id: ID,
+      }),
+    );
   });
 });

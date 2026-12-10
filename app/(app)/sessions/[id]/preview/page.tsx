@@ -5,6 +5,7 @@ import { previewForRep, shownPitch } from '@/lib/db/landing';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import type { Research } from '@/lib/enrich/research';
+import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { heldForReview } from '@/lib/domain/render-state';
 import { ApprovePitch } from './approve-pitch';
 import { PitchTools } from './pitch-tools';
@@ -46,6 +47,20 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   if (!resolved) notFound();
 
   const { session } = resolved;
+  if (!hasConversation(session)) {
+    return (
+      <div className="pb-4">
+        <h1 className="text-lg font-semibold">Lead review</h1>
+        <p className="mt-2">{CONVERSATION_REQUIRED}</p>
+        <Link
+          className="mt-2 inline-flex min-h-11 items-center underline"
+          href={`/sessions/${id}/edit`}
+        >
+          Edit conversation
+        </Link>
+      </div>
+    );
+  }
 
   // What is on the page right now — the starting point for an edit.
   const pitchOnPage = shownPitch(resolved);

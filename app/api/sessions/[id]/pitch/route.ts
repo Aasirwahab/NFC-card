@@ -1,5 +1,6 @@
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
+import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { composeBrief } from '@/lib/enrich/brief';
 import { EMPTY_RESEARCH, type Research } from '@/lib/enrich/research';
 import { reviewRepPitch } from '@/lib/enrich/review';
@@ -55,6 +56,12 @@ export const PUT = withRep(async (rep, request, context: Context) => {
 
   const snapshot = snapshotSchema.safeParse(rawSnapshot);
   if (!snapshot.success) throw new Error('enrichment_snapshot returned an unexpected shape');
+
+  if (!hasConversation(snapshot.data.session)) {
+    return fail('details_missing', 409, {
+      issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
+    });
+  }
 
   // Only the verified facts matter to the gate; anything malformed counts as none.
   const stored = session.research as Partial<Research> | null;
