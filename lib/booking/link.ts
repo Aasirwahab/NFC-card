@@ -48,7 +48,11 @@ function hostOf(origin: string): string | null {
  * the app host.
  */
 export function isOwnHost(hostname: string): boolean {
-  const bare = (h: string | null) => (h ?? '').toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  const bare = (h: string | null) =>
+    (h ?? '')
+      .toLowerCase()
+      .replace(/\.$/, '')
+      .replace(/^www\./, '');
   const host = bare(hostname);
   const own = [
     process.env.NEXT_PUBLIC_APP_URL ?? '',
