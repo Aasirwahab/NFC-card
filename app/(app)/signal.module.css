@@ -1225,26 +1225,6 @@ details[open] > .portfolioSummary svg {
   font-size: 2rem;
 }
 
-.funnelTrack {
-  display: flex;
-  width: min(100%, 2.25rem);
-  height: 4.5rem;
-  order: -1;
-  align-items: end;
-  border-radius: 4px;
-  background: var(--signal-raised);
-}
-
-.funnelTrack span {
-  width: 100%;
-  border-radius: inherit;
-  background: var(--signal-ink);
-}
-
-.funnelTrack[data-booked='true'] span {
-  background: var(--signal-live);
-}
-
 .themeOptions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1905,6 +1885,7 @@ details[open] > .portfolioSummary svg {
 }
 
 .detailHeader .cardControl {
+  width: 48px;
   min-width: 48px;
   justify-content: center;
   padding-inline: 0;
@@ -1987,8 +1968,13 @@ details[open] > .portfolioSummary svg {
   gap: 0.125rem;
 }
 
-.chart svg {
+.plot {
   width: min(100%, calc(var(--cols) * 1.125rem));
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
   height: auto;
   fill: var(--signal-ink);
 }
@@ -2006,16 +1992,10 @@ details[open] > .portfolioSummary svg {
 }
 
 .chartAxis {
-  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
   min-height: 1lh;
-}
-
-.chartNow {
-  position: absolute;
-  /* Keep the entire label inside the plot, including next to the edge ticks. */
-  left: clamp(1.5em, var(--hour-position), calc(100% - 1.5em));
-  transform: translateX(-50%);
-  white-space: nowrap;
 }
 
 .funnel {
@@ -2040,14 +2020,57 @@ details[open] > .portfolioSummary svg {
   align-items: flex-start;
 }
 
-.funnelBars .funnelTrack {
+.funnelTrack {
+  display: flex;
   width: min(100%, 2.25rem);
   height: 4.5rem;
+  align-items: end;
+  background: none;
+}
+
+.funnelTrack span {
+  min-height: 0.25rem;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--signal-ink);
+}
+
+.funnelTrack[data-zero='true'] span {
+  background: var(--signal-field);
+}
+
+.funnelTrack[data-booked='true'] span {
+  background: var(--signal-live);
 }
 
 .funnelBars .number {
   margin-block: 0.5rem 0.25rem;
   font-size: 2.5rem;
+}
+
+.funnelBars .label {
+  width: min-content;
+  max-width: 100%;
+  overflow-wrap: normal;
+}
+
+.tileHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+}
+
+.tileHead h2 {
+  white-space: nowrap;
+}
+
+@media (max-width: 359px) {
+  .tileHead {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 .funnelNote {
@@ -2061,11 +2084,24 @@ details[open] > .portfolioSummary svg {
   border: 1px solid var(--signal-accent);
 }
 
+.detailBottom {
+  display: grid;
+  gap: 1rem;
+  margin-top: 0.5rem;
+  padding-bottom: 1.5rem;
+}
+
+.pilot summary {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  cursor: pointer;
+}
+
 .detailActions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.625rem;
-  margin-top: 0.5rem;
 }
 
 .detailActions a {

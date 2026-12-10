@@ -2,18 +2,20 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronLeft, Download } from 'lucide-react';
 import { requireRep } from '@/lib/db/server';
-import { getEvent, getProfile, listEventCountSessions, listEvents } from '@/lib/db/rep';
-import { activeBoardEvent, boardDate, peopleHref } from '@/lib/rep/board';
+import { getProfile, listEventDetailSessions, listEvents } from '@/lib/db/rep';
+import { resultsForEvent } from '@/lib/db/results';
+import { activeBoardEvent, boardDateContext, peopleHref } from '@/lib/rep/board';
 import { eventCounts, eventPhase, formatEventDate } from '@/lib/rep/events';
 import {
-  chartWindow,
+  chartFoot,
+  dayHourSlots,
   eventFunnel,
   funnelNotes,
-  hourLabel,
-  hourlyMet,
+  todaySlots,
 } from '@/lib/rep/event-detail';
 import { isUuid } from '@/lib/domain/ids';
 import { DotNumber, FunnelBars, HourlyDots } from '../../event-detail';
+import { PilotResults } from '../../pilot-results';
 import { LeadAttention } from '../../../lead-attention';
 import styles from '../../../signal.module.css';
 
@@ -30,37 +32,28 @@ export default async function EventDetailPage({ params }: PageProps<'/events/[id
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
-  const [event, events, profile, sessions] = await Promise.all([
-    getEvent(rep.userId, id),
+  const [loaded, events, profile, sessions] = await Promise.all([
+    resultsForEvent(rep.userId, id),
     listEvents(rep.userId),
     getProfile(rep.userId),
-    listEventCountSessions(rep.userId, id),
+    listEventDetailSessions(rep.userId, id),
   ]);
-  if (!event) notFound();
+  if (!loaded) notFound();
+  const { event, results } = loaded;
 
   const now = new Date();
-  const timezone = profile?.timezone ?? 'UTC';
-  const today = boardDate(now, timezone);
+  // One normalized timezone (an invalid stored one falls back to UTC) for every read below.
+  const { today, timezone } = boardDateContext(now, profile?.timezone ?? 'UTC');
   const live = activeBoardEvent(events, today)?.id === id;
   const isToday = eventPhase(event.event_date, today) === 'Live';
-  const funnel = eventFunnel(sessions, profile?.review_before_live ?? false);
-  const { attention } = eventCounts(sessions, profile?.review_before_live ?? false);
-  const hourly = hourlyMet(
-    sessions.map((session) => session.registered_at),
-    timezone,
-    isToday ? today : undefined,
-  );
-  const currentHour = isToday
-    ? Number(
-        new Intl.DateTimeFormat('en-GB', {
-          hour: '2-digit',
-          hourCycle: 'h23',
-          timeZone: timezone,
-        }).format(now),
-      )
-    : null;
-  const window = chartWindow(hourly, currentHour);
-  const shown = isToday ? hourly.reduce((sum, count) => sum + count, 0) : funnel.met;
+  const review = profile?.review_before_live ?? false;
+  const funnel = eventFunnel(sessions, review);
+  const { attention } = eventCounts(sessions, review);
+  const registered = sessions.map((session) => session.registered_at);
+  const slots = isToday
+    ? todaySlots(registered, timezone, today, now)
+    : dayHourSlots(registered, timezone);
+  const shown = isToday ? slots.reduce((sum, slot) => sum + slot.count, 0) : funnel.met;
   const notes = funnelNotes(funnel);
 
   return (
@@ -90,14 +83,12 @@ export default async function EventDetailPage({ params }: PageProps<'/events/[id
         <div className={styles.heroCount}>
           <DotNumber value={shown} />
         </div>
-        <HourlyDots hourly={hourly} currentHour={currentHour} />
-        <p className={`${styles.label} ${styles.tileFoot}`}>
-          By hour{window ? ` · ${hourLabel(window.from)} to ${hourLabel(window.to)}` : ''}
-        </p>
+        <HourlyDots slots={slots} />
+        <p className={`${styles.label} ${styles.tileFoot}`}>{chartFoot(slots, isToday)}</p>
       </section>
 
       <section className={`${styles.tile} ${styles.funnel}`} aria-labelledby="funnel">
-        <div className={styles.rowBetween}>
+        <div className={styles.tileHead}>
           <h2 id="funnel" className={styles.label}>
             02 Funnel
           </h2>
@@ -120,11 +111,14 @@ export default async function EventDetailPage({ params }: PageProps<'/events/[id
 
       <LeadAttention eventId={id} counts={attention} />
 
-      <div className={styles.detailActions}>
-        <Link href={peopleHref(id)}>View leads</Link>
-        <a href={`/api/events/${id}/export`} data-primary="true">
-          <Download size={18} aria-hidden="true" /> Export CSV
-        </a>
+      <div className={styles.detailBottom}>
+        <div className={styles.detailActions}>
+          <Link href={peopleHref(id)}>View leads</Link>
+          <a href={`/api/events/${id}/export`} data-primary="true">
+            <Download size={18} aria-hidden="true" /> Export CSV
+          </a>
+        </div>
+        <PilotResults results={results} />
       </div>
     </div>
   );

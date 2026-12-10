@@ -1,13 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const results = vi.hoisted(() => vi.fn());
 const db = vi.hoisted(() => ({
-  getEvent: vi.fn(),
   listEvents: vi.fn(),
   getProfile: vi.fn(),
-  listEventCountSessions: vi.fn(),
+  listEventDetailSessions: vi.fn(),
 }));
 vi.mock('@/lib/db/rep', () => db);
+vi.mock('@/lib/db/results', () => ({ resultsForEvent: results }));
 vi.mock('@/lib/db/server', () => ({ requireRep: async () => ({ userId: 'rep' }) }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -18,12 +19,15 @@ vi.mock('next/navigation', () => ({
 import EventDetailPage from '@/app/(app)/events/[id]/results/page';
 import { DotNumber } from '@/app/(app)/events/event-detail';
 import {
-  chartWindow,
+  chartFoot,
+  dayHourSlots,
   eventFunnel,
   funnelNotes,
-  hourlyMet,
+  slotText,
+  todaySlots,
   type FunnelSession,
 } from '@/lib/rep/event-detail';
+import { eventResults } from '@/lib/domain/event-results';
 import { cardServesPage, pageAvailability } from '@/lib/domain/render-state';
 import { filledSteps, leadProgress } from '@/lib/rep/lead-progress';
 
@@ -42,7 +46,7 @@ function lead(overrides: Partial<FunnelSession> = {}): FunnelSession {
     details_completed_at: '2026-12-10T09:00:00Z',
     problems: ['pricing'],
     custom_problems: null,
-    rep_pitch: null,
+    has_rep_pitch: false,
     enrichment_status: 'completed',
     details_revision: 1,
     pitch_approved_revision: 1,
@@ -62,10 +66,10 @@ function fromBars(sessions: FunnelSession[], review: boolean) {
       registered_at: '2026-12-10T09:00:00Z',
       card_id: s.card_id,
       card_ok: s.cards ? cardServesPage(s.cards) : false,
-      availability: pageAvailability(s, review),
+      availability: pageAvailability({ ...s, rep_pitch: s.has_rep_pitch ? 'x' : null }, review),
       enrichment_status: s.enrichment_status,
       enrichment_completed_at: null,
-      rep_pitch: s.rep_pitch ?? null,
+      rep_pitch: s.has_rep_pitch ? 'x' : null,
       rep_pitch_edited_at: null,
       pitch_approved_at: null,
       pitch_approved_revision: s.pitch_approved_revision,
@@ -96,7 +100,7 @@ describe('event funnel', () => {
     lead({ cards: { ...verified, prospect_details_removed: true } }),
     lead({ details_completed_at: null }),
     lead({ enrichment_status: 'processing' }),
-    lead({ enrichment_status: 'processing', rep_pitch: 'My own words' }),
+    lead({ enrichment_status: 'processing', has_rep_pitch: true }),
     lead({ card_id: null, cards: null }),
   ];
 
@@ -117,7 +121,7 @@ describe('event funnel', () => {
   it('holds a page for review until the rep approves it, unless they wrote their own note', () => {
     const waiting = [
       lead({ pitch_approved_revision: null }),
-      lead({ pitch_approved_revision: null, rep_pitch: 'Mine' }),
+      lead({ pitch_approved_revision: null, has_rep_pitch: true }),
     ];
     expect(eventFunnel(waiting, false)).toMatchObject({ live: 2, held: 0 });
     expect(eventFunnel(waiting, true)).toMatchObject({ live: 1, held: 1 });
@@ -130,46 +134,88 @@ describe('event funnel', () => {
   });
 
   it('writes footnotes only for what is true', () => {
-    expect(funnelNotes({ cardFree: 0, held: 0 })).toEqual([]);
-    expect(funnelNotes({ cardFree: 1, held: 0 })).toEqual(['1 card-free lead has no page yet.']);
-    expect(funnelNotes({ cardFree: 3, held: 2 })).toEqual([
+    expect(funnelNotes({ met: 4, live: 4, cardFree: 0, held: 0 })).toEqual([]);
+    expect(funnelNotes({ met: 8, live: 7, cardFree: 1, held: 0 })).toEqual([
+      '1 card-free lead has no page yet.',
+    ]);
+    expect(funnelNotes({ met: 8, live: 3, cardFree: 3, held: 2 })).toEqual([
       '3 card-free leads have no page yet.',
       '2 pages are held for your review.',
+    ]);
+    expect(funnelNotes({ met: 5, live: 3, cardFree: 0, held: 0 })).toEqual([
+      '2 people have no live page yet.',
+    ]);
+    expect(funnelNotes({ met: 6, live: 3, cardFree: 1, held: 0 })).toEqual([
+      '1 card-free lead has no page yet.',
+      '2 more people have no live page yet.',
     ]);
   });
 });
 
 describe('by hour', () => {
-  // 08:30 and 09:10 in Dubai (UTC+4) are 04:30 and 05:10 UTC; 21:00 UTC is 01:00 next day there.
+  // Dubai is UTC+4: 04:30Z is 08:30, 05:10Z is 09:10, 21:00Z is 01:00 the next day.
   const times = ['2026-12-10T04:30:00Z', '2026-12-10T05:10:00Z', '2026-12-10T21:00:00Z'];
+  const noon = new Date('2026-12-10T12:00:00Z'); // 16:00 in Dubai
 
-  it('buckets in the rep timezone', () => {
-    const hourly = hourlyMet(times, 'Asia/Dubai');
-    expect(hourly[8]).toBe(1);
-    expect(hourly[9]).toBe(1);
-    expect(hourly[1]).toBe(1);
-    expect(hourly[4]).toBe(0);
-    expect(hourlyMet(times, 'UTC')[4]).toBe(1);
+  it("buckets today by the rep's local hour and ends at now", () => {
+    const slots = todaySlots(times, 'Asia/Dubai', '2026-12-10', noon);
+    expect(slots.map(({ hour, count }) => [hour, count])).toEqual([
+      [8, 1],
+      [9, 1],
+      [10, 0],
+      [11, 0],
+      [12, 0],
+      [13, 0],
+      [14, 0],
+      [15, 0],
+      [16, 0],
+    ]);
+    expect(slots.at(-1)?.current).toBe(true);
+    expect(chartFoot(slots, true)).toBe('By hour · 08:00 to 16:00');
   });
 
-  it('keeps only the rep-local day when asked', () => {
-    const hourly = hourlyMet(times, 'Asia/Dubai', '2026-12-10');
-    expect(hourly.reduce((a, b) => a + b, 0)).toBe(2);
-    expect(hourly[1]).toBe(0);
+  it('is at least six wide even with no one met yet', () => {
+    const slots = todaySlots([], 'UTC', '2026-12-10', noon);
+    expect(slots.map(({ hour }) => hour)).toEqual([7, 8, 9, 10, 11, 12]);
   });
 
   it('falls back to UTC for an invalid timezone', () => {
-    expect(hourlyMet(times, 'Not/AZone')[4]).toBe(1);
+    const slots = todaySlots(times, 'Not/AZone', '2026-12-10', noon);
+    expect(slots.at(-1)?.hour).toBe(12);
+    expect(slots.find(({ hour }) => hour === 4)?.count).toBe(1);
   });
 
-  it('draws first hour to now, at least six wide', () => {
-    const hourly = Array<number>(24).fill(0);
-    hourly[9] = 1;
-    hourly[13] = 2;
-    expect(chartWindow(hourly, 16)).toEqual({ from: 9, to: 16 });
-    expect(chartWindow(hourly, null)).toEqual({ from: 9, to: 14 });
-    expect(chartWindow(Array<number>(24).fill(0), null)).toBeNull();
-    expect(chartWindow(Array<number>(24).fill(0), 10)).toEqual({ from: 10, to: 15 });
+  it('tells a repeated hour apart when the clocks go back', () => {
+    // London, 2026-10-25: 01:00-02:00 happens twice (BST then GMT).
+    const met = ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z', '2026-10-25T01:40:00Z'];
+    const slots = todaySlots(met, 'Europe/London', '2026-10-25', new Date('2026-10-25T02:10:00Z'));
+    const ones = slots.filter(({ hour }) => hour === 1);
+    expect(ones.map(({ count }) => count)).toEqual([1, 2]);
+    expect(new Set(ones.map(({ zone }) => zone)).size).toBe(2);
+    expect(slotText(ones[1]!)).toContain('GMT');
+  });
+
+  it('folds every date into the local hour of the day for a past event', () => {
+    const slots = dayHourSlots([...times, '2026-11-01T05:40:00Z'], 'Asia/Dubai');
+    expect(slots.find(({ hour }) => hour === 9)?.count).toBe(2);
+    expect(slots.some(({ current }) => current)).toBe(false);
+    expect(chartFoot(slots, false)).toBe('Local hour of day · all dates · 01:00 to 09:00');
+    expect(dayHourSlots([], 'UTC')).toEqual([]);
+  });
+
+  it('bins into two-hour columns past twelve', () => {
+    const met = Array.from(
+      { length: 24 },
+      (_, hour) => `2026-12-10T${String(hour).padStart(2, '0')}:10:00Z`,
+    );
+    const slots = dayHourSlots(met, 'UTC');
+    expect(slots).toHaveLength(12);
+    expect(slots.every(({ span, count }) => span === 2 && count === 2)).toBe(true);
+    expect(chartFoot(slots, false)).toBe('Local 2-hour blocks · all dates · 00:00 to 23:00');
+    const today = todaySlots(met, 'UTC', '2026-12-10', new Date('2026-12-10T23:30:00Z'));
+    expect(today).toHaveLength(12);
+    expect(today.at(-1)).toMatchObject({ current: true, hour: 22, span: 2 });
+    expect(chartFoot(today, true)).toBe('By 2 hours · 00:00 to 23:00');
   });
 });
 
@@ -188,10 +234,13 @@ describe('event detail page', () => {
 
   function render(eventDate: string | null, sessions: unknown[], others: unknown[] = []) {
     const event = { id, name: 'Fleet Summit', event_date: eventDate };
-    db.getEvent.mockResolvedValue(event);
+    results.mockResolvedValue({
+      event,
+      results: eventResults({ sessions: [], events: [], bookings: [], ratings: [] }),
+    });
     db.listEvents.mockResolvedValue([event, ...others]);
     db.getProfile.mockResolvedValue({ timezone: 'Asia/Dubai', review_before_live: false });
-    db.listEventCountSessions.mockResolvedValue(sessions);
+    db.listEventDetailSessions.mockResolvedValue(sessions);
     return EventDetailPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) });
   }
   const row = (registered_at: string, overrides: Partial<FunnelSession> = {}) => ({
@@ -200,7 +249,6 @@ describe('event detail page', () => {
     event_id: id,
     registered_at,
     followup_outcome: null,
-    has_rep_pitch: false,
   });
 
   beforeEach(() => {
@@ -252,5 +300,17 @@ describe('event detail page', () => {
     expect(html).toContain(`href="/people?event=${id}"`);
     expect(html).toContain(`href="/api/events/${id}/export"`);
     expect(html).toContain('0</span>');
+  });
+
+  it('keeps the pilot results closed and says when people have no live page', async () => {
+    const html = renderToStaticMarkup(
+      await render('2026-12-10', [
+        row('2026-12-10T05:30:00Z'),
+        row('2026-12-10T05:40:00Z', { details_completed_at: null }),
+      ]),
+    );
+    expect(html).toMatch(/<details[^>]*><summary[^>]*>Pilot results/);
+    expect(html).not.toMatch(/<details[^>]* open/);
+    expect(html).toContain('1 person has no live page yet.');
   });
 });

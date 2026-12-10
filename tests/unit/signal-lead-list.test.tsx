@@ -425,7 +425,7 @@ it('clamps negative attention counts before displaying the badge and breakdown',
     <LeadAttention counts={{ review: -1, missing: 2, safe: -3, booked: 0 }} />,
   );
   expect(html).toContain('2 to fix</span>');
-  expect(html).toContain('2 missing conversations');
+  expect(html).toContain('2 missing notes');
   expect(html).not.toContain('review note');
   expect(html).not.toContain('safe note');
 });

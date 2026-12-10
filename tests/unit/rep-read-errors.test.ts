@@ -16,19 +16,24 @@ import {
   getSetupProgress,
   listEvents,
   listEventCountSessions,
+  listEventDetailSessions,
   listFollowups,
   listPlaybookProblems,
   listSessions,
 } from '@/lib/db/rep';
+import { eventResults } from '@/lib/domain/event-results';
+import { eventFunnel } from '@/lib/rep/event-detail';
 import styles from '@/app/(app)/signal.module.css';
 
 const from = vi.hoisted(() => vi.fn());
 const listCardLeads = vi.hoisted(() => vi.fn());
+const resultsForEvent = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from }) }));
 vi.mock('@/lib/db/server', () => ({ requireRep: async () => ({ userId: 'rep' }) }));
 vi.mock('@/lib/env', () => ({ env: {} }));
 vi.mock('@/lib/auth/staff', () => ({ getStaff: async () => null }));
 vi.mock('@/lib/db/card-leads', () => ({ listCardLeads }));
+vi.mock('@/lib/db/results', () => ({ resultsForEvent }));
 vi.mock('@/lib/ops/audit', () => ({ audit: async () => undefined }));
 vi.mock('@/lib/db/bookings', () => ({ listUpcomingBookings: async () => [] }));
 vi.mock('@/lib/db/removals', () => ({ listProspectRemovals: async () => [] }));
@@ -116,6 +121,37 @@ describe('rep reads', () => {
     }
   });
 
+  it('feeds the event funnel the rep-pitch flag from the real detail projection', async () => {
+    const row = {
+      id: 's1',
+      event_id: 'event',
+      card_id: 'card',
+      registered_at: '2026-12-10T09:00:00Z',
+      details_completed_at: '2026-12-10T09:05:00Z',
+      first_viewed_at: null,
+      problems: ['pricing'],
+      custom_problems: null,
+      enrichment_status: 'processing',
+      details_revision: 1,
+      pitch_approved_revision: null,
+      rep_pitch: 'In my own words',
+      bookings: [],
+      cards: {
+        status: 'active',
+        written_at: null,
+        verified_at: null,
+        screen_issued_at: null,
+        prospect_details_removed: false,
+      },
+    };
+    from.mockReturnValueOnce(builder({ data: [row], error: null }));
+    const sessions = await listEventDetailSessions('rep', 'event');
+    expect(sessions[0]).toMatchObject({ has_rep_pitch: true });
+    expect(sessions[0]).not.toHaveProperty('rep_pitch');
+    // Review before live is on and nothing is approved, yet their own words go live.
+    expect(eventFunnel(sessions, true)).toMatchObject({ live: 1, held: 0 });
+  });
+
   it('reads all board pages and flags only open replies within the rep’s active sessions', async () => {
     const rows = Array.from({ length: 500 }, (_, index) => ({
       id: String(index + 1),
@@ -176,6 +212,11 @@ describe('rep reads', () => {
             : [session];
       return builder({ data, error: null });
     });
+    resultsForEvent.mockResolvedValueOnce({
+      event,
+      results: eventResults({ sessions: [], events: [], bookings: [], ratings: [] }),
+    });
+
     const pages = await Promise.all([
       EventsPage(),
       EventResultsPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }),
@@ -190,7 +231,7 @@ describe('rep reads', () => {
         `class="${styles.toFix} ${styles.attention}" href="/people?event=${id}&amp;filter=needs-you"`,
       );
       expect(html).toContain('1 to fix');
-      expect(html).toContain('1 missing conversation');
+      expect(html).toContain('1 missing note');
     }
   });
 

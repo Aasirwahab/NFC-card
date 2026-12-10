@@ -5,7 +5,9 @@ import { leadProgress } from './lead-progress';
 type CardRow = Parameters<typeof cardServesPage>[0];
 
 /** The columns of one lead that decide its progress bar (`listEventCountSessions`). */
-export type FunnelSession = Parameters<typeof pageAvailability>[0] & {
+export type FunnelSession = Omit<Parameters<typeof pageAvailability>[0], 'rep_pitch'> & {
+  /** From the query: the rep wrote their own pitch (the text itself is not read here). */
+  has_rep_pitch: boolean;
   card_id: string | null;
   cards: CardRow | null;
   first_viewed_at: string | null;
@@ -22,7 +24,9 @@ export type FunnelSession = Parameters<typeof pageAvailability>[0] & {
 export function eventFunnel(sessions: FunnelSession[], reviewBeforeLive: boolean) {
   const funnel = { met: 0, live: 0, viewed: 0, booked: 0, cardFree: 0, held: 0 };
   for (const session of sessions) {
-    const availability = pageAvailability(session, reviewBeforeLive);
+    // The shared readiness logic reads the rep's pitch only to know whether it exists.
+    const pitch = session.has_rep_pitch ? 'rep pitch' : null;
+    const availability = pageAvailability({ ...session, rep_pitch: pitch }, reviewBeforeLive);
     const cardOk = session.cards ? cardServesPage(session.cards) : false;
     const [met, live, viewed, booked] = leadProgress({
       registered_at: '',
@@ -31,7 +35,7 @@ export function eventFunnel(sessions: FunnelSession[], reviewBeforeLive: boolean
       availability,
       enrichment_status: session.enrichment_status,
       enrichment_completed_at: null,
-      rep_pitch: session.rep_pitch ?? null,
+      rep_pitch: pitch,
       rep_pitch_edited_at: null,
       pitch_approved_at: null,
       pitch_approved_revision: session.pitch_approved_revision,
@@ -54,54 +58,179 @@ export function eventFunnel(sessions: FunnelSession[], reviewBeforeLive: boolean
 }
 
 /** The funnel's footnotes: only what is true, in the rep's words. */
-export function funnelNotes({ cardFree, held }: { cardFree: number; held: number }): string[] {
+export function funnelNotes({
+  met,
+  live,
+  cardFree,
+  held,
+}: {
+  met: number;
+  live: number;
+  cardFree: number;
+  held: number;
+}): string[] {
   const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
+  const other = Math.max(0, met - live - cardFree - held);
   return [
     ...(cardFree
       ? [`${cardFree} card-free ${plural(cardFree, 'lead has', 'leads have')} no page yet.`]
       : []),
     ...(held ? [`${held} ${plural(held, 'page is', 'pages are')} held for your review.`] : []),
+    ...(other
+      ? [
+          `${other} ${cardFree || held ? 'more ' : ''}${plural(other, 'person has', 'people have')} no live page yet.`,
+        ]
+      : []),
   ];
 }
 
-const clockHour = (timeZone: string) => {
-  const options = { hour: '2-digit', hourCycle: 'h23', timeZone } as const;
-  try {
-    return new Intl.DateTimeFormat('en-GB', options);
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' });
-  }
+const HOUR = 3_600_000;
+
+export type HourSlot = {
+  /** The clock hour (0-23) the slot starts at, or the first of two when `span` is 2. */
+  hour: number;
+  span: 1 | 2;
+  count: number;
+  /** The last slot of a today chart: the hour it is now. */
+  current: boolean;
+  /** Set only where the same clock hour happens twice that day (clocks going back). */
+  zone?: string;
 };
 
-/**
- * How many people were met in each hour of the day, in the rep's timezone. With `onlyDay`
- * ("YYYY-MM-DD", from `boardDate`) only that day counts; otherwise every day is folded together.
- */
-export function hourlyMet(registeredAt: string[], timeZone: string, onlyDay?: string): number[] {
-  const hour = clockHour(timeZone);
-  const hourly = Array<number>(24).fill(0);
-  for (const iso of registeredAt) {
-    const date = new Date(iso);
-    if (!Number.isFinite(date.getTime())) continue;
-    if (onlyDay && boardDate(date, timeZone) !== onlyDay) continue;
-    const slot = Number(hour.format(date));
-    hourly[slot] = (hourly[slot] ?? 0) + 1;
-  }
-  return hourly;
+function zoneParts(timeZone: string) {
+  const options = {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'shortOffset',
+  } as const;
+  const format = new Intl.DateTimeFormat('en-GB', { ...options, timeZone });
+  return (ms: number) => {
+    const part = (type: string) => format.formatToParts(ms).find((p) => p.type === type)?.value;
+    return {
+      hour: Number(part('hour')),
+      sinceHour: Number(part('minute')) * 60_000 + Number(part('second')) * 1000,
+      zone: part('timeZoneName') ?? '',
+    };
+  };
 }
 
-/** The hours the chart draws: first hour with someone met up to the last (or now), at least `min` wide. */
-export function chartWindow(hourly: number[], nowHour: number | null, min = 6) {
+/** Two hours in one: 00-01, 02-03, ... so a long event stays readable. */
+function binByTwo(slots: HourSlot[], aligned: boolean): HourSlot[] {
+  if (slots.length <= 12) return slots;
+  const bins: HourSlot[] = [];
+  const pad = aligned && slots[0] && slots[0].hour % 2 === 1 ? 1 : 0;
+  for (let i = -pad; i < slots.length; i += 2) {
+    const pair = slots.slice(Math.max(0, i), i + 2);
+    const [first] = pair;
+    if (!first) continue;
+    bins.push({
+      hour: i < 0 ? first.hour - 1 : first.hour,
+      span: 2,
+      count: pair.reduce((sum, slot) => sum + slot.count, 0),
+      current: pair.some((slot) => slot.current),
+    });
+  }
+  return bins;
+}
+
+/**
+ * Today's registrations by real hour in the rep's timezone, ending at the hour it is now, at
+ * least `min` wide. Each slot is one actual hour, so when the clocks go back the repeated hour
+ * is two slots (told apart by `zone`).
+ */
+export function todaySlots(
+  registeredAt: string[],
+  timeZone: string,
+  today: string,
+  now: Date,
+  min = 6,
+): HourSlot[] {
+  const at = zoneParts(safeZone(timeZone));
+  const hourStart = (ms: number) => ms - at(ms).sinceHour - (ms % 1000);
+  const counts = new Map<number, number>();
+  for (const iso of registeredAt) {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms) || boardDate(new Date(ms), timeZone) !== today) continue;
+    const start = hourStart(ms);
+    counts.set(start, (counts.get(start) ?? 0) + 1);
+  }
+  const last = hourStart(now.getTime());
+  const first = Math.min(last - (min - 1) * HOUR, ...counts.keys());
+  const slots: HourSlot[] = [];
+  for (let start = first; start <= last; start += HOUR) {
+    slots.push({
+      hour: at(start).hour,
+      span: 1,
+      count: counts.get(start) ?? 0,
+      current: start === last,
+      zone: at(start).zone,
+    });
+  }
+  const repeated = new Set(
+    slots
+      .filter((slot, i) => slots.findIndex((o) => o.hour === slot.hour) !== i)
+      .map((s) => s.hour),
+  );
+  return binByTwo(
+    slots.map((slot) => (repeated.has(slot.hour) ? slot : { ...slot, zone: undefined })),
+    false,
+  );
+}
+
+/** Every registration by local hour of the day, all dates folded together (past or undated events). */
+export function dayHourSlots(registeredAt: string[], timeZone: string, min = 6): HourSlot[] {
+  const at = zoneParts(safeZone(timeZone));
+  const hourly = Array<number>(24).fill(0);
+  for (const iso of registeredAt) {
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms)) hourly[at(ms).hour] = (hourly[at(ms).hour] ?? 0) + 1;
+  }
   const first = hourly.findIndex((count) => count > 0);
-  const lastMet = hourly.findLastIndex((count) => count > 0);
-  if (first === -1 && nowHour === null) return null;
-  let from = first === -1 ? (nowHour ?? 0) : first;
-  let to = Math.max(lastMet, nowHour ?? lastMet);
+  if (first === -1) return [];
+  let from = first;
+  let to = hourly.findLastIndex((count) => count > 0);
   while (to - from + 1 < min && (to < 23 || from > 0)) {
     if (to < 23) to++;
     else from--;
   }
-  return { from, to };
+  const slots = hourly
+    .slice(from, to + 1)
+    .map((count, i): HourSlot => ({ hour: from + i, span: 1, count, current: false }));
+  return binByTwo(slots, true);
+}
+
+function safeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone });
+    return timeZone;
+  } catch {
+    return 'UTC';
+  }
 }
 
 export const hourLabel = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
+
+/** The line under the chart: what a column is, and the hours it covers. */
+export function chartFoot(slots: HourSlot[], today: boolean): string {
+  const [first] = slots;
+  const last = slots.at(-1);
+  const binned = first?.span === 2;
+  const unit = today
+    ? binned
+      ? 'By 2 hours'
+      : 'By hour'
+    : `${binned ? 'Local 2-hour blocks' : 'Local hour of day'} · all dates`;
+  if (!first || !last) return unit;
+  return `${unit} · ${hourLabel(first.hour)} to ${hourLabel(last.hour + last.span - 1)}`;
+}
+
+/** One slot as text: "09:00, 3 met" (with the zone where an hour repeats, "to 10:00" for 2 hours). */
+export function slotText(slot: HourSlot): string {
+  const range =
+    slot.span === 2
+      ? `${hourLabel(slot.hour)} to ${hourLabel(slot.hour + 1)}`
+      : hourLabel(slot.hour);
+  return `${range}${slot.zone ? ` ${slot.zone}` : ''}, ${slot.count} met`;
+}

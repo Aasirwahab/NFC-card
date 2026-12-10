@@ -225,14 +225,42 @@ export async function listSessions(
   return readMany('rep sessions read', await query.returns<SessionListItem[]>());
 }
 
-export async function listEventCountSessions(userId: string, eventId?: string) {
+const EVENT_COUNT_COLUMNS =
+  'id, event_id, card_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)';
+
+type EventCountRow = Pick<
+  Row<'sessions'>,
+  | 'id'
+  | 'event_id'
+  | 'card_id'
+  | 'first_viewed_at'
+  | 'problems'
+  | 'custom_problems'
+  | 'enrichment_status'
+  | 'details_revision'
+  | 'pitch_approved_revision'
+  | 'rep_pitch'
+> & { bookings: { status: string }[] };
+
+/** What the event detail adds: when they were met, whether details are saved, and the card. */
+type EventDetailRow = EventCountRow &
+  Pick<Row<'sessions'>, 'registered_at' | 'details_completed_at'> & {
+    cards: Pick<
+      Row<'cards'>,
+      'status' | 'written_at' | 'verified_at' | 'screen_issued_at' | 'prospect_details_removed'
+    > | null;
+  };
+
+async function readEventSessions<T extends EventCountRow>(
+  userId: string,
+  eventId: string | undefined,
+  columns: string,
+) {
   const db = serviceClient();
   const readPage = async (after?: string) => {
     let query = db
       .from('sessions')
-      .select(
-        'id, event_id, card_id, registered_at, details_completed_at, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status), cards(status, written_at, verified_at, screen_issued_at, prospect_details_removed)',
-      )
+      .select(columns)
       .eq('user_id', userId)
       .eq('status', 'active')
       .is('erasure_requested_at', null)
@@ -240,7 +268,7 @@ export async function listEventCountSessions(userId: string, eventId?: string) {
       .limit(SESSION_PAGE_SIZE);
     if (eventId) query = query.eq('event_id', eventId);
     if (after) query = query.gt('id', after);
-    return readMany('rep event count sessions read', await query);
+    return readMany('rep event count sessions read', await query.returns<T[]>());
   };
 
   const sessions = await readSessionPages(readPage);
@@ -248,6 +276,20 @@ export async function listEventCountSessions(userId: string, eventId?: string) {
     ...session,
     has_rep_pitch: Boolean(rep_pitch?.trim()),
   }));
+}
+
+/** The lean read the Events list uses. */
+export function listEventCountSessions(userId: string, eventId?: string) {
+  return readEventSessions<EventCountRow>(userId, eventId, EVENT_COUNT_COLUMNS);
+}
+
+/** The wider read for one event's detail screen (adds the card and the times). */
+export function listEventDetailSessions(userId: string, eventId: string) {
+  return readEventSessions<EventDetailRow>(
+    userId,
+    eventId,
+    `${EVENT_COUNT_COLUMNS}, registered_at, details_completed_at, cards(status, written_at, verified_at, screen_issued_at, prospect_details_removed)`,
+  );
 }
 
 /**

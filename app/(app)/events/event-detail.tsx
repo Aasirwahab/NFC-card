@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { chartWindow, hourLabel } from '@/lib/rep/event-detail';
+import { hourLabel, slotText, type HourSlot } from '@/lib/rep/event-detail';
 import styles from '../signal.module.css';
 
 /** A 3 x 5 dot grid per digit: 1 is a lit dot. */
@@ -47,67 +47,57 @@ export function DotNumber({ value }: { value: number }) {
 }
 
 /**
- * The by-hour dot chart, drawn from the first hour someone was met to now (today) or the last
- * hour (any other day). The hourly counts are also its text.
+ * The by-hour dot chart: one column per hour (per two hours when there are more than 12). The
+ * dots and the axis share one plot width, so the end label sits under the last column. The
+ * counts are also its text.
  */
-export function HourlyDots({
-  hourly,
-  currentHour,
-}: {
-  hourly: number[];
-  /** The hour now in the rep's timezone, only when the chart is for today. */
-  currentHour: number | null;
-}) {
-  const window = chartWindow(hourly, currentHour);
-  if (!window) return null;
-  const { from, to } = window;
-  const hours = hourly.slice(from, to + 1);
-  const peak = Math.max(5, ...hours);
-  const summary = hours
-    .flatMap((count, index) => (count ? [`${hourLabel(from + index)}, ${count} met`] : []))
-    .join('; ');
-  const endLabel = currentHour === null ? String(to).padStart(2, '0') : 'Now';
-  const endHour = currentHour ?? to;
+export function HourlyDots({ slots }: { slots: HourSlot[] }) {
+  const [first] = slots;
+  const last = slots.at(-1);
+  if (!first || !last) return null;
+  const peak = Math.max(5, ...slots.map(({ count }) => count));
+  const summary = slots.flatMap((slot) => (slot.count ? [slotText(slot)] : [])).join('; ');
+  const now = last.current ? ` Now ${hourLabel(last.hour + last.span - 1)}.` : '';
+  const endLabel = last.current ? 'Now' : String(last.hour + last.span - 1).padStart(2, '0');
 
   return (
     <figure
       className={styles.chart}
-      style={{ '--cols': String(hours.length) } as CSSProperties}
-      aria-label={`By hour. ${summary || 'Nobody met yet'}.`}
+      style={{ '--cols': String(slots.length) } as CSSProperties}
+      aria-label={`${first.span === 2 ? 'By 2 hours' : 'By hour'}. ${summary || 'Nobody met yet'}.${now}`}
     >
-      <svg viewBox={`0 0 ${hours.length * 6} 40`} aria-hidden="true">
-        {hours.map((count, index) => (
-          <g key={from + index} data-current={from + index === currentHour}>
-            <circle
-              className={styles.hourTick}
-              cx={index * 6 + 3}
-              cy="37"
-              r={from + index === currentHour ? 2.4 : 1.2}
-            />
-            {Array.from({ length: count ? Math.ceil((count * 5) / peak) : 0 }, (_, level) => (
-              <circle key={level} cx={index * 6 + 3} cy={30 - level * 6} r="2.4" />
-            ))}
-          </g>
-        ))}
-      </svg>
-      <div className={`${styles.chartAxis} ${styles.label}`} aria-hidden="true">
-        <span>{String(from).padStart(2, '0')}</span>
-        <span
-          className={styles.chartNow}
-          style={
-            {
-              '--hour-position': `${((endHour - from + 0.5) / hours.length) * 100}%`,
-            } as CSSProperties
-          }
-        >
-          {endLabel}
-        </span>
+      <div className={styles.plot}>
+        <svg viewBox={`0 0 ${slots.length * 6} 40`} aria-hidden="true">
+          {slots.map((slot, index) => (
+            <g key={index} data-current={slot.current}>
+              <circle
+                className={styles.hourTick}
+                cx={index * 6 + 3}
+                cy="37"
+                r={slot.current ? 2.4 : 1.2}
+              />
+              {Array.from(
+                { length: slot.count ? Math.ceil((slot.count * 5) / peak) : 0 },
+                (_, level) => (
+                  <circle key={level} cx={index * 6 + 3} cy={30 - level * 6} r="2.2" />
+                ),
+              )}
+            </g>
+          ))}
+        </svg>
+        <div className={`${styles.chartAxis} ${styles.label}`} aria-hidden="true">
+          <span>{String(first.hour).padStart(2, '0')}</span>
+          <span>{endLabel}</span>
+        </div>
       </div>
     </figure>
   );
 }
 
-/** Met, Page live, Viewed, Booked as bars of people. Booked is the success colour. */
+/**
+ * Met, Page live, Viewed, Booked as bars of people. Booked is the success colour. A zero is a
+ * short baseline, never an empty full-height track.
+ */
 export function FunnelBars({
   steps,
 }: {
@@ -118,7 +108,12 @@ export function FunnelBars({
     <ul className={styles.funnelBars}>
       {steps.map(({ label, value, booked }) => (
         <li key={label}>
-          <span className={styles.funnelTrack} data-booked={booked} aria-hidden="true">
+          <span
+            className={styles.funnelTrack}
+            data-booked={booked && value > 0}
+            data-zero={value === 0}
+            aria-hidden="true"
+          >
             <span style={{ height: `${(value / most) * 100}%` }} />
           </span>
           <span className={styles.number}>{value}</span>

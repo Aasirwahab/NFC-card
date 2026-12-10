@@ -13,7 +13,7 @@ export function LeadAttention({
 }) {
   const reasons = [
     [Math.max(0, counts.review), 'review note'],
-    [Math.max(0, counts.missing), 'missing conversation'],
+    [Math.max(0, counts.missing), 'missing note'],
     [Math.max(0, counts.safe), 'draft to check'],
     [Math.max(0, counts.booked), 'booked lead'],
   ] as const;
