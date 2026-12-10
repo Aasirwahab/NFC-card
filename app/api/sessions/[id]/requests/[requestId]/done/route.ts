@@ -1,15 +1,17 @@
 import { z } from 'zod';
 import { fail, json, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
+import { sameOrigin } from '@/lib/security/origin';
 
 export const POST = withRep(
   async (
     rep,
-    _request,
+    request,
     context: {
       params: Promise<{ id: string; requestId: string }>;
     },
   ) => {
+    if (!sameOrigin(request)) return fail('forbidden', 403);
     const parsed = z.object({ id: z.uuid(), requestId: z.uuid() }).safeParse(await context.params);
     if (!parsed.success) return fail('request_not_found', 404);
     const { data, error } = await serviceClient().rpc('mark_prospect_request_done', {

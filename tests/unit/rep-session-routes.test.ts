@@ -12,12 +12,17 @@ vi.mock('@/lib/env', () => ({ env: { NEXT_PUBLIC_APP_URL: 'https://app.example' 
 
 import { POST as setChannel } from '@/app/api/sessions/[id]/channel/route';
 import { POST as markMet } from '@/app/api/sessions/[id]/followup/met/route';
+import { POST as markSent } from '@/app/api/sessions/[id]/followup/sent/route';
+import { POST as requestDone } from '@/app/api/sessions/[id]/requests/[requestId]/done/route';
 
 const id = '11111111-1111-4111-8111-111111111111';
-const context = { params: Promise.resolve({ id }) };
+const requestId = '22222222-2222-4222-8222-222222222222';
+const context = { params: Promise.resolve({ id, requestId }) };
 const routes = [
   ['channel', setChannel, JSON.stringify({ channel: 'email' })],
   ['followup/met', markMet, undefined],
+  ['followup/sent', markSent, undefined],
+  [`requests/${requestId}/done`, requestDone, undefined],
 ] as const;
 const post = (
   path: string,

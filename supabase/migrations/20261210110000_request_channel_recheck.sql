@@ -7,6 +7,24 @@ set local lock_timeout = '5s';
 
 -- Phone off and "call is not in channels" always agree (the app writes them together). A
 -- contradictory row would expose tel: and the vCard phone while the request route refuses Call.
+-- The earlier CHECK allowed contradictions, so rows are reconciled first, keeping Phone off
+-- wherever the rep's list hides it: Phone off with 'call' listed loses 'call'; Phone on with no
+-- 'call' in the list becomes Phone off.
+update public.profiles
+   set followup_prefs = jsonb_set(
+         followup_prefs, '{channels}',
+         coalesce((select jsonb_agg(e order by n)
+                     from jsonb_array_elements(followup_prefs -> 'channels') with ordinality t(e, n)
+                    where e <> '"call"'::jsonb), '[]'::jsonb))
+ where followup_prefs is not null
+   and (followup_prefs ->> 'phone_off')::boolean
+   and followup_prefs -> 'channels' @> '"call"'::jsonb;
+update public.profiles
+   set followup_prefs = jsonb_set(followup_prefs, '{phone_off}', 'true'::jsonb)
+ where followup_prefs is not null
+   and not (followup_prefs ->> 'phone_off')::boolean
+   and not (followup_prefs -> 'channels' @> '"call"'::jsonb);
+
 alter table public.profiles
   add constraint profiles_followup_prefs_phone_check check (
     followup_prefs is null

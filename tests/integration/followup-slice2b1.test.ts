@@ -139,6 +139,67 @@ describe('the channel is rechecked inside the write', () => {
   });
 });
 
+describe('upgrading rows the earlier checks allowed', () => {
+  it('reconciles contradictory Phone prefs, and keeps a LinkedIn slug the old CHECK accepted', async () => {
+    const old = await createTestDb('20261210110000');
+    try {
+      const prefsOf = async (prefs: unknown) => {
+        const { userId, eventId, codes } = await seedFixture(old, { cards: 1 });
+        await old.query('update public.profiles set followup_prefs = $2::jsonb where id = $1', [
+          userId,
+          JSON.stringify(prefs),
+        ]);
+        return { userId, eventId, code: codes[0]! };
+      };
+      const hidden = await prefsOf({ v: 1, channels: ['call', 'email'], phone_off: true });
+      const shown = await prefsOf({ v: 1, channels: ['email'], phone_off: false });
+      const fine = await prefsOf({ v: 1, channels: ['call', 'email'], phone_off: false });
+
+      // A long slug the earlier API and CHECK accepted, in a request that is now withdrawn.
+      const sessionId = crypto.randomUUID();
+      await old.query(`select * from public.register_card($1, $2, $3, $4, 'Rep', null)`, [
+        sessionId,
+        fine.code,
+        fine.eventId,
+        fine.userId,
+      ]);
+      await old.query('update public.sessions set first_viewed_at = now() where id = $1', [
+        sessionId,
+      ]);
+      const longLink = `https://www.linkedin.com/in/${'a'.repeat(150)}`;
+      await old.query(
+        `select * from public.replace_prospect_request($1, 'details', 'linkedin', $2, null, '2026-12-10-v2', $3, null)`,
+        [sessionId, longLink, hash],
+      );
+
+      await old.exec(
+        readFileSync('supabase/migrations/20261210110000_request_channel_recheck.sql', 'utf8'),
+      );
+      const read = async (userId: string) =>
+        (
+          await old.query<{ p: unknown }>(
+            'select followup_prefs as p from public.profiles where id = $1',
+            [userId],
+          )
+        ).rows[0]!.p;
+      expect(await read(hidden.userId)).toEqual({ v: 1, channels: ['email'], phone_off: true });
+      expect(await read(shown.userId)).toEqual({ v: 1, channels: ['email'], phone_off: true });
+      expect(await read(fine.userId)).toEqual({
+        v: 1,
+        channels: ['call', 'email'],
+        phone_off: false,
+      });
+      const kept = await old.query<{ contact_value: string }>(
+        'select contact_value from public.prospect_requests where session_id = $1',
+        [sessionId],
+      );
+      expect(kept.rows).toEqual([{ contact_value: longLink }]);
+    } finally {
+      await old.close();
+    }
+  });
+});
+
 describe('LinkedIn prospect requests', () => {
   it('accepts a canonical /in/ profile link and rejects any other LinkedIn-channel contact', async () => {
     const { sessionId } = await lead();

@@ -3,6 +3,21 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
+// ReachBy's useState calls in order: override, sent, notes, doneFor, busy, error, warn, seenKey.
+// A test seeds the ones it needs by position; the rest use real state.
+const seeds = vi.hoisted(() => ({ byCall: {} as Record<number, unknown>, calls: 0 }));
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>();
+  return {
+    ...react,
+    useState: (initial: unknown) => {
+      const at = ++seeds.calls;
+      const seeded = at in seeds.byCall;
+      return react.useState(seeded ? seeds.byCall[at] : initial);
+    },
+  };
+});
+
 import { ReachBy } from '@/app/(app)/sessions/[id]/edit/reach-by';
 import { DEFAULT_FOLLOWUP_PREFS } from '@/lib/domain/followup-prefs';
 import { reachOptions } from '@/lib/domain/reach-by';
@@ -65,4 +80,46 @@ it('shows the channel the server now says, not the one it first rendered with', 
   expect(dock({ initial: 'email', request: { ...ask, id: 'r2', channel: 'email' } })).toContain(
     'Reach by: Email',
   );
+});
+
+function seeded(byCall: Record<number, unknown>, props: Parameters<typeof dock>[0]) {
+  seeds.byCall = byCall;
+  seeds.calls = 0;
+  try {
+    return dock(props);
+  } finally {
+    seeds.byCall = {};
+  }
+}
+
+it('still confirms Marked as sent on a lead already met in person, once the ask has closed', () => {
+  const html = seeded({ 2: '' }, { metInPerson: true });
+  expect(html).toContain('Marked as sent. Met in person.');
+  expect(html).not.toContain('Met in person. Nothing to send.');
+});
+
+it('arms Mark as sent only for the ask and channel the action was taken for', () => {
+  const props = { request: ask, initial: 'whatsapp' as const };
+  const armed = seeded({ 4: { key: 'r1|whatsapp', kind: 'opened' } }, props);
+  expect(armed).toContain('Mark as sent');
+  // A late answer for the earlier ask r0 (or another channel) must not show the button for r1.
+  expect(seeded({ 4: { key: 'r0|whatsapp', kind: 'opened' } }, props)).not.toContain(
+    'Mark as sent',
+  );
+  expect(seeded({ 4: { key: 'r1|email', kind: 'opened' } }, props)).not.toContain('Mark as sent');
+});
+
+it('offers a retry that revalidates after a hand-off, and says Copied only after a real copy', () => {
+  const props = { request: ask, initial: 'whatsapp' as const };
+  expect(seeded({ 4: { key: 'r1|whatsapp', kind: 'opened' } }, props)).toContain(
+    'Did not open? Try again.',
+  );
+  const linkedin = {
+    request: { ...ask, channel: 'linkedin' as const },
+    initial: 'linkedin' as const,
+  };
+  const opened = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' } }, linkedin);
+  expect(opened).toContain('LinkedIn did not open? Try again.');
+  expect(opened).not.toContain('Copied.');
+  expect(seeded({ 4: { key: 'r1|linkedin', kind: 'copied' } }, linkedin)).toContain('Copied.');
 });

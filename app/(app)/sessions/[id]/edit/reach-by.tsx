@@ -61,14 +61,23 @@ export function ReachBy({
   // confirmation shows after the refresh; a different ask hides it.
   const [sent, setSent] = useState<string | null>(null);
   const [notes, setNotes] = useState<Partial<Record<RequestChannel, string>>>({});
-  const [done, setDone] = useState<'copied' | 'opened' | null>(null);
+  // What the rep has done, keyed to the ask and channel it was done for: a late answer for an
+  // earlier ask or channel can never arm Mark as sent for the current one.
+  const [doneFor, setDoneFor] = useState<{ key: string; kind: 'copied' | 'opened' } | null>(null);
+  const actionKey = `${requestKey}|${channel ?? ''}`;
+  const done = doneFor?.key === actionKey ? doneFor.kind : null;
+  // The ask on screen right now, for dropping callbacks that belong to an earlier one.
+  const current = useRef(actionKey);
+  useEffect(() => {
+    current.current = actionKey;
+  }, [actionKey]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [warn, setWarn] = useState(false);
   const [seenKey, setSeenKey] = useState(requestKey);
   if (seenKey !== requestKey) {
     setSeenKey(requestKey);
-    setDone(null);
+    setDoneFor(null);
     setNotes({});
     setBusy(false);
     setWarn(false);
@@ -112,7 +121,7 @@ export function ReachBy({
     if (!other) sheet.current?.close();
     if (next === channel) return;
     setOverride({ key: requestKey, channel: next });
-    setDone(null);
+    setDoneFor(null);
     setError('');
     saves.current = saves.current
       .then(() =>
@@ -128,38 +137,57 @@ export function ReachBy({
 
   /**
    * The ask on screen may have been withdrawn or replaced since it was drawn. Before opening
-   * anything for it, check that this exact request is still open; if not, refresh instead.
+   * anything for it, check that this exact request is still open; if not, refresh instead. False
+   * also when the dock has moved to another ask or channel meanwhile (nothing is touched then).
+   * A confirmed request has the same contact the destination was built from (the check compares
+   * it), so the destination used is the verified one.
    */
-  async function stillOpen(): Promise<boolean> {
-    if (!request) return true;
+  async function stillOpen(captured: string): Promise<boolean> {
     try {
-      if (await recheckRequest({ ...request, sessionId })) return true;
-      setError('This request has changed or was cancelled. Refreshing.');
-      router.refresh();
+      if (request && !(await recheckRequest({ ...request, sessionId }))) {
+        if (current.current !== captured) return false;
+        setError('This request has changed or was cancelled. Refreshing.');
+        router.refresh();
+        return false;
+      }
     } catch {
-      setError('Could not check this request. Please try again in a moment.');
+      if (current.current === captured)
+        setError('Could not check this request. Please try again in a moment.');
+      return false;
     }
-    return false;
+    return current.current === captured;
   }
 
   async function openLink(href: string) {
+    const captured = actionKey;
     setError('');
-    if (!(await stillOpen())) return;
-    setDone('opened');
+    if (!(await stillOpen(captured))) return;
+    setDoneFor({ key: captured, kind: 'opened' });
+    // A browser that refuses this navigation leaves the retry button below the message.
     window.location.href = href;
   }
 
+  /** Opens LinkedIn only: the copy was already tried (and said so if it failed). */
+  async function openLinkedin(url: string) {
+    const captured = actionKey;
+    setError('');
+    if (!(await stillOpen(captured))) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setDoneFor((now) => (now?.key === captured ? now : { key: captured, kind: 'opened' }));
+  }
+
   async function copyThenOpen(url: string) {
+    const captured = actionKey;
     setError('');
     if (over) return;
-    // The copy starts inside the tap, so it is not a clipboard call outside a user gesture. The
-    // tab opens only once the ask is confirmed still open; the link under the message opens it
-    // if the browser blocked the tab.
-    const copying = copyText(text);
-    if (!(await stillOpen())) return;
+    // Nothing is copied or opened until the ask is confirmed still open. If the browser needs a
+    // fresh tap for the clipboard or the tab, the copy says so and the retry button is that tap.
+    if (!(await stillOpen(captured))) return;
+    const copied = await copyText(text);
+    if (current.current !== captured) return;
     window.open(url, '_blank', 'noopener,noreferrer');
-    setDone('copied');
-    if (!(await copying)) setError(MANUAL_COPY);
+    setDoneFor({ key: captured, kind: copied ? 'copied' : 'opened' });
+    if (!copied) setError(MANUAL_COPY);
   }
 
   /** Clipboard access can be missing or refused: never let it throw out of a tap. */
@@ -178,26 +206,31 @@ export function ReachBy({
   }
 
   async function markSent(kind: 'sent' | 'met' = 'sent') {
+    // The ask this tap was made for: the request and the confirmation both use it.
+    const captured = actionKey;
+    const requestId = request?.id ?? null;
+    const key = requestKey;
     setBusy(true);
     setError('');
     try {
       // Sent with an open ask completes that exact request (under the session lock); met in
       // person, and a send nobody asked for, use the follow-up endpoints.
-      await apiSend(followupPath(sessionId, kind, request?.id ?? null), 'POST');
-      if (kind === 'sent') setSent(requestKey);
+      await apiSend(followupPath(sessionId, kind, requestId), 'POST');
+      if (kind === 'sent') setSent(key);
       router.refresh();
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : 0;
+      if (status === 404 && requestId) router.refresh();
+      if (current.current !== captured) return;
       setError(
         status === 409
           ? 'This follow-up is already closed.'
-          : status === 404 && request
+          : status === 404 && requestId
             ? 'This request has changed or was cancelled. Refreshing.'
             : 'Could not save. Try again.',
       );
-      if (status === 404 && request) router.refresh();
     } finally {
-      setBusy(false);
+      if (current.current === captured) setBusy(false);
     }
   }
 
@@ -214,6 +247,7 @@ export function ReachBy({
   const link = target?.href;
   // Met in person with nothing asked: nothing to send. An open ask still gets its action.
   const idle = metInPerson && !request;
+  const showSent = sent !== null && (sent === requestKey || requestKey === '');
   return (
     <section aria-label="Follow up" className="my-4 grid gap-3">
       {channel === 'linkedin' && link && !idle ? (
@@ -253,11 +287,11 @@ export function ReachBy({
       >
         {idle ? (
           <p role="status" className="text-ink py-2 text-center text-sm">
-            Met in person. Nothing to send.
+            {showSent ? 'Marked as sent. Met in person.' : 'Met in person. Nothing to send.'}
           </p>
         ) : (
           <>
-            {sent !== null && (sent === requestKey || requestKey === '') ? (
+            {showSent ? (
               <p role="status" className="text-ink text-sm">
                 Marked as sent{request ? `. ${first} will see you replied` : ''}.
               </p>
@@ -268,15 +302,19 @@ export function ReachBy({
                     ? `Copied. Tap Mark as sent once you've sent it in ${channel ? channelLabels[channel] : 'the app'}.`
                     : `Opened. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                 </p>
-                {channel === 'linkedin' && link ? (
-                  <a
-                    href={link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-ink-2 text-sm underline"
+                {link ? (
+                  // Revalidates the ask each time, so a withdrawn contact is never reopened.
+                  <button
+                    type="button"
+                    className="text-ink-2 min-h-11 text-left text-sm underline"
+                    onClick={() =>
+                      void (channel === 'linkedin' ? openLinkedin(link) : openLink(link))
+                    }
                   >
-                    LinkedIn did not open? Open it here.
-                  </a>
+                    {channel === 'linkedin'
+                      ? 'LinkedIn did not open? Try again.'
+                      : 'Did not open? Try again.'}
+                  </button>
                 ) : null}
                 <button
                   type="button"
@@ -317,7 +355,7 @@ export function ReachBy({
               ) : (
                 <a
                   href={link}
-                  onClick={() => setDone('opened')}
+                  onClick={() => setDoneFor({ key: actionKey, kind: 'opened' })}
                   className={`${signal.primary} w-full`}
                 >
                   {actionLabel[channel]}
