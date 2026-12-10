@@ -225,9 +225,9 @@ export function leadSubtitle(
 export function askActionLabel(channel: RequestChannel, first: string): string {
   switch (channel) {
     case 'linkedin':
-      return `Message ${first} on LinkedIn`;
+      return `Message ${first}`; // the "in" icon and the ask line name the channel; keeps it one line at 320px
     case 'whatsapp':
-      return `Message ${first} on WhatsApp`;
+      return `WhatsApp ${first}`;
     case 'email':
       return `Email ${first}`;
     case 'call':

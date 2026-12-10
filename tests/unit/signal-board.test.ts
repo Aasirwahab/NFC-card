@@ -222,8 +222,8 @@ it('treats a lead met in person as done for follow-up, but a new ask still reach
 
 describe('the Reply now action', () => {
   it('names what the rep does for the prospect', () => {
-    expect(askActionLabel('linkedin', 'Priya')).toBe('Message Priya on LinkedIn');
-    expect(askActionLabel('whatsapp', 'Priya')).toBe('Message Priya on WhatsApp');
+    expect(askActionLabel('linkedin', 'Priya')).toBe('Message Priya');
+    expect(askActionLabel('whatsapp', 'Priya')).toBe('WhatsApp Priya');
     expect(askActionLabel('email', 'Priya')).toBe('Email Priya');
     expect(askActionLabel('call', 'Priya')).toBe('Call Priya');
     expect(askActionLabel('text', 'Priya')).toBe('Text Priya');

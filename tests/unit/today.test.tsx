@@ -122,7 +122,7 @@ describe('Today sections', () => {
     expect(html).toContain('>18:00</time>');
     expect(html).not.toContain('Today 18:00');
     expect(html).toContain('Ops director signs off');
-    expect(html).toContain('Message Mei on LinkedIn');
+    expect(html).toContain('Message Mei');
     expect(html).toContain('<svg');
     expect(html).not.toContain('aria-label="Problems"');
     expect(html).not.toContain('just now');
