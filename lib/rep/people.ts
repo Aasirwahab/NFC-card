@@ -1,4 +1,4 @@
-import type { LeadGroup } from '@/lib/rep/board';
+import { shortDate, type LeadGroup } from '@/lib/rep/board';
 
 /** One person on the People tab: plain data, so it can cross to the client list. */
 export type PeopleLead = {
@@ -90,10 +90,10 @@ export function newestEventsFirst<T extends { id: string; name: string; eventDat
     .map(({ event }) => event);
 }
 
-/** "2026-12-08" as "08.12". */
+/** "2026-12-08" as "8 Dec". */
 export function eventShortDate(eventDate: string | null): string | null {
-  const match = /^\d{4}-(\d{2})-(\d{2})/.exec(eventDate ?? '');
-  return match ? `${match[2]}.${match[1]}` : null;
+  const match = /^\d{4}-\d{2}-\d{2}/.exec(eventDate ?? '');
+  return match ? shortDate(match[0]) || null : null;
 }
 
 export type EventSection = {

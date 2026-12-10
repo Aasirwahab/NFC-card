@@ -10,7 +10,6 @@ import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 export function LeadSummary({
   company,
   eventName,
-  metOn,
   ask,
   steps,
   now,
@@ -18,8 +17,6 @@ export function LeadSummary({
 }: {
   company: string | null;
   eventName: string | null;
-  /** dd.mm the lead was met, in the rep's time zone. */
-  metOn: string;
   /** `when` is the dated text from the Today board's own formatter. */
   ask: { channel: RequestChannel; at: string; when: string } | null;
   steps: ProgressStep[];
@@ -29,19 +26,16 @@ export function LeadSummary({
   const filled = filledSteps(steps);
   return (
     <>
-      <p className="text-ink-2 truncate text-sm">
-        {company ? (
-          <>
-            <bdi dir="auto">{company}</bdi> ·{' '}
-          </>
-        ) : null}
-        {eventName ? (
-          <>
-            <bdi dir="auto">{eventName}</bdi> ·{' '}
-          </>
-        ) : null}
-        {metOn}
-      </p>
+      {company ? (
+        <p className="text-ink-2 truncate text-sm">
+          <bdi dir="auto">{company}</bdi>
+        </p>
+      ) : null}
+      {eventName ? (
+        <p className={`${signal.label} truncate`}>
+          <bdi dir="auto">{eventName}</bdi>
+        </p>
+      ) : null}
       {ask ? (
         <p className={`${signal.label} ${signal.requestAsk} ${signal.askPill}`}>
           <span className={`${signal.queueDot} ${signal.askDot}`} aria-hidden="true" />

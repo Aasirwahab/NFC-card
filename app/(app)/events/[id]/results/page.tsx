@@ -66,7 +66,9 @@ export default async function EventDetailPage({ params }: PageProps<'/events/[id
           <h1 className={styles.screenTitle}>
             <bdi>{event.name}</bdi>
           </h1>
-          {live ? null : <p className={styles.label}>{formatEventDate(event.event_date)}</p>}
+          {live || !event.event_date ? null : (
+            <p className={styles.label}>{formatEventDate(event.event_date)}</p>
+          )}
         </div>
         {live ? (
           <span className={styles.activeEvent}>
@@ -92,12 +94,11 @@ export default async function EventDetailPage({ params }: PageProps<'/events/[id
           <h2 id="funnel" className={styles.label}>
             02 Funnel
           </h2>
-          <p className={styles.label}>People, not percentages</p>
         </div>
         <FunnelBars
           steps={[
             { label: 'Met', value: funnel.met },
-            { label: 'Page live', value: funnel.live },
+            { label: 'Live', value: funnel.live },
             { label: 'Viewed', value: funnel.viewed },
             { label: 'Booked', value: funnel.booked, booked: true },
           ]}

@@ -119,7 +119,8 @@ describe('Today sections', () => {
       ],
       [summit('2026-12-08')],
     );
-    expect(html).toContain('Message on LinkedIn');
+    expect(html).toContain('LinkedIn');
+    expect(html).not.toContain('Message on LinkedIn');
     expect(html).toContain('>18:00</time>');
     expect(html).not.toContain('Today 18:00');
     expect(html).toContain('Ops director signs off');
@@ -132,7 +133,7 @@ describe('Today sections', () => {
   it('needs-you cards: plain action on the right and one status line', () => {
     const html = today(leads(), [summit('2026-12-08')]);
     expect(html).toContain('Add notes');
-    expect(html.replace(/<!-- -->/g, '')).toContain('Met 18:00 · <time');
+    expect(html).not.toContain('Met 18:00');
     expect(html).toContain('just now');
   });
 
@@ -171,19 +172,19 @@ describe('Today sections', () => {
     );
     expect(html).toContain('Reply now · 1');
     expect(html).toContain('Email Booked');
-    expect(html).toContain('Meeting · Wed 09.12 · 15:00');
+    expect(html).toContain('Meeting · Wed 9 Dec · 15:00');
     expect(html).not.toContain('Nobody is waiting on you.');
   });
 
   it('keeps the ask dot and the time together on the ask line', () => {
     const html = today([session('a', { openRequest: asked('linkedin') })], []);
-    expect(html).toMatch(/askDot[^>]*><\/span>Message on LinkedIn.*nowrap[^>]*>· <time/);
+    expect(html).toMatch(/askDot[^>]*><\/span>LinkedIn.*nowrap[^>]*>· <time/);
   });
 
-  it('links the quiet week to People as Browse People', () => {
+  it('links the quiet week to People as All people', () => {
     const rows = Array.from({ length: 7 }, (_, i) => session(`w${i}`));
     const html = today(rows, []);
-    expect(html).toContain('Browse People');
+    expect(html).toContain('All people');
     expect(html).toContain('href="/people"');
     expect(html).not.toContain('See all 7 in People');
   });

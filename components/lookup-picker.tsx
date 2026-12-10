@@ -169,7 +169,7 @@ export function LookupPicker({
   const clearResult = () => setResult(null);
 
   return (
-    <div className="mt-1.5 text-[13px]">
+    <div className="mt-1.5 text-[13px] empty:hidden">
       {busy ? (
         <p className="text-ink-3" role="status">
           {busyText}

@@ -97,7 +97,7 @@ describe('capture scanner', () => {
     expect(html).toContain(label);
     expect(html).toContain('capture="environment"');
     expect(html).toMatch(
-      /Details<\/a>.*Their page<\/a>.*Connect a card.*Their name.*Company.*WhatsApp or phone.*What did they raise\?.*Private · Only you.*Shown to them/,
+      /Details<\/a>.*Their page<\/a>.*Connect a card.*Name.*Company.*WhatsApp or phone.*What did they raise\?.*Private note.*Shown to them/,
     );
     expect(html).toContain('Unnamed lead');
   });

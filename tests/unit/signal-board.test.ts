@@ -149,7 +149,7 @@ describe('Signal board', () => {
     const format = boardTimestamp(boardDateContext(new Date('2026-12-10T08:00:00Z'), 'Asia/Dubai'));
     expect(format(Date.parse('2026-12-10T13:30:00Z'))).toBe('Today 17:30');
     expect(format(Date.parse('2026-12-09T13:30:00Z'))).toBe('Yesterday 17:30');
-    expect(format(Date.parse('2026-12-07T13:30:00Z'))).toBe('Mon 07.12 · 17:30');
+    expect(format(Date.parse('2026-12-07T13:30:00Z'))).toBe('Mon 7 Dec · 17:30');
     expect(format(Date.parse('2026-12-09T21:00:00Z'))).toBe('Today 01:00');
     expect(format(Date.parse('invalid-date'))).toBe('Unknown time');
   });

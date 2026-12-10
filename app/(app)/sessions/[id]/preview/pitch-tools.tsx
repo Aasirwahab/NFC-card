@@ -115,6 +115,33 @@ export function PitchTools({
     }
   }
 
+  const editButtons = (
+    <>
+      <Button
+        variant="secondary"
+        className={`min-h-11 px-3 ${signal.buttonCaps}`}
+        onClick={() => {
+          // Start from what is on the page now, not from an earlier edit.
+          setText(shownPitch);
+          setEditing(true);
+        }}
+      >
+        {safeNoteLive ? 'Edit and send' : 'Edit'}
+      </Button>
+      <Button
+        variant="secondary"
+        className={`min-h-11 px-3 ${signal.buttonCaps}`}
+        onClick={() => {
+          // Their own words from a blank page. Optional, and it replaces the AI's version.
+          setText('');
+          setEditing(true);
+        }}
+      >
+        Write my own
+      </Button>
+    </>
+  );
+
   return (
     <section className="mt-5 flex flex-col gap-3">
       {edited ? (
@@ -169,36 +196,26 @@ export function PitchTools({
           </div>
         </div>
       ) : (
-        <div className={safeNoteLive ? signal.reviewActions : 'flex flex-wrap gap-2'}>
+        <>
           {safeNoteLive ? (
-            <Button disabled={busy} onClick={keepSafeNote}>
-              {busy ? 'Saving…' : 'Keep safe note'}
-            </Button>
+            <div className={signal.reviewActions}>
+              <Button disabled={busy} onClick={keepSafeNote}>
+                {busy ? 'Saving…' : 'Keep safe note'}
+              </Button>
+              {editButtons}
+            </div>
           ) : null}
-          <Button
-            variant="secondary"
-            onClick={() => {
-              // Start from what is on the page now, not from an earlier edit.
-              setText(shownPitch);
-              setEditing(true);
-            }}
-          >
-            {safeNoteLive ? 'Edit and send' : 'Edit the pitch'}
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              // Their own words from a blank page. Optional, and it replaces the AI's version.
-              setText('');
-              setEditing(true);
-            }}
-          >
-            Write my own
-          </Button>
-        </div>
+        </>
       )}
 
-      {!editing ? <TryAgain sessionId={sessionId} edited={edited} draft={draft} /> : null}
+      {!editing ? (
+        <TryAgain
+          sessionId={sessionId}
+          edited={edited}
+          draft={draft}
+          lead={safeNoteLive ? null : editButtons}
+        />
+      ) : null}
 
       {error ? (
         <p className="bg-crit-bg text-crit rounded-lg px-3 py-2.5 text-sm font-medium" role="alert">
@@ -270,7 +287,7 @@ function RatePitch({ sessionId, initial }: { sessionId: string; initial: Rating 
 
   return (
     <div className="border-line-soft flex flex-col gap-2 border-t pt-3">
-      <p className="text-ink-2 text-sm font-medium">How good is the pitch INSIGNAR wrote?</p>
+      <p className={signal.label}>Rate this pitch</p>
       <div className="flex flex-wrap gap-2">
         {choice(1, 'Good', ThumbsUp)}
         {choice(-1, 'Not right', ThumbsDown)}
@@ -321,10 +338,13 @@ function TryAgain({
   sessionId,
   edited,
   draft,
+  lead,
 }: {
   sessionId: string;
   edited: boolean;
   draft: boolean;
+  /** Buttons that share the row with Rewrite. */
+  lead?: React.ReactNode;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -362,9 +382,16 @@ function TryAgain({
   if (!open) {
     return (
       <div>
-        <Button variant="secondary" onClick={() => setOpen(true)}>
-          Rewrite
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {lead}
+          <Button
+            variant="secondary"
+            className={`min-h-11 px-3 ${signal.buttonCaps}`}
+            onClick={() => setOpen(true)}
+          >
+            Rewrite
+          </Button>
+        </div>
         {message ? (
           <p className="text-ink-2 mt-2 text-[13px]" role="status">
             {message}
@@ -375,52 +402,55 @@ function TryAgain({
   }
 
   return (
-    <div className="border-line bg-surface rounded-xl border p-4">
-      <p className="text-ink text-[15px] font-semibold">What should change?</p>
-      <p className="text-ink-3 mt-0.5 text-[13px]">
-        Optional. It only changes the style, never the facts.
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {STYLE_CHIPS.map((chip) => {
-          const on = chips.includes(chip);
-          return (
-            <button
-              key={chip}
-              type="button"
-              aria-pressed={on}
-              onClick={() => setChips((c) => (on ? c.filter((x) => x !== chip) : [...c, chip]))}
-              className={cn(
-                'rounded-full border px-3 py-2 text-[13px] font-medium',
-                on
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-line bg-surface text-ink-2 hover:bg-surface-2',
-              )}
-            >
-              {chip}
-            </button>
-          );
-        })}
-      </div>
-      <Input
-        value={extra}
-        onChange={(e) => setExtra(e.target.value)}
-        maxLength={120}
-        placeholder="Anything else? e.g. open with the funding delay"
-        className="mt-3"
-      />
-      <div className="mt-3 flex gap-2">
-        <Button onClick={() => void run()} disabled={busy}>
-          {busy ? 'Starting…' : 'Rewrite'}
-        </Button>
-        <Button variant="secondary" onClick={() => setOpen(false)} disabled={busy}>
-          Cancel
-        </Button>
-      </div>
-      {message ? (
-        <p className="text-ink-2 mt-2 text-[13px]" role="status">
-          {message}
+    <div>
+      {lead ? <div className="mb-3 flex flex-wrap gap-2">{lead}</div> : null}
+      <div className="border-line bg-surface rounded-xl border p-4">
+        <p className="text-ink text-[15px] font-semibold">What should change?</p>
+        <p className="text-ink-3 mt-0.5 text-[13px]">
+          Optional. It only changes the style, never the facts.
         </p>
-      ) : null}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {STYLE_CHIPS.map((chip) => {
+            const on = chips.includes(chip);
+            return (
+              <button
+                key={chip}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setChips((c) => (on ? c.filter((x) => x !== chip) : [...c, chip]))}
+                className={cn(
+                  'rounded-full border px-3 py-2 text-[13px] font-medium',
+                  on
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-line bg-surface text-ink-2 hover:bg-surface-2',
+                )}
+              >
+                {chip}
+              </button>
+            );
+          })}
+        </div>
+        <Input
+          value={extra}
+          onChange={(e) => setExtra(e.target.value)}
+          maxLength={120}
+          placeholder="Anything else? e.g. open with the funding delay"
+          className="mt-3"
+        />
+        <div className="mt-3 flex gap-2">
+          <Button onClick={() => void run()} disabled={busy}>
+            {busy ? 'Starting…' : 'Rewrite'}
+          </Button>
+          <Button variant="secondary" onClick={() => setOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+        </div>
+        {message ? (
+          <p className="text-ink-2 mt-2 text-[13px]" role="status">
+            {message}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

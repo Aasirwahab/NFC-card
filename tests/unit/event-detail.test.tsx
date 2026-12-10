@@ -142,12 +142,9 @@ describe('event funnel', () => {
       '3 card-free leads have no page yet.',
       '2 pages are held for your review.',
     ]);
-    expect(funnelNotes({ met: 5, live: 3, cardFree: 0, held: 0 })).toEqual([
-      '2 people have no live page yet.',
-    ]);
+    expect(funnelNotes({ met: 5, live: 3, cardFree: 0, held: 0 })).toEqual([]);
     expect(funnelNotes({ met: 6, live: 3, cardFree: 1, held: 0 })).toEqual([
       '1 card-free lead has no page yet.',
-      '2 more people have no live page yet.',
     ]);
   });
 });
@@ -171,7 +168,7 @@ describe('by hour', () => {
       [16, 0],
     ]);
     expect(slots.at(-1)?.current).toBe(true);
-    expect(chartFoot(slots, true)).toBe('By hour · 08:00 to 16:00');
+    expect(chartFoot(slots, true)).toBe('By hour');
   });
 
   it('is at least six wide even with no one met yet', () => {
@@ -259,14 +256,14 @@ describe('by hour', () => {
     expect(slots.at(-1)).toMatchObject({ hour: 12, endHour: 12, span: 1, current: true });
     expect(slotText(slots.at(-1)!)).toBe('12:00, 1 met');
     expect(renderToStaticMarkup(<HourlyDots slots={slots} />)).toContain('Now 12:00.');
-    expect(chartFoot(slots, true)).toBe('By 2 hours · 00:00 to 12:00');
+    expect(chartFoot(slots, true)).toBe('By 2 hours');
   });
 
   it('folds every date into the local hour of the day for a past event', () => {
     const slots = dayHourSlots([...times, '2026-11-01T05:40:00Z'], 'Asia/Dubai');
     expect(slots.find(({ hour }) => hour === 9)?.count).toBe(2);
     expect(slots.some(({ current }) => current)).toBe(false);
-    expect(chartFoot(slots, false)).toBe('Local hour of day · all dates · 01:00 to 09:00');
+    expect(chartFoot(slots, false)).toBe('Local hour of day · all dates');
     expect(dayHourSlots([], 'UTC')).toEqual([]);
   });
 
@@ -278,11 +275,11 @@ describe('by hour', () => {
     const slots = dayHourSlots(met, 'UTC');
     expect(slots).toHaveLength(12);
     expect(slots.every(({ span, count }) => span === 2 && count === 2)).toBe(true);
-    expect(chartFoot(slots, false)).toBe('Local 2-hour blocks · all dates · 00:00 to 23:00');
+    expect(chartFoot(slots, false)).toBe('Local 2-hour blocks · all dates');
     const today = todaySlots(met, 'UTC', '2026-12-10', new Date('2026-12-10T23:30:00Z'));
     expect(today).toHaveLength(12);
     expect(today.at(-1)).toMatchObject({ current: true, hour: 22, span: 2 });
-    expect(chartFoot(today, true)).toBe('By 2 hours · 00:00 to 23:00');
+    expect(chartFoot(today, true)).toBe('By 2 hours');
   });
 });
 
@@ -346,7 +343,7 @@ describe('event detail page', () => {
     );
     // Dubai: 09:30 and 10:10 today, now 16:00; the third lead is from another day.
     expect(html).toContain('aria-label="2"');
-    expect(html).toContain('By hour · 09:00 to 16:00');
+    expect(html).toMatch(/<p class="[^"]*tileFoot[^"]*">By hour<\/p>/);
     expect(html).toContain('09:00, 1 met; 10:00, 1 met');
     expect(html).toContain('Now');
     expect(html).toContain('>3</span><span class="_label_');
@@ -369,15 +366,15 @@ describe('event detail page', () => {
     expect(html).toContain('0</span>');
   });
 
-  it('keeps the pilot results closed and says when people have no live page', async () => {
+  it('keeps the pilot results closed', async () => {
     const html = renderToStaticMarkup(
       await render('2026-12-10', [
         row('2026-12-10T05:30:00Z'),
         row('2026-12-10T05:40:00Z', { details_completed_at: null }),
       ]),
     );
-    expect(html).toMatch(/<details[^>]*><summary[^>]*>Pilot results/);
+    expect(html).toMatch(/<details[^>]*><summary[^>]*><span>03 Pilot results/);
     expect(html).not.toMatch(/<details[^>]* open/);
-    expect(html).toContain('1 person has no live page yet.');
+    expect(html).not.toContain('no live page yet');
   });
 });

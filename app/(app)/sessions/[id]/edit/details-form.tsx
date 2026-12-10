@@ -3,7 +3,6 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Flame, Lock } from 'lucide-react';
-import styles from '@/app/ui-slice.module.css';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/field';
@@ -759,7 +758,7 @@ export function DetailsForm({
         {booking}
         <section className={signal.noteCard} aria-label="Your private note">
           <p className={signal.label}>
-            <span>Your private note · Only you</span>
+            <span>Private note</span>
             <Lock size={17} aria-hidden="true" />
           </p>
           {memorable.trim() ? (
@@ -786,11 +785,17 @@ export function DetailsForm({
         {cardCode ? (
           <div className={`${signal.tile} flex items-center gap-2`}>
             <CreditCard size={20} className="shrink-0" aria-hidden="true" />
-            <p className={signal.label}>
-              Card {printedCode(cardCode)}
-              {cardActivity ? ` · ${cardActivity}` : null}
-              {eventName ? ` · ${eventName}` : null}
-            </p>
+            <div className="min-w-0">
+              <p className={signal.label}>
+                Card {printedCode(cardCode)}
+                {cardActivity ? ` · ${cardActivity.replace(/\s*·\s*$/, '')}` : null}
+              </p>
+              {eventName ? (
+                <p className={`${signal.label} truncate`}>
+                  <bdi>{eventName}</bdi>
+                </p>
+              ) : null}
+            </div>
             <span
               aria-hidden="true"
               className="ml-auto h-3 w-3 shrink-0 rounded-full"
@@ -891,7 +896,7 @@ export function DetailsForm({
         />
 
         <div className={signal.captureFields}>
-          <Field label={cardTick('name', 'Their name')} htmlFor="name">
+          <Field label={cardTick('name', 'Name')} htmlFor="name">
             <Input
               id="name"
               dir="auto"
@@ -942,75 +947,78 @@ export function DetailsForm({
         </div>
 
         <div className="mt-4 flex flex-col gap-4">
-          {niches.length > 1 ? (
-            // One quiet line; the area chips open only when the rep wants a different area.
-            areasOpen ? (
-              <fieldset>
-                <legend className="text-ink-2 text-sm font-medium">
-                  Their area (tick any that fit)
-                </legend>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {niches.map(({ name }) => {
-                    const selected = selectedNiches.includes(name);
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          const next = selected
-                            ? selectedNiches.filter((x) => x !== name)
-                            : [...selectedNiches, name];
-                          // The saved value holds 80 characters: a tick that would be dropped is refused.
-                          if (!selected && !nichesFit(next)) {
-                            setError('That is too many areas to save. Untick one first.');
-                            return;
-                          }
-                          setSelectedNiches(next);
-                          // A tick can only stay while its chip is on screen.
-                          const visible = chipProblemsForAll(niches, next, fallbackProblems);
-                          setProblems((current) => keepVisible(current, visible));
-                        }}
-                        className={`shrink-0 rounded-full border px-3 py-2 text-left text-[13px] font-medium ${
-                          selected
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-line bg-surface text-ink-2'
-                        }`}
-                      >
-                        {name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            ) : (
-              <p className="text-ink-3 flex items-center gap-1 text-[14px]">
-                <span className="text-ink-2">{selectedNiches.join(', ') || 'Any area'}</span>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setAreasOpen(true)}
-                  className="text-ink-2 min-h-11 px-1 font-medium underline underline-offset-2"
-                >
-                  Change area
-                </button>
-              </p>
-            )
+          {niches.length > 1 && areasOpen ? (
+            <fieldset>
+              <legend className="text-ink-2 text-sm font-medium">
+                Their area (tick any that fit)
+              </legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {niches.map(({ name }) => {
+                  const selected = selectedNiches.includes(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        const next = selected
+                          ? selectedNiches.filter((x) => x !== name)
+                          : [...selectedNiches, name];
+                        // The saved value holds 80 characters: a tick that would be dropped is refused.
+                        if (!selected && !nichesFit(next)) {
+                          setError('That is too many areas to save. Untick one first.');
+                          return;
+                        }
+                        setSelectedNiches(next);
+                        // A tick can only stay while its chip is on screen.
+                        const visible = chipProblemsForAll(niches, next, fallbackProblems);
+                        setProblems((current) => keepVisible(current, visible));
+                      }}
+                      className={`shrink-0 rounded-full border px-3 py-2 text-left text-[13px] font-medium ${
+                        selected
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-line bg-surface text-ink-2'
+                      }`}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
           ) : null}
 
           <fieldset>
-            <legend data-strong className="text-ink w-full text-[18px] font-medium">
-              What did they raise?
+            <legend className="sr-only">What did they raise?</legend>
+            <div className="flex items-center justify-between gap-3">
+              <span className={`${signal.label} min-w-0`}>
+                Topics
+                {niches.length > 1 ? (
+                  <>
+                    {' · '}
+                    <bdi>{selectedNiches.join(', ') || 'Any area'}</bdi>
+                  </>
+                ) : null}
+              </span>
               {/* No quota on screen; the limit is said only once it is reached. */}
-              {atLimit ? (
-                <span
-                  className="text-accent float-right text-[13px] font-normal"
-                  aria-live="polite"
-                >
-                  {MAX_TICKED_PROBLEMS} is the most
-                </span>
-              ) : null}
-            </legend>
+              <span className="flex items-center gap-3">
+                {atLimit ? (
+                  <span className={`${signal.label} text-accent`} aria-live="polite">
+                    {MAX_TICKED_PROBLEMS} is the most
+                  </span>
+                ) : null}
+                {niches.length > 1 && !areasOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setAreasOpen(true)}
+                    className={`${signal.label} ${signal.textAction}`}
+                  >
+                    Change
+                    <span className="sr-only"> area</span>
+                  </button>
+                ) : null}
+              </span>
+            </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {problemChips.shown.map((problem) => {
                 const selected = problems.includes(problem);
@@ -1056,7 +1064,7 @@ export function DetailsForm({
 
         <section className={`${signal.noteBox} ${signal.private}`}>
           <label className={`${signal.label} ${signal.noteLabel}`} htmlFor="memorable">
-            Private · Only you <Lock size={17} aria-hidden="true" />
+            Private note <Lock size={17} aria-hidden="true" />
           </label>
           <Textarea
             id="memorable"
@@ -1068,8 +1076,7 @@ export function DetailsForm({
             aria-describedby="private-hint"
           />
           <p className={signal.noteHint} id="private-hint">
-            Never on their page or seen by AI. Business details only. Avoid health, religion,
-            politics and personal circumstances.
+            Business notes only. Never on their page or seen by AI. No health, religion or politics.
           </p>
         </section>
 
@@ -1101,7 +1108,8 @@ export function DetailsForm({
         />
         <details className={signal.moreDetails} ref={moreDetails} open={initiallyHasMoreDetails}>
           <summary>
-            More details <ChevronDown size={16} aria-hidden="true" />
+            <span>More details</span>
+            <ChevronDown size={16} aria-hidden="true" />
           </summary>
           <div className={signal.captureFields}>
             <Field label="Email" htmlFor="email">
@@ -1114,7 +1122,23 @@ export function DetailsForm({
               />
             </Field>
 
-            <Field label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'} htmlFor="linkedin">
+            <Field
+              label={linkedin.trim() ? 'LinkedIn ✓' : 'LinkedIn'}
+              htmlFor="linkedin"
+              action={
+                connectHref ? (
+                  <a
+                    href={connectHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Connect now: open their LinkedIn profile to send a connection request"
+                    className={`${signal.label} ${signal.textAction} ${signal.textActionTight}`}
+                  >
+                    Connect <span aria-hidden="true">↗</span>
+                  </a>
+                ) : null
+              }
+            >
               <Input
                 id="linkedin"
                 type="url"
@@ -1130,20 +1154,7 @@ export function DetailsForm({
                 placeholder="https://linkedin.com/in/…"
               />
             </Field>
-            {connectHref ? (
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={connectHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Connect now: open their LinkedIn profile to send a connection request"
-                  className="border-accent bg-accent inline-flex min-h-11 items-center rounded-lg border px-4 text-[14px] font-medium text-white"
-                >
-                  Connect now
-                </a>
-              </div>
-            ) : null}
-            <Field label={website.trim() ? 'Their website ✓' : 'Their website'} htmlFor="website">
+            <Field label={website.trim() ? 'Website ✓' : 'Website'} htmlFor="website">
               <Input
                 id="website"
                 value={website}
@@ -1283,10 +1294,10 @@ export function DetailsForm({
                 </p>
               ) : null}
 
-              <details className={styles.optionalDetails}>
+              <details className={signal.moreDetails}>
                 <summary>
-                  <span>Remove this contact</span>
-                  <ChevronDown aria-hidden="true" className="h-5 w-5" />
+                  <span>Remove contact</span>
+                  <ChevronDown size={16} aria-hidden="true" />
                 </summary>
                 <div className="flex flex-col gap-4 pb-4">
                   {session.card_id ? (
@@ -1387,19 +1398,19 @@ function EnrichmentStatus({
         ? 'The draft could not be written.'
         : 'Writing a draft pitch.'
     : status === 'completed'
-      ? 'Their page is ready.'
+      ? 'Page ready'
       : status === 'failed'
         ? 'Their page is using the standard note — the tailored one could not be written.'
         : 'Their page is being put together.';
 
   return (
     <div className="border-line-soft text-ink-2 flex items-center justify-between gap-3 border-t pt-3 text-[13px]">
-      <span>{label}</span>
+      <span className={signal.label}>{label}</span>
       {status === 'completed' || status === 'failed' ? (
         <button
           type="button"
           onClick={onRegenerate}
-          className="text-accent shrink-0 font-medium underline underline-offset-2"
+          className={`${signal.label} ${signal.textAction} ${signal.textAccent} shrink-0`}
         >
           Rewrite
         </button>
@@ -1439,16 +1450,16 @@ function EventPicker({
   }
 
   return (
-    <div className="mt-2">
-      <label htmlFor="event-picker" className="text-ink-3 text-[12px]">
-        Filed under
+    <div className={signal.selectField}>
+      <label htmlFor="event-picker" className={signal.label}>
+        Event
       </label>
       <select
         id="event-picker"
         value={eventId}
         disabled={busy}
         onChange={(e) => void change(e.target.value)}
-        className="border-field-line bg-surface text-ink focus:border-accent focus:ring-accent/20 mt-1 h-11 w-full rounded-lg border px-3 text-base focus:ring-2 focus:outline-none"
+        className="text-ink w-full text-base"
       >
         {events.map((event) => (
           <option key={event.id} value={event.id}>
@@ -1684,10 +1695,9 @@ function NoteBox({
         placeholder="What they brought up"
         aria-describedby="public-hint"
         maxLength={1000}
-        className="mt-1"
       />
       <p className={signal.noteHint} id="public-hint">
-        Add a note or choose a topic for their pitch. Name and contact details are optional.
+        Shapes their page.
       </p>
       {enabled && value.trim().length >= 3 ? (
         <button

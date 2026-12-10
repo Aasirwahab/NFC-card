@@ -118,7 +118,7 @@ export function boardTimestamp({ today, timezone }: ReturnType<typeof boardDateC
     if (date === today) return `Today ${time}`;
     if (date === yesterday) return `Yesterday ${time}`;
     const [, month, day] = date.split('-');
-    return `${weekday.format(timestamp)} ${day}.${month} · ${time}`;
+    return `${weekday.format(timestamp)} ${Number(day)} ${SHORT_MONTHS[Number(month) - 1]} · ${time}`;
   };
 }
 
@@ -175,7 +175,7 @@ export function leadStatus(lead: LeadState, cardFree = false): string {
   if (lead.held && needsAttention(lead)) return 'Review note';
   if (!lead.edited && lead.enrichment === 'failed') return 'Check draft';
   if (lead.viewed) return 'Viewed';
-  if (!lead.held && (lead.edited || lead.enrichment === 'completed')) return 'Page live';
+  if (!lead.held && (lead.edited || lead.enrichment === 'completed')) return 'Live';
   if (lead.enrichment === 'processing' || lead.enrichment === 'queued') return 'Writing note';
   return 'Met';
 }
@@ -251,6 +251,54 @@ export function askActionLabel(channel: RequestChannel, first: string): string {
       return `Text ${first}`;
   }
 }
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/** A day as "8 Dec": a "YYYY-MM-DD" string (a calendar date) or a moment in the given timezone. */
+export function shortDate(value: string | number | Date, timeZone = 'UTC'): string {
+  let ymd: string | undefined;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) ymd = value;
+  else {
+    const date = new Date(value);
+    if (Number.isFinite(date.getTime())) {
+      try {
+        ymd = new Intl.DateTimeFormat('en-CA', {
+          timeZone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(date);
+      } catch {
+        ymd = date.toISOString().slice(0, 10);
+      }
+    }
+  }
+  const [, month, day] = ymd?.split('-') ?? [];
+  const name = SHORT_MONTHS[Number(month) - 1];
+  return name ? `${Number(day)} ${name}` : '';
+}
+
+/** The channel alone, for the status line on an ask. */
+export const requestAskChannels: Record<RequestChannel, string> = {
+  linkedin: 'LinkedIn',
+  call: 'Call',
+  text: 'Text',
+  whatsapp: 'WhatsApp',
+  email: 'Email',
+};
 
 export const requestAskLabels: Record<RequestChannel, string> = {
   linkedin: 'Message on LinkedIn',

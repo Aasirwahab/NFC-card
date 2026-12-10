@@ -14,7 +14,7 @@ import {
   leadSubtitle,
   leadTitle,
   relativeTime,
-  requestAskLabels,
+  requestAskChannels,
   askActionLabel,
   type LeadGroup,
   type LeadState,
@@ -24,16 +24,6 @@ import { askedCallLines } from '@/lib/rep/call-ask';
 import styles from './signal.module.css';
 
 const graphemes = new Intl.Segmenter();
-
-const clocks = new Map<string, Intl.DateTimeFormat>();
-function clockFormatter(timeZone: string) {
-  let format = clocks.get(timeZone);
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
-    clocks.set(timeZone, format);
-  }
-  return format;
-}
 
 export function Avatar({ initials, className }: { initials: string; className?: string }) {
   return (
@@ -94,7 +84,6 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
       phoneOff={ctx.phoneOff}
       askTime={askTimestamp === undefined ? undefined : ctx.formatTimestamp(askTimestamp)}
       variant={ctx.compact ? (ask ? 'reply' : group === 'needs-you' ? 'needs' : 'full') : 'full'}
-      metTime={clockFormatter(ctx.timezone).format(new Date(session.registered_at))}
       bookingTime={Number.isFinite(bookedAt) ? ctx.formatTimestamp(bookedAt) : undefined}
     />
   );
@@ -157,7 +146,6 @@ export function LeadCard({
   phoneOff,
   bookingTime,
   variant = 'full',
-  metTime,
 }: {
   session: BoardSession;
   name: string;
@@ -169,7 +157,6 @@ export function LeadCard({
   phoneOff?: boolean;
   bookingTime?: string;
   variant?: 'full' | 'reply' | 'needs';
-  metTime?: string;
 }) {
   const initials = initialsOf(session.prospect_name);
   const subtitle = leadSubtitle(session);
@@ -190,7 +177,7 @@ export function LeadCard({
   const askLine = ask ? (
     <p className={`${styles.label} ${styles.requestAsk}`}>
       <span className={`${styles.queueDot} ${styles.askDot}`} aria-hidden="true" />
-      {ask.channel === 'call' ? 'Asked to call' : requestAskLabels[ask.channel]}{' '}
+      {requestAskChannels[ask.channel]}{' '}
       <span className={styles.nowrap}>
         {'· '}
         {askTime ? (
@@ -242,7 +229,7 @@ export function LeadCard({
   if (variant === 'reply') {
     return (
       <article className={`${styles.tile} ${styles.lead}`}>
-        <div className={styles.leadTop}>
+        <div className={`${styles.leadTop} ${styles.oneLine}`}>
           <Avatar initials={initials} />
           <div className="min-w-0">
             {title}
@@ -274,7 +261,7 @@ export function LeadCard({
           <span className={styles.stripDot} aria-hidden="true" />
           <span>
             {status === 'Check draft' ? 'Check draft · ' : ''}
-            Met {metTime} · {age}
+            {age}
           </span>
         </p>
       </article>

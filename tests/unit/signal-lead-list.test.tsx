@@ -129,7 +129,7 @@ it('shows a clear button and the match count while searching', () => {
   expect(html).toContain('aria-label="Clear search"');
   expect(html).toMatch(/1 match<\/h2>.*Name, note, problem/);
   expect(html).toContain('No other matches. Browse everyone by event.');
-  expect(html).toContain('Everyone, by event');
+  expect(html).not.toContain(', by event');
   expect(view([lead('a'), lead('b')], { search: 'person' })).toContain('2 matches');
   expect(view([lead('a')], { search: 'zzz' })).toMatch(/0 matches.*No matches\. Browse everyone/);
 });
@@ -218,7 +218,6 @@ it('narrows by chip: Hot and Waiting map to lead groups, Card-free to leads with
   expect(html).toContain('Person h');
   expect(html).not.toContain('Person w');
   expect(html).toMatch(/aria-pressed="true"[^>]*><bdi>Hot<\/bdi>/);
-  expect(html).toContain('Hot, by event');
   expect(view(leads, { chip: 'event:undated' })).toContain('Nobody here yet.');
 });
 
@@ -264,12 +263,12 @@ it('orders event sections newest first, dated before undated, with No event last
     'Side Meet',
     'No event',
   ]);
-  expect(sections[0]?.date).toBe('08.12');
-  expect(sections[1]?.date).toBe('02.12');
+  expect(sections[0]?.date).toBe('8 Dec');
+  expect(sections[1]?.date).toBe('2 Dec');
   expect(sections[2]?.date).toBeNull();
   const html = view(leads);
   expect(html).toMatch(
-    /Fleet Summit<\/bdi><span[^>]*> 08\.12.*Port Forum<\/bdi><span[^>]*> 02\.12.*Side Meet.*No event/,
+    /Fleet Summit<\/bdi><span[^>]*> · 8 Dec.*Port Forum<\/bdi><span[^>]*> · 2 Dec.*Side Meet.*No event/,
   );
   expect(eventSections([lead('x', { eventId: 'older' })], []).map(({ name }) => name)).toEqual([
     'No event',
@@ -285,7 +284,7 @@ it('opens the newest section, shows two rows then Show N more, and collapses the
   ];
   const html = view(leads);
   expect(html).toMatch(
-    /aria-expanded="true".*Fleet Summit<\/bdi><span[^>]*> 08\.12<\/span><\/span><span[^>]*>8</,
+    /aria-expanded="true".*Fleet Summit<\/bdi><span[^>]*> · 8 Dec<\/span><\/span><span[^>]*>8</,
   );
   expect(html).toContain('Person s0');
   expect(html).toContain('Person s1');

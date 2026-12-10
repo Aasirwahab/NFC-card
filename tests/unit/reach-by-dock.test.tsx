@@ -76,9 +76,9 @@ it('without an ask the action is a plain link, with no recheck to make', () => {
 });
 
 it('shows the channel the server now says, not the one it first rendered with', () => {
-  expect(dock({ initial: 'linkedin' })).toContain('Reach by: LinkedIn');
+  expect(dock({ initial: 'linkedin' })).toContain('Reach by LinkedIn');
   expect(dock({ initial: 'email', request: { ...ask, id: 'r2', channel: 'email' } })).toContain(
-    'Reach by: Email',
+    'Reach by Email',
   );
 });
 

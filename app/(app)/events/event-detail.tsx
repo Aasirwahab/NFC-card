@@ -95,7 +95,7 @@ export function HourlyDots({ slots }: { slots: HourSlot[] }) {
 }
 
 /**
- * Met, Page live, Viewed, Booked as bars of people. Booked is the success colour. A zero is a
+ * Met, Live, Viewed, Booked as bars of people. Booked is the success colour. A zero is a
  * short baseline, never an empty full-height track.
  */
 export function FunnelBars({

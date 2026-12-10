@@ -37,8 +37,8 @@ export function EventCounts({ counts }: { counts: ReturnType<typeof eventCounts>
           <div key={label}>
             <dt className={styles.label}>{label}</dt>
             <dd className={styles.number}>{value}</dd>
-            {label !== 'Met' && share !== null ? (
-              <dd className={styles.label}>{share}% of met</dd>
+            {label !== 'Met' && share !== null && value > 0 ? (
+              <dd className={styles.label}>{share}%</dd>
             ) : null}
           </div>
         );

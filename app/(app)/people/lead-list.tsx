@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, ChevronRight, Lock, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Lock, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Avatar } from '../lead-card';
@@ -105,7 +105,7 @@ function PersonRow({ lead }: { lead: PeopleLead }) {
     <li className={styles.personRow}>
       <Avatar initials={lead.initials} />
       <div className="min-w-0">
-        <p className="font-semibold wrap-anywhere">
+        <p className={`font-semibold ${styles.personName}`}>
           <Link className={styles.openLead} href={`/sessions/${lead.id}/edit`}>
             <bdi>{lead.name}</bdi>
           </Link>
@@ -152,7 +152,7 @@ function EventBlock({
         >
           <span className={`${styles.label} ${styles.eventHeadName}`}>
             <bdi>{section.name}</bdi>
-            {section.date ? <span className={styles.eventDate}> {section.date}</span> : null}
+            {section.date ? <span className={styles.eventDate}> · {section.date}</span> : null}
           </span>
           <span className={styles.label}>{section.leads.length}</span>
           <Chevron size={16} aria-hidden="true" />
@@ -169,12 +169,19 @@ function EventBlock({
             {rest > 0 ? (
               <button
                 type="button"
-                className={styles.showMore}
+                className={`${styles.rowLink} ${styles.rowButton}`}
                 aria-expanded={expanded}
                 onClick={onExpand}
               >
-                {expanded ? 'Show fewer' : `Show ${rest} more`}
-                <span className="sr-only"> in {section.name}</span>
+                <span>
+                  {expanded ? 'Show fewer' : `Show ${rest} more`}
+                  <span className="sr-only"> in {section.name}</span>
+                </span>
+                {expanded ? (
+                  <ChevronUp size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={16} aria-hidden="true" />
+                )}
               </button>
             ) : null}
           </>
@@ -221,7 +228,6 @@ export function PeopleView({
     ],
     [events, leads],
   );
-  const chipLabel = chips.find(({ key }) => key === chip)?.label ?? 'All';
 
   // A chip chosen by the link may start off-screen in the scrolling row; fade the edge while
   // more chips are scrollable.
@@ -317,9 +323,6 @@ export function PeopleView({
         <p className={styles.peopleNote}>No people yet.</p>
       ) : (
         <>
-          <h2 className={`${styles.label} ${styles.byEvent}`}>
-            {chip === 'all' ? 'Everyone' : chipLabel}, by event
-          </h2>
           {sections.length ? (
             <div className={styles.eventBlocks}>
               {sections.map((section, index) => (

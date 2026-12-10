@@ -596,12 +596,7 @@
   content: '';
 }
 
-.status:is(
-    [data-status='Booked'],
-    [data-status='Viewed'],
-    [data-status='Live'],
-    [data-status='Page live']
-  )::before {
+.status:is([data-status='Booked'], [data-status='Viewed'], [data-status='Live'])::before {
   background: var(--signal-live);
 }
 
@@ -840,13 +835,18 @@
 
 .moreDetails summary {
   display: flex;
+  min-height: 48px;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  padding-inline: 0.625rem;
+  padding-inline: 0;
   border-radius: var(--signal-control-radius);
   color: var(--signal-muted);
   cursor: pointer;
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
   list-style: none;
+  text-transform: uppercase;
 }
 
 .moreDetails summary::-webkit-details-marker {
@@ -879,7 +879,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .private :is(.label, .noteHint) {
@@ -929,6 +929,7 @@
 
 .saveSecondary {
   flex: 2;
+  text-transform: uppercase;
   border-radius: var(--signal-control-radius);
 }
 
@@ -996,7 +997,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .setupTile:nth-child(-n + 2) {
+  .setupTile:nth-child(-n + 2),
+  .setupTile:nth-child(5) {
     grid-column: 1 / -1;
   }
 }
@@ -1234,7 +1236,9 @@ details[open] > .portfolioSummary svg {
 .themeOptions button {
   border: 1px solid var(--signal-field);
   border-radius: var(--signal-control-radius);
-  text-transform: capitalize;
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
 }
 
 .themeOptions button[aria-pressed='true'] {
@@ -1361,7 +1365,7 @@ details[open] > .portfolioSummary svg {
 
 .progress time,
 .progress span {
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .noteCard {
@@ -1497,12 +1501,18 @@ details[open] > .portfolioSummary svg {
   grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 64px;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 0.5rem 0;
 }
 
-.personRow + .personRow {
-  border-top: 1px solid var(--signal-hair);
+.personRow + .personRow::before,
+.rowButton::before {
+  position: absolute;
+  top: 0;
+  inset-inline: calc(2.75rem + 12px) 0;
+  height: 1px;
+  background: var(--signal-hair);
+  content: '';
 }
 
 .personRow .avatar {
@@ -1514,10 +1524,51 @@ details[open] > .portfolioSummary svg {
   color: var(--signal-muted);
 }
 
+.personName {
+  overflow-wrap: anywhere;
+}
+
 .personMeta {
+  flex: none;
   display: grid;
   justify-items: end;
   text-align: end;
+}
+
+/* A row link: a full-width row inside the container it belongs to. Muted mono label left, chevron right. */
+.rowLink {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: 0.875rem;
+  color: var(--signal-muted);
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.rowLink > span:last-child,
+.rowLink > svg {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.rowButton {
+  position: relative;
+  width: 100%;
+  padding-inline: 0;
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.rowLinkItem {
+  margin-inline: -0.875rem;
+  border-top: 1px solid var(--signal-hair);
 }
 
 .seeAll {
@@ -1776,10 +1827,6 @@ details[open] > .portfolioSummary svg {
   color: var(--signal-muted);
 }
 
-.byEvent {
-  margin-top: 0.5rem;
-}
-
 .eventBlocks {
   display: grid;
   border-block: 1px solid var(--signal-hair);
@@ -1866,8 +1913,12 @@ details[open] > .portfolioSummary svg {
   outline: none;
 }
 
-.personRow .wrap-anywhere,
-.personRow .personCompany {
+.personRow .personName,
+.personRow .personCompany,
+.oneLine h3,
+.oneLine h3 + p,
+.needsTop h3,
+.needsTop h3 + p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2095,6 +2146,7 @@ details[open] > .portfolioSummary svg {
   display: flex;
   min-height: 48px;
   align-items: center;
+  justify-content: space-between;
   cursor: pointer;
 }
 
@@ -2123,4 +2175,62 @@ details[open] > .portfolioSummary svg {
   border-color: var(--signal-ink);
   background: var(--signal-ink);
   color: var(--signal-ground);
+}
+
+/* A compact mono action on the right of a label row: no underline. */
+.textAction {
+  display: inline-flex;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--signal-ink);
+  text-decoration: none;
+}
+
+.textAccent {
+  color: var(--signal-accent);
+}
+
+.textActionTight {
+  /* A taller target (over 24px) that grows up into this field's own top padding and the gap
+     above it, never into the input below or the field above. */
+  padding-top: 14px;
+  margin-top: -14px;
+}
+
+.buttonCaps {
+  font: 500 0.8125rem/1.35 var(--font-mono);
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* A select inside a bordered box with its mono label, like the capture fields. */
+.selectField {
+  display: grid;
+  min-height: 56px;
+  padding: 6px 14px;
+  border: 1px solid var(--signal-hair);
+  border-radius: var(--signal-control-radius);
+  background: var(--signal-tile);
+}
+
+.selectField:focus-within {
+  border-color: var(--signal-accent);
+}
+
+.shell .selectField select {
+  /* The whole box opens the list: the select fills it, 44px at least. */
+  min-height: 44px;
+  margin: 0 -14px -6px;
+  padding: 0 14px 6px;
+  width: calc(100% + 28px);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shell .selectField select:focus-visible {
+  outline: none;
 }

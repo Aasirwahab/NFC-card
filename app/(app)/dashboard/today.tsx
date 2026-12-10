@@ -114,11 +114,7 @@ export function Today({
 
       {needsYou.length ? (
         <section id="needs-you" className={styles.leadGroup} aria-labelledby="today-needs-you">
-          <SectionHead
-            id="today-needs-you"
-            title={`Needs you · ${needsYou.length}`}
-            note="Oldest first"
-          />
+          <SectionHead id="today-needs-you" title={`Needs you · ${needsYou.length}`} />
           {needsYou.map(({ id, card }) => (
             <div key={id}>{card}</div>
           ))}
@@ -141,7 +137,6 @@ export function Today({
                 ? `${justMet.shown.length} of ${justMet.total}`
                 : justMet.total
             }`}
-            note="Latest first"
           />
           <PersonRows leads={justMet.shown} when={(lead) => clock.format(lead.registeredAt)} />
         </section>
@@ -154,17 +149,12 @@ export function Today({
 
       {mode === 'quiet' && thisWeek.total ? (
         <section className={styles.leadGroup} aria-labelledby="today-this-week">
-          <SectionHead
-            id="today-this-week"
-            title={`New this week · ${thisWeek.total}`}
-            note="Latest first"
+          <SectionHead id="today-this-week" title={`New this week · ${thisWeek.total}`} />
+          <PersonRows
+            leads={thisWeek.shown}
+            when={(lead) => weekday.format(lead.registeredAt)}
+            moreHref={thisWeek.total > thisWeek.shown.length ? peopleHref() : undefined}
           />
-          <PersonRows leads={thisWeek.shown} when={(lead) => weekday.format(lead.registeredAt)} />
-          {thisWeek.total > thisWeek.shown.length ? (
-            <Link className={styles.seeAll} href={peopleHref()}>
-              Browse People <ArrowRight size={16} aria-hidden="true" />
-            </Link>
-          ) : null}
         </section>
       ) : null}
     </section>
@@ -179,7 +169,7 @@ function SectionHead({
 }: {
   id: string;
   title: string;
-  note: string;
+  note?: string;
   alert?: boolean;
 }) {
   return (
@@ -188,19 +178,27 @@ function SectionHead({
         {alert ? <span className={styles.queueDot} aria-hidden="true" /> : null}
         {title}
       </h2>
-      <p className={styles.label}>{note}</p>
+      {note ? <p className={styles.label}>{note}</p> : null}
     </div>
   );
 }
 
-function PersonRows({ leads, when }: { leads: Lead[]; when: (lead: Lead) => string }) {
+function PersonRows({
+  leads,
+  when,
+  moreHref,
+}: {
+  leads: Lead[];
+  when: (lead: Lead) => string;
+  moreHref?: string;
+}) {
   return (
     <ul className={`${styles.tile} ${styles.personRows}`}>
       {leads.map((lead) => (
         <li key={lead.id} className={styles.personRow}>
           <Avatar initials={lead.initials} />
           <div className="min-w-0">
-            <p className="font-semibold wrap-anywhere">
+            <p className={`font-semibold ${styles.personName}`}>
               <Link className={styles.openLead} href={`/sessions/${lead.id}/edit`}>
                 <bdi>{lead.name}</bdi>
               </Link>
@@ -219,6 +217,14 @@ function PersonRows({ leads, when }: { leads: Lead[]; when: (lead: Lead) => stri
           </div>
         </li>
       ))}
+      {moreHref ? (
+        <li className={styles.rowLinkItem}>
+          <Link className={styles.rowLink} href={moreHref}>
+            <span>All people</span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </Link>
+        </li>
+      ) : null}
     </ul>
   );
 }

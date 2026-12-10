@@ -133,20 +133,25 @@ describe('lead progress', () => {
     expect(steps.map((s) => s.reached)).toEqual([true, false, true, false]);
     expect(filledSteps(steps)).toBe(3);
   });
-  it('writes times in the rep zone: the clock today, the date and clock another day', () => {
+  it('writes times in the rep zone: the clock today, the day another day; Met is the day only', () => {
     const now = new Date('2026-12-08T18:00:00Z');
-    const at = (iso: string, zone = 'UTC') =>
-      stepCaption({ key: 'met', label: '', reached: true, at: iso }, now, zone);
+    const at = (iso: string, zone = 'UTC', key: 'met' | 'live' = 'live') =>
+      stepCaption({ key, label: '', reached: true, at: iso }, now, zone);
     expect(at('2026-12-08T14:36:00Z')).toBe('14:36');
-    expect(at('2026-12-07T14:36:00Z')).toBe('07.12 14:36');
+    expect(at('2026-12-07T14:36:00Z')).toBe('7 Dec');
     expect(at('2026-12-08T14:36:00Z', 'Asia/Dubai')).toBe('18:36');
+    expect(at('2026-12-08T14:36:00Z', 'UTC', 'met')).toBe('8 Dec');
+    // The same day and month a year earlier is not today.
+    expect(at('2025-12-08T14:36:00Z')).toBe('8 Dec');
+    // Local midnight in Dubai: 20:30Z on the 7th is 00:30 on the 8th there, so today; 19:30Z is not.
+    expect(at('2026-12-07T20:30:00Z', 'Asia/Dubai')).toBe('00:30');
+    expect(at('2026-12-07T19:30:00Z', 'Asia/Dubai')).toBe('7 Dec');
   });
   it('renders the bar with captions and dir=auto on names', () => {
     const html = renderToStaticMarkup(
       <LeadSummary
         company="شركة"
         eventName="Fleet Summit"
-        metOn="08.12"
         ask={{ channel: 'call', at: '2026-12-08T16:40:00Z', when: '16:40' }}
         steps={leadProgress(base)}
         now={new Date('2026-12-08T18:00:00Z')}
@@ -156,7 +161,7 @@ describe('lead progress', () => {
     expect(html).toContain('dir="auto"');
     expect(html).toContain('Asked to call');
     expect(html).toContain('16:40');
-    expect(html).toMatch(/Met.*14:36.*Live.*–/);
+    expect(html).toMatch(/Met.*8 Dec.*Live.*–/);
   });
 });
 
@@ -246,7 +251,7 @@ describe('the lead screen', () => {
     expect(paneOf(render('details'), 'Save &amp; next')).toBe('shown');
   });
   it('shows the private note on Follow up for the rep, read from the rep-only session', () => {
-    expect(render('follow')).toContain('Your private note · Only you');
+    expect(render('follow')).toContain('Private note');
     expect(render('follow')).toContain('MD signs off after the fleet review');
   });
 });

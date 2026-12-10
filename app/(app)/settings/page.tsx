@@ -65,10 +65,8 @@ export default async function SettingsPage() {
           <div className={styles.ringRow}>
             <PortfolioRing kept={kept} total={sections.length} />
             <div>
-              <p>What the AI may say about you</p>
-              <p className="text-ink-3">
-                {kept} of {sections.length} sections kept
-              </p>
+              <p>What AI can say about you</p>
+              <p className="text-ink-3">Sections kept</p>
             </div>
           </div>
         </SetupTile>
@@ -87,11 +85,11 @@ export default async function SettingsPage() {
             <span>in stock</span>
           </div>
         </SetupTile>
-        <SetupTile href="/settings/privacy" title="04 Privacy & account">
+        <SetupTile href="/settings/privacy" title="04 Account">
           <p>{profile?.review_before_live ? 'Review before live' : 'Auto-publish'}</p>
         </SetupTile>
-        <SetupTile href="/settings/follow-up" title="05 How I follow up">
-          <p>
+        <SetupTile href="/settings/follow-up" title="05 Follow-up">
+          <p className="truncate">
             {offeredChannels(parseFollowupPrefs(profile?.followup_prefs))
               .map((channel) => channelLabels[channel])
               .join(' · ') || 'Not set'}

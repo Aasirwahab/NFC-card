@@ -13,9 +13,7 @@ describe('EmailAlertsNotice (T-021)', () => {
   });
 
   it('tells the rep alerts are off when email is not configured', () => {
-    expect(renderToStaticMarkup(createElement(EmailAlertsNotice))).toContain(
-      'Email alerts are off. Turn them on in Setup.',
-    );
+    expect(renderToStaticMarkup(createElement(EmailAlertsNotice))).toContain('Email alerts off');
   });
 
   it('says nothing when email works', () => {

@@ -407,7 +407,7 @@ export function ReachBy({
                 className={`shrink-0 whitespace-nowrap ${over ? 'text-crit' : ''}`}
                 aria-live="polite"
               >
-                {text.length} / {CONNECTION_NOTE_MAX}
+                {text.length}/{CONNECTION_NOTE_MAX}
               </span>
             ) : null}
           </label>
@@ -534,12 +534,11 @@ export function ReachBy({
                   >
                     {actionLabel.linkedin}
                   </button>
-                  <p className="text-ink-2 text-center text-sm">
-                    {target?.search
-                      ? 'No profile link yet, so this opens a LinkedIn search for their name. '
-                      : ''}
-                    Paste and send it in LinkedIn.
-                  </p>
+                  {target?.search ? (
+                    <p className="text-ink-2 text-center text-sm">
+                      No profile link yet, so this opens a LinkedIn search for their name.
+                    </p>
+                  ) : null}
                 </>
               ) : request ? (
                 <button
@@ -595,7 +594,7 @@ export function ReachBy({
                 ref={reachButton}
                 type="button"
                 variant="secondary"
-                className="min-h-11 min-w-0 flex-1"
+                className={`min-h-11 min-w-0 flex-1 ${signal.buttonCaps}`}
                 aria-haspopup="dialog"
                 onClick={() => {
                   setWarn(false);
@@ -603,7 +602,7 @@ export function ReachBy({
                 }}
               >
                 Reach by
-                {done === 'copied' ? '' : `: ${channel ? channelLabels[channel] : 'Choose'}`}
+                {done === 'copied' ? '' : ` ${channel ? channelLabels[channel] : 'Choose'}`}
                 <ChevronDown size={16} aria-hidden="true" />
               </Button>
             </div>

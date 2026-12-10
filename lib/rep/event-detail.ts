@@ -59,28 +59,20 @@ export function eventFunnel(sessions: FunnelSession[], reviewBeforeLive: boolean
 
 /** The funnel's footnotes: only what is true, in the rep's words. */
 export function funnelNotes({
-  met,
-  live,
   cardFree,
   held,
 }: {
-  met: number;
-  live: number;
+  met?: number;
+  live?: number;
   cardFree: number;
   held: number;
 }): string[] {
   const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
-  const other = Math.max(0, met - live - cardFree - held);
   return [
     ...(cardFree
       ? [`${cardFree} card-free ${plural(cardFree, 'lead has', 'leads have')} no page yet.`]
       : []),
     ...(held ? [`${held} ${plural(held, 'page is', 'pages are')} held for your review.`] : []),
-    ...(other
-      ? [
-          `${other} ${cardFree || held ? 'more ' : ''}${plural(other, 'person has', 'people have')} no live page yet.`,
-        ]
-      : []),
   ];
 }
 
@@ -231,18 +223,14 @@ function safeZone(timeZone: string): string {
 
 export const hourLabel = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
 
-/** The line under the chart: what a column is, and the hours it covers. */
+/** The line under the chart: what a column is (the hours sit on the chart's axis). */
 export function chartFoot(slots: HourSlot[], today: boolean): string {
-  const [first] = slots;
-  const last = slots.at(-1);
-  const binned = first?.span === 2;
-  const unit = today
+  const binned = slots[0]?.span === 2;
+  return today
     ? binned
       ? 'By 2 hours'
       : 'By hour'
     : `${binned ? 'Local 2-hour blocks' : 'Local hour of day'} · all dates`;
-  if (!first || !last) return unit;
-  return `${unit} · ${hourLabel(first.hour)} to ${hourLabel(last.endHour)}`;
 }
 
 /** One slot as text: "09:00, 3 met" (with the zone where an hour repeats, "to 10:00" for 2 hours). */

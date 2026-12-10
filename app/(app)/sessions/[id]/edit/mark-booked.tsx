@@ -2,6 +2,7 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
+import signal from '../../../signal.module.css';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
 import { instantFromLocalInput } from '@/lib/booking/local-time';
@@ -20,6 +21,7 @@ export function MarkBooked({
 }) {
   const router = useRouter();
   const [when, setWhen] = useState('');
+  const [timeOpen, setTimeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const path = `/api/sessions/${encodeURIComponent(sessionId)}/booked`;
@@ -41,6 +43,7 @@ export function MarkBooked({
         await apiSend(`${path}?booking=${encodeURIComponent(booked?.id ?? '')}`, 'DELETE');
       }
       setWhen('');
+      setTimeOpen(false);
       router.refresh();
     } catch {
       setError('Could not save. Try again.');
@@ -71,31 +74,35 @@ export function MarkBooked({
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="secondary"
-              className="min-h-11"
+              className={`min-h-11 flex-1 ${signal.buttonCaps}`}
               disabled={busy}
               onClick={() => run('POST')}
             >
               Mark as booked
             </Button>
-          </div>
-          <details>
-            <summary className="text-ink-2 flex min-h-11 cursor-pointer items-center text-sm underline">
+            <Button
+              type="button"
+              variant="secondary"
+              className={`min-h-11 flex-1 ${signal.buttonCaps}`}
+              aria-expanded={timeOpen}
+              onClick={() => setTimeOpen((open) => !open)}
+            >
               Add a time
-            </summary>
-            <label className="text-ink-2 grid gap-1 text-sm">
-              {zone ? `When (optional) · Your time (${zone})` : 'When (optional)'}
-              <input
-                type="datetime-local"
-                value={when}
-                onChange={(event) => setWhen(event.target.value)}
-                className="border-line bg-surface text-ink h-11 rounded-lg border px-3 text-base"
-              />
-            </label>
-          </details>
+            </Button>
+          </div>
+          <label className={timeOpen ? 'text-ink-2 grid gap-1 text-sm' : 'hidden'}>
+            {zone ? `When (optional) · Your time (${zone})` : 'When (optional)'}
+            <input
+              type="datetime-local"
+              value={when}
+              onChange={(event) => setWhen(event.target.value)}
+              className="border-line bg-surface text-ink h-11 rounded-lg border px-3 text-base"
+            />
+          </label>
         </>
       )}
       {error ? (

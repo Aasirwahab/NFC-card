@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import { percent, type EventResults } from '@/lib/domain/event-results';
 import styles from '../signal.module.css';
 
@@ -5,7 +6,10 @@ import styles from '../signal.module.css';
 export function PilotResults({ results: r }: { results: EventResults }) {
   return (
     <details className={`${styles.tile} ${styles.pilot}`}>
-      <summary className={styles.label}>Pilot results</summary>
+      <summary className={styles.label}>
+        <span>03 Pilot results</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
       {r.registered === 0 ? (
         <p className="text-ink-2 mt-2 text-sm">
           No cards registered to this event yet. Results appear here as soon as cards are registered

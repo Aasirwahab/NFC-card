@@ -32,7 +32,7 @@ export default async function EventsPage() {
     <div className={styles.signalScreen}>
       <header className={`${styles.rowBetween} flex-wrap`}>
         <h1 className={styles.screenTitle}>Events</h1>
-        <Link href="/events/new" className={buttonStyles({ size: 'md' })}>
+        <Link href="/events/new" className={`${buttonStyles({ size: 'md' })} ${styles.buttonCaps}`}>
           <Plus size={20} aria-hidden="true" /> New event
         </Link>
       </header>
@@ -45,35 +45,40 @@ export default async function EventsPage() {
         </div>
       ) : (
         <ul className="grid gap-2">
-          {events.map((event) => {
-            const counts = eventCounts(
-              grouped.get(event.id) ?? [],
-              profile?.review_before_live ?? false,
-            );
-            const phase = eventPhase(event.event_date, today);
-            return (
-              <li key={event.id} className={`${styles.tile} ${styles.eventCard}`}>
-                <div className={styles.rowBetween}>
-                  <h2 className="min-w-0 text-xl font-semibold">
-                    <Link href={`/events/${event.id}/results`} className={styles.eventTitle}>
-                      {event.name}
-                      <ChevronRight size={18} aria-hidden="true" />
-                    </Link>
-                  </h2>
-                  {activeId === event.id ? (
-                    <span className={styles.activeEvent}>Active</span>
-                  ) : null}
-                </div>
-                <p className="text-ink-3">
-                  {formatEventDate(event.event_date)}
-                  {event.location ? ` · ${event.location}` : ''}
-                </p>
-                <EventPhaseBar phase={phase} />
-                <EventCounts counts={counts} />
-                <LeadAttention eventId={event.id} counts={counts.attention} />
-              </li>
-            );
-          })}
+          {[...events]
+            .sort((a, b) => Number(a.name === 'Unsorted') - Number(b.name === 'Unsorted'))
+            .map((event) => {
+              const counts = eventCounts(
+                grouped.get(event.id) ?? [],
+                profile?.review_before_live ?? false,
+              );
+              const phase = eventPhase(event.event_date, today);
+              return (
+                <li key={event.id} className={`${styles.tile} ${styles.eventCard}`}>
+                  <div className={styles.rowBetween}>
+                    <h2 className="min-w-0 text-xl font-semibold">
+                      <Link href={`/events/${event.id}/results`} className={styles.eventTitle}>
+                        {event.name}
+                        <ChevronRight size={18} aria-hidden="true" />
+                      </Link>
+                    </h2>
+                    {activeId === event.id ? (
+                      <span className={styles.activeEvent}>Active</span>
+                    ) : null}
+                  </div>
+                  <p className="text-ink-3">
+                    {event.name === 'Unsorted'
+                      ? 'Leads with no event'
+                      : event.event_date
+                        ? `${formatEventDate(event.event_date)}${event.location ? ` · ${event.location}` : ''}`
+                        : event.location || formatEventDate(event.event_date)}
+                  </p>
+                  <EventPhaseBar phase={phase} />
+                  <EventCounts counts={counts} />
+                  <LeadAttention eventId={event.id} counts={counts.attention} />
+                </li>
+              );
+            })}
         </ul>
       )}
     </div>

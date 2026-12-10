@@ -1,3 +1,5 @@
+import { shortDate } from '@/lib/rep/board';
+
 /**
  * Where one lead stands: Met, Live, Viewed, Booked. PURE.
  *
@@ -65,26 +67,41 @@ export function filledSteps(steps: ProgressStep[]): number {
   return filled;
 }
 
-/** "14:36" for a time today in the rep's zone, "08.12 14:36" for another day, "–" for none. */
+function localDate(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC' }).format(date);
+  }
+}
+
+/** "14:36" for a time today in the rep's zone, "7 Dec" for another day, "–" for none. */
 export function stepTime(at: string | null, now: Date, timeZone: string): string {
   if (!at || !Number.isFinite(Date.parse(at))) return '–';
   const date = new Date(at);
-  const zone = (options: Intl.DateTimeFormatOptions) => {
-    try {
-      return new Intl.DateTimeFormat('en-GB', { timeZone, ...options });
-    } catch {
-      return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...options });
-    }
-  };
-  const day = zone({ day: '2-digit', month: '2-digit' });
-  const clock = zone({ hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
-  return day.format(date) === day.format(now)
-    ? clock
-    : `${day.format(date)} ${clock}`.replace('/', '.');
+  // Compare whole local dates (with the year), not the yearless "7 Dec" shown.
+  if (localDate(date, timeZone) !== localDate(now, timeZone)) return shortDate(date, timeZone);
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  }
 }
 
 /** Under each step: its time, a tick when it happened but we kept no time, a dash when it has not. */
 export function stepCaption(step: ProgressStep, now: Date, timeZone: string): string {
+  // Met shows the day only; the other steps show the clock today and the day otherwise.
+  if (step.at && step.key === 'met') return shortDate(step.at, timeZone) || '–';
   if (step.at) return stepTime(step.at, now, timeZone);
   return step.reached ? '✓' : '–';
 }

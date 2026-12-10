@@ -14,7 +14,7 @@ export function LeadAttention({
   const reasons = [
     [Math.max(0, counts.review), 'review note'],
     [Math.max(0, counts.missing), 'missing note'],
-    [Math.max(0, counts.safe), 'draft to check'],
+    [Math.max(0, counts.safe), 'draft'],
     [Math.max(0, counts.booked), 'booked lead'],
   ] as const;
   const total = reasons.reduce((sum, [count]) => sum + count, 0);
@@ -22,7 +22,7 @@ export function LeadAttention({
 
   const breakdown = reasons
     .flatMap(([count, label]) => (count ? [`${count} ${label}${count === 1 ? '' : 's'}`] : []))
-    .join(', ');
+    .join(' · ');
 
   return (
     <Link className={`${styles.toFix} ${styles.attention}`} href={peopleHref(eventId, 'needs-you')}>

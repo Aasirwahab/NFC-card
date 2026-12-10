@@ -10,6 +10,7 @@ import {
   type ContactForm,
 } from '@/lib/domain/contact-form';
 import { Button } from '@/components/ui/button';
+import signal from '../signal.module.css';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { parseBookingUrl } from '@/lib/booking/link';
 import {
@@ -60,14 +61,22 @@ function kept(state: SettingsState, name: string, fallback: string): string {
   return state.values?.[name] ?? fallback;
 }
 
-function SaveButton({ label = 'Save', full = false }: { label?: string; full?: boolean }) {
+function SaveButton({
+  label = 'Save',
+  full = false,
+  className,
+}: {
+  label?: string;
+  full?: boolean;
+  className?: string;
+}) {
   const { pending } = useFormStatus();
   return (
     <Button
       type="submit"
       size={full ? 'block' : undefined}
       disabled={pending}
-      className={full ? 'h-12' : 'self-start'}
+      className={className ?? (full ? 'h-12' : 'self-start')}
     >
       {pending ? 'Saving…' : label}
     </Button>
@@ -1073,10 +1082,7 @@ function MoreApps() {
   return (
     <details className="border-line rounded-xl border">
       <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3 py-2">
-        <span>
-          <span className="text-ink block font-medium">More apps</span>
-          <span className="text-ink-2 block text-sm">Other chat apps</span>
-        </span>
+        <span className="text-ink font-medium">More apps</span>
         <ChevronRight size={18} aria-hidden="true" />
       </summary>
       <p className="text-ink-2 px-3 pb-3 text-sm">
@@ -1214,12 +1220,16 @@ export function FollowupFirstCard({ bookingUrl }: { bookingUrl: string | null })
 
   return (
     <section className="border-line bg-surface rounded-xl border p-4" aria-labelledby="fu-title">
-      <p className="text-ink-2 text-xs tracking-wide uppercase">Set up · 2 questions</p>
+      <p className="text-ink-2 text-xs tracking-wide uppercase">Quick setup · 2 steps</p>
       <form action={action} className="mt-2 flex flex-col gap-4">
         <h2 id="fu-title" className="font-display text-ink text-xl font-semibold tracking-tight">
           How do people book time with you?
         </h2>
-        <Field label="Booking link · optional" htmlFor="fu_booking_url">
+        <Field
+          label="Booking link · optional"
+          labelClassName={signal.label}
+          htmlFor="fu_booking_url"
+        >
           <Input
             id="fu_booking_url"
             name="booking_url"
@@ -1233,7 +1243,16 @@ export function FollowupFirstCard({ bookingUrl }: { bookingUrl: string | null })
           <legend className="font-display text-ink text-xl font-semibold tracking-tight">
             Where do you prefer to message?
           </legend>
-          <p className="text-ink-2 text-sm">Pick up to 3. People see only these.</p>
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-ink-2 text-sm">Pick up to 3. People see only these.</p>
+            <p
+              id="fu-limit"
+              className="text-ink-2 shrink-0 text-sm whitespace-nowrap"
+              role="status"
+            >
+              {channels.length}/{MAX_FOLLOWUP_CHANNELS} picked
+            </p>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             {FOLLOWUP_CHANNELS.map((channel) => {
               const on = channels.includes(channel);
@@ -1255,22 +1274,19 @@ export function FollowupFirstCard({ bookingUrl }: { bookingUrl: string | null })
               );
             })}
           </div>
-          <p id="fu-limit" className="text-ink-2 text-sm" role="status">
-            {full
-              ? `${channels.length} of ${MAX_FOLLOWUP_CHANNELS} picked. Turn one off to pick another.`
-              : `${channels.length} of ${MAX_FOLLOWUP_CHANNELS} picked.`}
-          </p>
         </fieldset>
         <MoreApps />
         <Status state={state} />
-        <SaveButton label="Continue" />
+        <div className="flex gap-2">
+          <SaveButton label="Continue" className="flex-1 uppercase" />
+          <Button type="submit" form="fu-skip" variant="ghost" className="flex-1 uppercase">
+            Skip<span className="sr-only"> for now</span>
+          </Button>
+        </div>
       </form>
-      <form action={skipAction} className="mt-2">
+      <form id="fu-skip" action={skipAction}>
         <input type="hidden" name="channels" value={DEFAULT_FOLLOWUP_PREFS.channels.join(',')} />
         <Status state={skipState} />
-        <button type="submit" className="text-ink-2 min-h-11 text-sm underline underline-offset-4">
-          Skip for now
-        </button>
       </form>
     </section>
   );

@@ -212,18 +212,10 @@ export default async function EditSessionPage({
   const hot = leadGroup(leadState, Boolean(ask), { cardFree: !session.card_id }) === 'hot';
   const formatTimestamp = boardTimestamp(boardDateContext(now, timezone));
   const askAt = ask ? Date.parse(ask.createdAt) : NaN;
-  const dayMonth = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    day: '2-digit',
-    month: '2-digit',
-  })
-    .format(new Date(session.registered_at))
-    .replace('/', '.');
   const lead = (
     <LeadSummary
       company={session.prospect_company?.trim() || null}
       eventName={event?.name ?? null}
-      metOn={dayMonth}
       ask={
         ask
           ? {
