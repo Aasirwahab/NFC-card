@@ -12,6 +12,8 @@ export function directReplyAction(
   return email ? { href: email, label: `Email ${first}` } : null;
 }
 
+export const BOOK_MEETING_LABEL = 'Book a meeting';
+
 export type PrimaryCta = 'book' | 'reply' | 'save';
 
 /**
@@ -30,12 +32,7 @@ export function choosePrimaryCta({
 
 /** The one follow-up action: opens the request sheet, where the prospect picks how. */
 export function replyLabel(first: string): string {
-  return `Ask ${first} to get in touch`;
-}
-
-/** The same action as a quiet second choice under Book. */
-export function replyInsteadLabel(first: string): string {
-  return replyLabel(first);
+  return `Ask ${first} to message you`;
 }
 
 /**

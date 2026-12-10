@@ -14,27 +14,27 @@ vi.mock('@calcom/embed-react', () => ({
 let requests = 0;
 vi.mock('@/app/c/[code]/cta-chain', () => ({ useCtaChain: () => ({ bookRequests: requests }) }));
 
-import { Booking } from '@/app/c/[code]/booking';
+import { Booking, BookMeetingAction } from '@/app/c/[code]/booking';
 import { parseBookingUrl } from '@/lib/booking/link';
-import { bookLabel } from '@/lib/landing/cta';
 
 const link = parseBookingUrl('https://cal.com/demo-rep/15min')!;
 const props = {
-  code: 'ABCDEFGH',
   sessionId: 's1',
   prospectName: 'Tom',
   link,
-  label: bookLabel(link.calLink, 'Sam'),
   preview: false,
   first: 'Sam',
   booked: false,
 };
 
 describe('booking with a valid Cal.com link', () => {
-  it('docks "Book a 15-min call" and loads no calendar until it is opened', () => {
+  it('keeps the booking button separate and loads no calendar until it is opened', () => {
     requests = 0;
     const markup = renderToStaticMarkup(createElement(Booking, props));
-    expect(markup).toContain('Book a 15-min call');
+    expect(markup).toBe('');
+    expect(renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH' }))).toContain(
+      'Book a meeting',
+    );
     expect(calProps).toHaveLength(0);
   });
   it('opens the embed on the rep’s path with the library default origin', () => {
@@ -42,5 +42,6 @@ describe('booking with a valid Cal.com link', () => {
     renderToStaticMarkup(createElement(Booking, props));
     expect(calProps[0]).toMatchObject({ calLink: 'demo-rep/15min' });
     expect(calProps[0]).not.toHaveProperty('calOrigin');
+    expect(renderToStaticMarkup(createElement(BookMeetingAction, { code: 'ABCDEFGH' }))).toBe('');
   });
 });

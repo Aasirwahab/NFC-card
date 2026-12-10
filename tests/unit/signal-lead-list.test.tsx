@@ -30,9 +30,7 @@ const incomplete: BoardSession = {
   cards: null,
   problems: [],
   custom_problems: null,
-  has_open_reply: false,
-  last_reply_at: null,
-  last_viewed_at: null,
+  openRequest: null,
   memorable_info: null,
   details_revision: 1,
   pitch_approved_revision: null,
@@ -65,7 +63,7 @@ function boardMarkup(
   );
 }
 
-it('puts booked leads and recent activity above Needs you, including earlier events', () => {
+it('puts explicit requests first by ask time, including requests from earlier events', () => {
   const complete = {
     ...incomplete,
     cards: { code: 'STRS0001' },
@@ -77,12 +75,32 @@ it('puts booked leads and recent activity above Needs you, including earlier eve
       incomplete,
       { ...complete, id: 'review', enrichment_status: 'completed' },
       { ...complete, id: 'failed', enrichment_status: 'failed' },
-      { ...complete, id: 'reply', has_open_reply: true, last_reply_at: '2026-12-08T05:00:00Z' },
+      {
+        ...complete,
+        id: 'reply',
+        openRequest: { channel: 'call', created_at: '2026-12-08T05:00:00Z' },
+      },
+      {
+        ...complete,
+        id: 'old-ask',
+        event_id: 'older',
+        openRequest: { channel: 'whatsapp', created_at: '2026-12-07T17:30:00Z' },
+      },
+      {
+        ...complete,
+        id: 'email-ask',
+        openRequest: { channel: 'email', created_at: '2026-12-08T08:00:00Z' },
+      },
+      {
+        ...complete,
+        id: 'text-ask',
+        openRequest: { channel: 'text', created_at: '2026-12-08T07:00:00Z' },
+      },
       {
         ...complete,
         id: 'viewed',
         event_id: 'older',
-        last_viewed_at: '2026-12-08T11:00:00Z',
+        first_viewed_at: '2026-12-08T11:00:00Z',
         prospect_phone: '+447700900123',
       },
       { ...complete, id: 'waiting', enrichment_status: 'completed', pitch_approved_revision: 1 },
@@ -112,9 +130,57 @@ it('puts booked leads and recent activity above Needs you, including earlier eve
     ],
   );
   expect(html).toMatch(
-    /Call now.*sessions\/booked\/edit.*sessions\/viewed\/edit.*tel:\+447700900123.*wa.me\/447700900123.*sessions\/reply\/edit.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/waiting\/edit.*Saved.*sessions\/saved\/edit/,
+    /Reply now · 4.*sessions\/old-ask\/edit.*Message on WhatsApp · <time[^>]*>Yesterday 17:30.*sessions\/reply\/edit.*Call me · <time[^>]*>Today 05:00.*sessions\/text-ask\/edit.*Text me.*sessions\/email-ask\/edit.*Email me.*Needs you.*sessions\/missing\/edit.*sessions\/review\/edit.*sessions\/failed\/edit.*Waiting on them.*sessions\/booked\/edit.*sessions\/waiting\/edit.*Hot.*sessions\/viewed\/edit.*Saved.*sessions\/saved\/edit/,
   );
   expect(html).not.toContain('Lead filters');
+});
+
+it('renders every Reply now request and puts unknown ask times last', () => {
+  const leads: BoardSession[] = Array.from({ length: 7 }, (_, i) => ({
+    ...incomplete,
+    id: `ask-${i}`,
+    cards: { code: 'STRS0001' },
+    openRequest: {
+      channel: 'call',
+      created_at: i === 0 ? 'invalid' : `2026-12-08T0${i}:00:00Z`,
+    },
+  }));
+  const html = boardMarkup(leads);
+  expect(html.match(/<article/g)).toHaveLength(7);
+  expect(html).toMatch(/Reply now · 7.*ask-1.*ask-6.*ask-0.*Call me ·.*Unknown time/);
+  expect(html).not.toContain('Show all');
+});
+
+it('sorts booked leads ahead of other waiting leads and labels their appointment time', () => {
+  const complete = {
+    ...incomplete,
+    cards: { code: 'STRS0001' },
+    problems: ['Delivery'],
+    enrichment_status: 'completed',
+    pitch_approved_revision: 1,
+  };
+  const html = boardMarkup([
+    { ...complete, id: 'page-live' },
+    {
+      ...complete,
+      id: 'later',
+      bookings: [{ status: 'confirmed', starts_at: '2026-12-09T15:00:00Z' }],
+    },
+    {
+      ...complete,
+      id: 'booked-early',
+      bookings: [{ status: 'rescheduled', starts_at: '2026-12-08T13:30:00Z' }],
+    },
+    {
+      ...complete,
+      id: 'past',
+      bookings: [{ status: 'confirmed', starts_at: '2026-12-07T15:00:00Z' }],
+    },
+    { ...incomplete, id: 'unfinished', cards: complete.cards, bookings: [{ status: 'confirmed' }] },
+  ]);
+  expect(html).toMatch(
+    /Needs you.*unfinished.*Needs conversation.*Waiting on them.*booked-early.*Meeting · Today 13:30.*later.*Meeting · Wed 09.12 · 15:00.*past.*Meeting · Yesterday 15:00.*page-live.*Page live/,
+  );
 });
 
 it('renders only the five newest of 300 rows before expansion', () => {

@@ -1,5 +1,6 @@
 import 'server-only';
 import { parseBookingUrl } from '@/lib/booking/link';
+import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { readMany, readOne } from './read';
 import { serviceClient } from './service';
 import type { Row } from './types';
@@ -117,14 +118,12 @@ export type BoardSession = SessionListItem &
     | 'problems'
     | 'custom_problems'
     | 'memorable_info'
-    | 'last_viewed_at'
     | 'details_revision'
     | 'pitch_approved_revision'
   > & {
     has_rep_pitch: boolean;
-    has_open_reply: boolean;
-    last_reply_at: string | null;
-    bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'created_at'>>)[];
+    openRequest: { channel: RequestChannel; created_at: string } | null;
+    bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'starts_at'>>)[];
   };
 
 export type SessionFilter = {
@@ -174,15 +173,15 @@ export async function listSessions(
   };
 
   if (filter.board) {
-    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'has_open_reply' | 'last_reply_at'> & {
+    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'openRequest'> & {
       rep_pitch: string | null;
-      prospect_requests: { status: string; created_at: string }[];
+      prospect_requests: (NonNullable<BoardSession['openRequest']> & { status: string })[];
     };
     const readPage = async (after?: string) => {
       let query = sessionsQuery(
-        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, last_viewed_at, details_revision, pitch_approved_revision, rep_pitch, bookings(status, created_at), prospect_requests(status, created_at)`,
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, rep_pitch, bookings(status, starts_at), prospect_requests(status, channel, created_at)`,
       )
-        .order('created_at', { referencedTable: 'prospect_requests', ascending: false })
+        .eq('prospect_requests.status', 'open')
         .order('id')
         .limit(SESSION_PAGE_SIZE);
       if (after) query = query.gt('id', after);
@@ -191,12 +190,13 @@ export async function listSessions(
 
     const rows = await readSessionPages(readPage);
     return rows.map(({ rep_pitch, prospect_requests, ...row }) => {
-      const openReply = prospect_requests.find(({ status }) => status === 'open');
+      const openRequest = prospect_requests.find(({ status }) => status === 'open');
       return {
         ...row,
         has_rep_pitch: Boolean(rep_pitch?.trim()),
-        has_open_reply: Boolean(openReply),
-        last_reply_at: openReply?.created_at ?? null,
+        openRequest: openRequest
+          ? { channel: openRequest.channel, created_at: openRequest.created_at }
+          : null,
       };
     });
   }

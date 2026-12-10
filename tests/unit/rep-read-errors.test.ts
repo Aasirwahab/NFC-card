@@ -131,7 +131,7 @@ describe('rep reads', () => {
           rep_pitch: null,
           prospect_requests: [
             { status: 'done', created_at: '2026-12-08T12:30:00Z' },
-            { status: 'open', created_at: '2026-12-08T12:00:00Z' },
+            { status: 'open', channel: 'call', created_at: '2026-12-08T12:00:00Z' },
           ],
         },
       ],
@@ -142,21 +142,17 @@ describe('rep reads', () => {
 
     const sessions = await listSessions('rep', { board: true });
     expect(sessions).toHaveLength(501);
-    expect(sessions[0]).toMatchObject({ id: '1', has_open_reply: false, last_reply_at: null });
-    expect(sessions[1]).toMatchObject({ id: '2', has_open_reply: false, last_reply_at: null });
+    expect(sessions[0]).toMatchObject({ id: '1', openRequest: null });
+    expect(sessions[1]).toMatchObject({ id: '2', openRequest: null });
     expect(sessions[500]).toMatchObject({
       id: '501',
-      has_open_reply: true,
-      last_reply_at: '2026-12-08T12:00:00Z',
+      openRequest: { channel: 'call', created_at: '2026-12-08T12:00:00Z' },
     });
     expect(last.gt).toHaveBeenCalledWith('id', '500');
     for (const query of [first, last]) {
       expect(query.eq).toHaveBeenCalledWith('user_id', 'rep');
       expect(query.eq).toHaveBeenCalledWith('status', 'active');
-      expect(query.order).toHaveBeenCalledWith('created_at', {
-        referencedTable: 'prospect_requests',
-        ascending: false,
-      });
+      expect(query.eq).toHaveBeenCalledWith('prospect_requests.status', 'open');
       expect(query.is).toHaveBeenCalledWith('erasure_requested_at', null);
     }
   });

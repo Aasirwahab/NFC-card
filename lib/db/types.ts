@@ -1418,6 +1418,15 @@ export type Database = {
         };
         Returns: Database['public']['Tables']['prospect_requests']['Row'];
       };
+      withdraw_prospect_request: {
+        Args: {
+          p_session_id: string;
+          p_request_id: string;
+          p_requester_token_hash: string | null;
+          p_answer_token_hash: string | null;
+        };
+        Returns: Database['public']['Tables']['prospect_requests']['Row'] | null;
+      };
       mark_prospect_request_done: {
         Args: { p_session_id: string; p_request_id: string; p_user_id: string };
         Returns: boolean;

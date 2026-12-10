@@ -3,7 +3,6 @@ import {
   bookLabel,
   choosePrimaryCta,
   offerBookAfterSave,
-  replyInsteadLabel,
   replyLabel,
   saveLabel,
   trustItems,
@@ -19,8 +18,7 @@ describe('the one dominant action', () => {
     expect(choosePrimaryCta({ hasBooking: false, canReply: true })).toBe('reply');
     expect(choosePrimaryCta({ hasBooking: false, canReply: false })).toBe('save');
     expect(choosePrimaryCta({ hasBooking: true, canReply: true })).toBe('book');
-    expect(replyLabel('Sam')).toBe('Ask Sam to get in touch');
-    expect(replyInsteadLabel('Sam')).toBe('Ask Sam to get in touch');
+    expect(replyLabel('Sam')).toBe('Ask Sam to message you');
   });
   it('offers the calendar after a save only when there is one', () => {
     expect(offerBookAfterSave({ hasBooking: true })).toBe(true);

@@ -5,7 +5,7 @@ import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
 import {
-  bookLabel,
+  BOOK_MEETING_LABEL,
   choosePrimaryCta,
   directReplyAction,
   offerBookAfterSave,
@@ -24,7 +24,7 @@ import {
 import { pitchSourceLabel } from '@/lib/landing/pitch-source';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
-import { Booking } from './booking';
+import { Booking, BookMeetingAction } from './booking';
 import { StickyAction } from './sticky-action';
 import { ProspectShell } from './prospect-shell';
 import { ChatWidget } from './chat-widget';
@@ -39,7 +39,6 @@ import { LeaveDetails } from './leave-details';
 import { SaveContact } from './save-contact';
 import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
-import { ReplyAction } from './reply-action';
 import { ContactRow } from './contact-row';
 import { ProspectShowcase } from './showcase';
 
@@ -119,7 +118,6 @@ export function ProspectView({
     directContact.length > 0 ||
     (emailConfigured() && !preview) ||
     (!preview && rep.contactForm.enabled);
-  const bookText = bookingLink ? bookLabel(bookingLink.calLink, first) : null;
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
   // claim about when it will be ready. Removing details and the privacy links stay.
@@ -156,6 +154,24 @@ export function ProspectView({
       </div>
     );
   }
+
+  const primaryAction = bookingLink ? (
+    <BookMeetingAction code={code} />
+  ) : directReply ? (
+    <a className={styles.primaryAction} href={directReply.href}>
+      {directReply.label}
+    </a>
+  ) : primaryCta === 'save' ? (
+    <SaveContact code={code} repName={first} primary />
+  ) : null;
+
+  const footer = (
+    <Footer removeCode={preview ? undefined : code} privacy={false}>
+      {!resolved.screenQr ? (
+        <p className="basis-full">Unlisted link · anyone with this link can view it</p>
+      ) : null}
+    </Footer>
+  );
 
   return (
     // A private note from one person: recognition first, one action, nothing that competes with it.
@@ -233,36 +249,17 @@ export function ProspectView({
         </section>
 
         <section className={styles.cta}>
-          {primaryCta === 'book' && bookingLink && bookText ? (
+          {bookingLink || resolved.booked ? (
             <Booking
-              code={code}
               sessionId={session.id}
               prospectName={session.prospect_name}
               link={bookingLink}
-              label={bookText}
               preview={preview}
               first={first}
               booked={resolved.booked}
             />
-          ) : directReply ? (
-            <StickyAction enabled={!preview}>
-              <a className={styles.primaryAction} href={directReply.href}>
-                {directReply.label}
-              </a>
-            </StickyAction>
-          ) : primaryCta === 'reply' ? (
-            // No calendar: the rep replying personally is the one action, docked in thumb reach.
-            <StickyAction>
-              <ReplyAction first={first} />
-            </StickyAction>
-          ) : (
-            <StickyAction enabled={!preview}>
-              <SaveContact code={code} repName={first} primary />
-            </StickyAction>
-          )}
-          {(primaryCta === 'book' || directReply) && !preview && resolved.repliesOpen ? (
-            <ReplyAction first={first} quiet />
           ) : null}
+          {preview && !resolved.booked && !bookingLink ? primaryAction : null}
           {hasMore ? (
             <details className={styles.moreWays}>
               <summary>More ways to connect</summary>
@@ -274,7 +271,7 @@ export function ProspectView({
                     preview={preview}
                     bookLabel={
                       offerBookAfterSave({ hasBooking: Boolean(bookingLink) }) && !resolved.booked
-                        ? (bookText ?? undefined)
+                        ? BOOK_MEETING_LABEL
                         : undefined
                     }
                   />
@@ -314,15 +311,6 @@ export function ProspectView({
           <SolutionPoints services={services} companyName={business.companyName} />
         ) : null}
 
-        {!preview ? (
-          <ProspectRequest
-            code={code}
-            first={first}
-            canAsk={resolved.repliesOpen}
-            booked={resolved.booked}
-          />
-        ) : null}
-
         <div className={styles.chatRegion}>
           <ChatWidget
             code={code}
@@ -335,7 +323,19 @@ export function ProspectView({
         </div>
       </main>
 
-      <Footer removeCode={preview ? undefined : code} privacy={false} />
+      {!resolved.booked && !preview ? (
+        <ProspectRequest
+          code={code}
+          first={first}
+          canAsk={resolved.repliesOpen}
+          primary={primaryCta === 'reply' && !directReply}
+          footer={footer}
+        >
+          {primaryAction}
+        </ProspectRequest>
+      ) : (
+        footer
+      )}
     </ProspectShell>
   );
 }

@@ -1,15 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import styles from '@/app/ui-slice.module.css';
 import Cal, { getCalApi } from '@calcom/embed-react';
 import { useRouter } from 'next/navigation';
-import { CalendarDays } from 'lucide-react';
+import { Video } from 'lucide-react';
 import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
 import { scheduleBookingRefresh } from '@/lib/booking/refresh';
 import { useCtaChain } from './cta-chain';
-import { StickyAction } from './sticky-action';
+import { BOOK_MEETING_LABEL } from '@/lib/landing/cta';
 
 /**
  * The booking calendar on the prospect page (spec §19.1).
@@ -22,31 +22,25 @@ import { StickyAction } from './sticky-action';
  * two-second budget (§16), and so opening it can be counted ("clicked Book").
  */
 export function Booking({
-  code,
   sessionId,
   prospectName,
   link,
-  label,
   preview,
   first,
   booked,
 }: {
-  code: string;
   sessionId: string;
   prospectName: string | null;
-  link: CalLink;
-  /** The button text, e.g. "Book a 15-min call". */
-  label: string;
+  link: CalLink | null;
   preview: boolean;
   /** The rep's first name, for the confirmation. */
   first: string;
   /** The server shows a booking for this prospect: no way to book another. */
   booked: boolean;
 }) {
-  const [clicked, setClicked] = useState(false);
   // Opened by this button, or by the next step offered after saving the contact.
   const { bookRequests } = useCtaChain();
-  const open = clicked || bookRequests > 0;
+  const open = bookRequests > 0;
   const calendar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) calendar.current?.scrollIntoView({ block: 'start' });
@@ -84,7 +78,7 @@ export function Booking({
     };
   }, [open, preview, booked, router]);
 
-  if (preview) {
+  if (preview && link) {
     return (
       <p className="text-ink-3 mt-3 text-[13px]">
         Their booking calendar opens here. It is off in your preview, so you cannot book yourself by
@@ -101,28 +95,9 @@ export function Booking({
     );
   }
 
-  if (!open) {
-    return (
-      <StickyAction>
-        <button
-          id="page-action-book"
-          type="button"
-          onClick={() => {
-            setClicked(true);
-            // A count, not a gate: a failure here must never stop anyone booking.
-            apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
-          }}
-          className={`${styles.primaryAction} mt-4`}
-        >
-          <CalendarDays className="h-4 w-4" aria-hidden="true" />
-          {label}
-        </button>
-      </StickyAction>
-    );
-  }
+  if (!open || !link) return null;
 
-  // parseBookingUrl only admits Cal.com's cloud origins, so the embed script is
-  // always the library's own default (app.cal.com), never a rep-typed origin.
+  // parseBookingUrl limits the embed to Cal.com's cloud origins.
   return (
     <div
       ref={calendar}
@@ -140,5 +115,26 @@ export function Booking({
         style={{ width: '100%', height: '100%', overflow: 'scroll' }}
       />
     </div>
+  );
+}
+
+export function BookMeetingAction({ code }: { code: string }) {
+  const { bookRequests, requestBook } = useCtaChain();
+  if (bookRequests > 0) return null;
+
+  return (
+    <button
+      id="page-action-book"
+      type="button"
+      onClick={() => {
+        requestBook();
+        // A count, not a gate: a failure here must never stop anyone booking.
+        apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
+      }}
+      className={`${styles.primaryAction} ${styles.bookAction}`}
+    >
+      <Video className="h-5 w-5" aria-hidden="true" />
+      {BOOK_MEETING_LABEL}
+    </button>
   );
 }

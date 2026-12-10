@@ -1,4 +1,5 @@
 import type { BoardSession } from '@/lib/db/rep';
+import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { hasConversation } from '@/lib/domain/pitch';
 import { heldForReview } from '@/lib/domain/render-state';
 export { whatsappHref } from '@/lib/landing/contact-links';
@@ -28,15 +29,35 @@ export type LeadStateSession = Pick<
 export function boardLeadState(session: LeadStateSession, reviewBeforeLive: boolean): LeadState {
   return {
     viewed: Boolean(session.first_viewed_at),
-    booked: session.bookings.some(
-      ({ status }) => status === 'confirmed' || status === 'rescheduled',
-    ),
+    booked: session.bookings.some(isActiveBooking),
     complete: hasConversation(session),
     enrichment: session.enrichment_status,
     held: !session.has_rep_pitch && heldForReview(reviewBeforeLive, session),
     edited: session.has_rep_pitch,
     approved: session.pitch_approved_revision === session.details_revision,
   };
+}
+
+function isActiveBooking({ status }: { status: string }): boolean {
+  return status === 'confirmed' || status === 'rescheduled';
+}
+
+export function compareBookingStarts(a: number, b: number, now: number): number {
+  if (a === b) return 0;
+  if (!Number.isFinite(a)) return 1;
+  if (!Number.isFinite(b)) return -1;
+  if (a >= now) return b >= now ? a - b : -1;
+  return b >= now ? 1 : b - a;
+}
+
+export function boardBookingStart(bookings: BoardSession['bookings'], now: number): number {
+  return (
+    bookings
+      .filter(isActiveBooking)
+      .map(({ starts_at }) => Date.parse(starts_at ?? ''))
+      .filter(Number.isFinite)
+      .sort((a, b) => compareBookingStarts(a, b, now))[0] ?? Number.POSITIVE_INFINITY
+  );
 }
 
 export function boardHref(eventId?: string): string {
@@ -65,6 +86,31 @@ export function boardDateContext(now: Date, timezone: string) {
   return { today: formatter.format(now), timezone };
 }
 
+export function boardTimestamp({ today, timezone }: ReturnType<typeof boardDateContext>) {
+  const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+  const localDay = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const weekday = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, weekday: 'short' });
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return (timestamp: number): string => {
+    if (!Number.isFinite(timestamp)) return 'Unknown time';
+    const date = localDay.format(timestamp);
+    const time = clock.format(timestamp);
+    if (date === today) return `Today ${time}`;
+    if (date === yesterday) return `Yesterday ${time}`;
+    const [, month, day] = date.split('-');
+    return `${weekday.format(timestamp)} ${day}.${month} · ${time}`;
+  };
+}
+
 export function needsAttention(lead: LeadState): boolean {
   return (
     !lead.complete ||
@@ -75,7 +121,7 @@ export function needsAttention(lead: LeadState): boolean {
 }
 
 export const leadGroups = [
-  { key: 'call-now', label: 'Call now' },
+  { key: 'reply-now', label: 'Reply now' },
   { key: 'needs-you', label: 'Needs you' },
   { key: 'waiting', label: 'Waiting on them' },
   { key: 'hot', label: 'Hot' },
@@ -86,12 +132,13 @@ export type LeadGroup = (typeof leadGroups)[number]['key'];
 
 export function leadGroup(
   lead: LeadState,
-  hasReply: boolean,
-  { cardFree = false, recentActivity = false } = {},
+  hasOpenRequest: boolean,
+  { cardFree = false } = {},
 ): LeadGroup | null {
   if (cardFree) return lead.complete ? 'saved' : 'needs-you';
-  if (recentActivity || lead.booked) return 'call-now';
-  if (hasReply || needsAttention(lead)) return 'needs-you';
+  if (lead.booked) return lead.complete ? 'waiting' : 'needs-you';
+  if (hasOpenRequest) return 'reply-now';
+  if (needsAttention(lead)) return 'needs-you';
   if (lead.viewed) return 'hot';
   if (
     !lead.held &&
@@ -168,21 +215,9 @@ export function leadTitle(
   return `Met ${time.format(new Date(session.registered_at))} · ${event || 'Unsorted'}`;
 }
 
-export function boardActivity(session: BoardSession, now: Date) {
-  const date = (value?: string | null) => Date.parse(value ?? '') || 0;
-  const lastContact = Math.max(
-    date(session.last_viewed_at),
-    date(session.first_viewed_at),
-    date(session.last_reply_at),
-  );
-  const lastBooking = Math.max(
-    0,
-    ...session.bookings
-      .filter(({ status }) => status === 'confirmed' || status === 'rescheduled')
-      .map(({ created_at }) => date(created_at)),
-  );
-  return {
-    recent: lastContact >= now.getTime() - 86_400_000 && lastContact <= now.getTime(),
-    timestamp: Math.max(lastContact, lastBooking),
-  };
-}
+export const requestAskLabels: Record<RequestChannel, string> = {
+  call: 'Call me',
+  text: 'Text me',
+  whatsapp: 'Message on WhatsApp',
+  email: 'Email me',
+};

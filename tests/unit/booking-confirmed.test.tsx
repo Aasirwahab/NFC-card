@@ -15,11 +15,9 @@ vi.mock('@/app/c/[code]/sticky-action', () => ({
 import { Booking } from '@/app/c/[code]/booking';
 
 const props = {
-  code: 'abc',
   sessionId: 's1',
   prospectName: 'Ana',
   link: { calLink: 'sam/15min' } as never,
-  label: 'Book a 15-min call',
   preview: false,
 };
 
@@ -27,12 +25,8 @@ describe('Booking when the meeting is booked', () => {
   it('shows the confirmation and no way to book again', () => {
     const html = renderToStaticMarkup(<Booking {...props} first="Sam" booked />);
     expect(html).toContain('You’re booked in with Sam');
-    expect(html).not.toContain('Book a 15-min call');
+    expect(html).not.toContain('Book a meeting');
     expect(html).not.toContain('page-action-book');
-  });
-  it('offers the calendar button when not booked', () => {
-    const html = renderToStaticMarkup(<Booking {...props} first="Sam" booked={false} />);
-    expect(html).toContain('Book a 15-min call');
   });
 });
 

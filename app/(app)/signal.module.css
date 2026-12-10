@@ -226,6 +226,10 @@
   overflow-wrap: anywhere;
 }
 
+.label.requestAsk {
+  color: var(--signal-accent);
+}
+
 .dock {
   position: sticky;
   z-index: 20;

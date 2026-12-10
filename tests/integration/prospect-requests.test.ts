@@ -405,3 +405,137 @@ describe('the removal notice', () => {
     ).toHaveLength(0);
   });
 });
+
+async function withdraw(
+  sessionId: string,
+  requestId: string,
+  requester: string | null = tokenHash,
+  answer: string | null = null,
+) {
+  return (
+    await db.query('select id, status from public.withdraw_prospect_request($1, $2, $3, $4)', [
+      sessionId,
+      requestId,
+      requester,
+      answer,
+    ])
+  ).rows[0];
+}
+
+it('withdraws once with the requester proof and retries without rewriting the row', async () => {
+  const { sessionId } = await contact();
+  const other = await contact();
+  const { id } = await request(sessionId);
+  const otherRequest = await request(other.sessionId);
+  expect(await withdraw(sessionId, otherRequest.id)).toEqual({ id: null, status: null });
+  expect(await withdraw(sessionId, id, 'b'.repeat(64))).toEqual({ id: null, status: null });
+  expect(await withdraw(sessionId, id, null)).toEqual({ id: null, status: null });
+
+  const revision = async () =>
+    (
+      await db.query('select xmin::text as revision from public.prospect_requests where id = $1', [
+        id,
+      ])
+    ).rows[0];
+  const original = await revision();
+  await db.exec('set role service_role');
+  try {
+    expect(await withdraw(sessionId, id)).toEqual({ id, status: 'withdrawn' });
+    const withdrawn = await revision();
+    expect(withdrawn).not.toEqual(original);
+    expect(await withdraw(sessionId, id)).toEqual({ id, status: 'withdrawn' });
+    expect(await revision()).toEqual(withdrawn);
+  } finally {
+    await db.exec('reset role');
+  }
+  expect(
+    (await db.query('select status from public.prospect_requests where id = $1', [otherRequest.id]))
+      .rows,
+  ).toEqual([{ status: 'open' }]);
+});
+
+it('accepts the session answer proof and restricts direct RPC execution to service_role', async () => {
+  const { sessionId } = await contact();
+  const { id } = await request(sessionId);
+  const answer = 'c'.repeat(64);
+  await db.query('update public.sessions set prospect_answer_token_hash = $2 where id = $1', [
+    sessionId,
+    answer,
+  ]);
+  expect(await withdraw(sessionId, id, null, 'd'.repeat(64))).toEqual({ id: null, status: null });
+  expect(await withdraw(sessionId, id, null, answer)).toEqual({ id, status: 'withdrawn' });
+  expect(
+    (
+      await db.query(`select role, has_function_privilege(
+        role, 'public.withdraw_prospect_request(uuid,uuid,text,text)', 'execute'
+      ) as can_execute from unnest(array['anon', 'authenticated', 'service_role']) as roles(role)`)
+    ).rows,
+  ).toEqual([
+    { role: 'anon', can_execute: false },
+    { role: 'authenticated', can_execute: false },
+    { role: 'service_role', can_execute: true },
+  ]);
+});
+
+it('refuses completion, replacement, follow-up and withdrawal after erasure is requested', async () => {
+  const { sessionId, userId } = await contact();
+  const { id } = await request(sessionId);
+  const earlier = await request(sessionId);
+  await db.query('update public.sessions set erasure_requested_at = now() where id = $1', [
+    sessionId,
+  ]);
+
+  await expect(request(sessionId)).rejects.toThrow('request_not_ready');
+  expect(
+    (
+      await db.query('select public.mark_prospect_request_done($1, $2, $3) as done', [
+        sessionId,
+        earlier.id,
+        userId,
+      ])
+    ).rows,
+  ).toEqual([{ done: false }]);
+  expect(
+    (await db.query('select public.mark_followup_sent($1, $2) as sent', [sessionId, userId])).rows,
+  ).toEqual([{ sent: false }]);
+  expect(await withdraw(sessionId, earlier.id)).toEqual({ id: null, status: null });
+  expect(await withdraw(sessionId, id)).toEqual({ id: null, status: null });
+  expect(
+    (
+      await db.query(
+        'select status from public.prospect_requests where session_id = $1 order by status',
+        [sessionId],
+      )
+    ).rows,
+  ).toEqual([{ status: 'open' }, { status: 'withdrawn' }]);
+});
+
+it('refuses withdrawal after the rep completes the request', async () => {
+  const { sessionId, userId } = await contact();
+  const { id } = await request(sessionId);
+  expect(
+    (
+      await db.query('select public.mark_prospect_request_done($1, $2, $3) as done', [
+        sessionId,
+        id,
+        userId,
+      ])
+    ).rows,
+  ).toEqual([{ done: true }]);
+
+  expect(await withdraw(sessionId, id)).toEqual({ id: null, status: null });
+  expect(
+    (await db.query('select status from public.prospect_requests where id = $1', [id])).rows,
+  ).toEqual([{ status: 'done' }]);
+});
+
+it('refuses withdrawal from a voided session even with the correct requester proof', async () => {
+  const { sessionId } = await contact();
+  const { id } = await request(sessionId);
+  await db.query("update public.sessions set status = 'voided' where id = $1", [sessionId]);
+
+  expect(await withdraw(sessionId, id)).toEqual({ id: null, status: null });
+  expect(
+    (await db.query('select status from public.prospect_requests where id = $1', [id])).rows,
+  ).toEqual([{ status: 'open' }]);
+});

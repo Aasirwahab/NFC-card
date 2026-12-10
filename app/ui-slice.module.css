@@ -1660,7 +1660,7 @@
 }
 
 /* Never sit over the iOS keyboard: while a field is being typed in, the docked bar steps aside. */
-.prospectPage:has(input:focus, textarea:focus, select:focus)
+.prospectPage:has(input:focus, textarea:focus, select:focus):not(:has(dialog[open]))
   .stickyAction[data-docked='true']
   > .stickyActionControl {
   display: none;
@@ -2394,17 +2394,25 @@
   transform: scale(0.97);
 }
 
-.surface.prospectPage .replyLink {
+.prospectBar {
+  display: grid;
+  gap: 8px;
+}
+
+.surface.prospectPage .prospectBar .primaryAction {
+  margin-top: 0;
+}
+
+.surface.prospectPage .prospectBar .bookAction {
+  border-radius: 14px;
+}
+
+.surface.prospectPage .bookAction::before {
+  content: none;
+}
+
+.surface.prospectPage .bookAction > svg {
   display: block;
-  min-height: 44px;
-  margin: 6px auto 0;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--color-ink-3);
-  font-size: 14px;
-  text-decoration: underline;
-  text-underline-offset: 4px;
 }
 
 .surface.prospectPage .writingPill {

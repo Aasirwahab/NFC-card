@@ -1,14 +1,22 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { POST } from '@/app/api/landing/[code]/answers/request/route';
+import { DELETE, POST } from '@/app/api/landing/[code]/answers/request/route';
 
 const set = vi.hoisted(() => vi.fn());
-const jar = vi.hoisted(() => ({ requests: undefined as string | undefined }));
+const jar = vi.hoisted(() => ({
+  requests: undefined as string | undefined,
+  answerHash: null as string | null,
+}));
 const spend = vi.hoisted(() => vi.fn(async () => null));
 const rpc = vi.hoisted(() =>
-  vi.fn(async () => ({
-    data: { id: 'r1', kind: 'details', channel: 'text', best_time: null, status: 'open' },
-    error: null,
-  })),
+  vi.fn(
+    async (): Promise<{
+      data: Record<string, string | null> | null;
+      error: { code: string } | null;
+    }> => ({
+      data: { id: 'r1', kind: 'details', channel: 'text', best_time: null, status: 'open' },
+      error: null,
+    }),
+  ),
 );
 
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
@@ -17,7 +25,7 @@ vi.mock('@/lib/landing/contact', () => ({
   contactToken: () => 'c'.repeat(64),
   contactTokenHash: (t?: string) => (t ? 'h'.repeat(64) : null),
   noStore: {},
-  prospectAnswerHash: () => null,
+  prospectAnswerHash: () => jar.answerHash,
   queueContactAlert: async () => undefined,
   spendContactBucket: spend,
   prospectContactAccess: async () => ({
@@ -39,6 +47,7 @@ vi.mock('@/lib/landing/contact', () => ({
 beforeEach(() => {
   set.mockReset();
   jar.requests = undefined;
+  jar.answerHash = null;
   spend.mockClear();
   rpc.mockClear();
 });
@@ -121,4 +130,87 @@ it('reissues a request cookie seen from the old narrow path at the card path', a
     'd'.repeat(64),
     expect.objectContaining({ path: '/api/landing/ABCDEFGH', maxAge: 60 * 60 * 24 * 30 }),
   );
+});
+
+const requestId = '11111111-1111-4111-8111-111111111111';
+const withdrawnRequest = {
+  id: requestId,
+  kind: 'details',
+  channel: 'text',
+  best_time: null,
+  status: 'withdrawn',
+};
+const storedRequest = {
+  ...withdrawnRequest,
+  requester_token_hash: 'h'.repeat(64),
+  contact_value: '+447700900123',
+};
+
+const cancel = (id = requestId, contentType = 'application/json') =>
+  DELETE(
+    new Request('https://x/api/landing/ABCDEFGH/answers/request', {
+      method: 'DELETE',
+      headers: { 'content-type': contentType },
+      body: JSON.stringify({ requestId: id }),
+    }),
+    { params: Promise.resolve({ code: 'ABCDEFGH' }) },
+  );
+
+it('withdraws with the resolved session and requester proof, returning only request status fields', async () => {
+  jar.requests = 'd'.repeat(64);
+  rpc.mockResolvedValueOnce({ data: storedRequest, error: null });
+  rpc.mockResolvedValueOnce({ data: storedRequest, error: null });
+  for (let i = 0; i < 2; i++) {
+    const response = await cancel();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ request: withdrawnRequest });
+  }
+  expect(rpc).toHaveBeenLastCalledWith('withdraw_prospect_request', {
+    p_session_id: 's1',
+    p_request_id: requestId,
+    p_requester_token_hash: 'h'.repeat(64),
+    p_answer_token_hash: null,
+  });
+});
+
+it('treats an all-null PostgREST composite result as not found', async () => {
+  jar.requests = 'd'.repeat(64);
+  rpc.mockResolvedValueOnce({
+    data: Object.fromEntries(Object.keys(storedRequest).map((key) => [key, null])),
+    error: null,
+  });
+  expect((await cancel()).status).toBe(404);
+  expect(set).not.toHaveBeenCalled();
+});
+
+it('rejects withdrawal without either browser proof before calling the RPC', async () => {
+  expect((await cancel()).status).toBe(404);
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it('rejects an invalid request ID or content type before calling the RPC', async () => {
+  jar.requests = 'd'.repeat(64);
+  expect((await cancel('invalid-id')).status).toBe(400);
+  expect((await cancel(requestId, 'text/plain')).status).toBe(400);
+  expect(rpc).not.toHaveBeenCalled();
+});
+
+it('returns unavailable on an RPC error', async () => {
+  jar.requests = 'd'.repeat(64);
+  rpc.mockResolvedValueOnce({ data: null, error: { code: '40001' } });
+  expect((await cancel()).status).toBe(503);
+  expect(set).not.toHaveBeenCalled();
+});
+
+it('accepts the answer proof alone without renewing a requester cookie', async () => {
+  jar.answerHash = 'a'.repeat(64);
+  rpc.mockResolvedValueOnce({ data: storedRequest, error: null });
+  expect((await cancel()).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith('withdraw_prospect_request', {
+    p_session_id: 's1',
+    p_request_id: requestId,
+    p_requester_token_hash: null,
+    p_answer_token_hash: jar.answerHash,
+  });
+  expect(set).not.toHaveBeenCalled();
 });

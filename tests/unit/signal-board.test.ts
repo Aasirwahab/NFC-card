@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   activeBoardEvent,
+  boardBookingStart,
   boardDate,
+  boardDateContext,
   boardHref,
   boardLeadState,
+  boardTimestamp,
   leadGroup,
   nearestBoardEvent,
   leadStatus,
@@ -118,9 +121,44 @@ describe('Signal board', () => {
   it('groups by next action, with unfinished drafts separate until live', () => {
     expect(leadGroup(lead, false)).toBe('waiting');
     expect(leadGroup({ ...lead, viewed: true }, false)).toBe('hot');
-    expect(leadGroup({ ...lead, booked: true }, false)).toBe('call-now');
-    expect(leadGroup({ ...lead, viewed: true }, true)).toBe('needs-you');
+    expect(leadGroup({ ...lead, viewed: true }, true)).toBe('reply-now');
+    expect(leadGroup({ ...lead, complete: false }, true)).toBe('reply-now');
     expect(leadGroup({ ...lead, enrichment: 'processing', held: true }, false)).toBeNull();
+  });
+
+  it('keeps booked leads waiting and preserves card-free triage', () => {
+    expect(leadGroup({ ...lead, booked: true, viewed: true }, false)).toBe('waiting');
+    expect(leadGroup({ ...lead, booked: true }, true)).toBe('waiting');
+    expect(leadGroup(lead, true, { cardFree: true })).toBe('saved');
+    expect(leadGroup({ ...lead, complete: false }, false, { cardFree: true })).toBe('needs-you');
+  });
+
+  it('keeps unfinished booked leads in Needs you even with an open request', () => {
+    expect(leadGroup({ ...lead, booked: true, complete: false }, true)).toBe('needs-you');
+  });
+
+  it('formats ask times relative to the rep’s calendar date and tolerates invalid timestamps', () => {
+    const format = boardTimestamp(boardDateContext(new Date('2026-12-10T08:00:00Z'), 'Asia/Dubai'));
+    expect(format(Date.parse('2026-12-10T13:30:00Z'))).toBe('Today 17:30');
+    expect(format(Date.parse('2026-12-09T13:30:00Z'))).toBe('Yesterday 17:30');
+    expect(format(Date.parse('2026-12-07T13:30:00Z'))).toBe('Mon 07.12 · 17:30');
+    expect(format(Date.parse('2026-12-09T21:00:00Z'))).toBe('Today 01:00');
+    expect(format(Date.parse('invalid-date'))).toBe('Unknown time');
+  });
+
+  it('uses the soonest valid upcoming booking, or the most recent past booking', () => {
+    const now = Date.parse('2026-12-10T12:00:00Z');
+    const booking = (starts_at: string, status = 'confirmed') => ({ starts_at, status });
+    const past = [booking('2026-12-07T12:00:00Z'), booking('2026-12-09T12:00:00Z')];
+    const future = [
+      booking('2026-12-11T14:00:00Z'),
+      booking('2026-12-10T12:30:00Z', 'cancelled'),
+      booking('2026-12-10T13:00:00Z', 'rescheduled'),
+      booking('invalid-date'),
+    ];
+    expect(boardBookingStart([...past, ...future], now)).toBe(Date.parse('2026-12-10T13:00:00Z'));
+    expect(boardBookingStart(past, now)).toBe(Date.parse('2026-12-09T12:00:00Z'));
+    expect(boardBookingStart([{ status: 'confirmed', starts_at: null }], now)).toBe(Infinity);
   });
 
   it('uses the nearest dated event when none is within the registration window', () => {

@@ -78,6 +78,24 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     return json({ request: { id, kind, channel, best_time, status } }, noStore);
   }
 
+  if (action === 'cancel') {
+    const parsed = cancelSchema.safeParse(await readJson(request));
+    if (!parsed.success) return fail('invalid_request', 400);
+    if (!answerHash && !tokenHash) return fail('request_not_found', 404);
+
+    const { data, error } = await db.rpc('withdraw_prospect_request', {
+      p_session_id: session.id,
+      p_request_id: parsed.data.requestId,
+      p_requester_token_hash: tokenHash,
+      p_answer_token_hash: answerHash,
+    });
+    if (error) return fail('unavailable', 503);
+    if (!data?.id) return fail('request_not_found', 404);
+    if (tokenHash === data.requester_token_hash) renewRequestCookie(cookieStore, code);
+    const { id, kind, channel, best_time, status } = data;
+    return json({ request: { id, kind, channel, best_time, status } }, noStore);
+  }
+
   let answerOwner = false;
   if (answerHash) {
     const { data, error } = await db
@@ -96,34 +114,16 @@ async function handle(request: Request, context: Context, action: 'read' | 'writ
     if (answerOwner && answers && !resolved.screenQr)
       setProspectCookie(cookieStore, 'prospect_answers', answers, code);
   }
-  if (action === 'read') {
-    if (!answerOwner && !tokenHash) return json({ request: null }, noStore);
-    let query = db.from('prospect_requests').select(requestColumns).eq('session_id', session.id);
-    if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
-    const { data, error } = await query
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) return fail('unavailable', 503);
-    if (data && tokenHash && !answerOwner) renewRequestCookie(cookieStore, code);
-    return json({ request: data }, noStore);
-  }
-
-  const parsed = cancelSchema.safeParse(await readJson(request));
-  if (!parsed.success) return fail('invalid_request', 400);
-  if (!answerOwner && !tokenHash) return fail('request_not_found', 404);
-  let query = db
-    .from('prospect_requests')
-    .update({ status: 'withdrawn' })
-    .eq('session_id', session.id)
-    .eq('id', parsed.data.requestId)
-    .eq('status', 'open');
+  if (!answerOwner && !tokenHash) return json({ request: null }, noStore);
+  let query = db.from('prospect_requests').select(requestColumns).eq('session_id', session.id);
   if (!answerOwner) query = query.eq('requester_token_hash', tokenHash!);
-  const { data, error } = await query.select(requestColumns).maybeSingle();
+  const { data, error } = await query
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1)
+    .maybeSingle();
   if (error) return fail('unavailable', 503);
-  if (!data) return fail('request_not_found', 404);
-  if (tokenHash && !answerOwner) renewRequestCookie(cookieStore, code);
+  if (data && tokenHash && !answerOwner) renewRequestCookie(cookieStore, code);
   return json({ request: data }, noStore);
 }
 

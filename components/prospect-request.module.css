@@ -95,7 +95,7 @@
   background: #f4f4f2;
   color: #000;
   padding: 10px 20px max(28px, env(safe-area-inset-bottom));
-  animation: rqUp 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: rqUp 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
 .sheet::backdrop {
@@ -377,4 +377,65 @@
   .rqSubmit:active {
     transform: none;
   }
+}
+
+.askAction,
+.sentStrip {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--color-ink-2);
+  border-radius: 14px;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.askAction {
+  cursor: pointer;
+}
+
+.sentStrip,
+.sentStrip p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sentStrip {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 2px;
+}
+
+.sentStrip p {
+  min-width: 0;
+}
+
+.sentStrip svg {
+  flex: none;
+}
+
+.sentStrip button {
+  min-width: 44px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sentStrip button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.askAction,
+.sentStrip button {
+  touch-action: manipulation;
+}
+
+.askAction:active,
+.sentStrip button:not(:disabled):active {
+  background: var(--color-surface-2);
 }

@@ -50,6 +50,7 @@ export function StickyAction({
     window.addEventListener('resize', observe);
     return () => {
       observer.disconnect();
+      target.style.removeProperty('min-height');
       resizeObserver?.disconnect();
       if (previousHeight) page?.style.setProperty('--book-bar-height', previousHeight);
       else page?.style.removeProperty('--book-bar-height');

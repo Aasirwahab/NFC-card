@@ -113,10 +113,24 @@ describe('after a booking', () => {
     createElement(ProspectView, { resolved: prospect({ booked: true, repliesOpen: false }) }),
   );
   it('says the prospect is booked in and offers no call request', () => {
-    expect(booked).toContain('booked in with');
+    expect(at(booked, 'booked in with')).toBeLessThan(at(booked, '</main>'));
+    expect(booked).not.toContain('Book a meeting');
     expect(booked).not.toContain('to call me');
     expect(booked).not.toContain('Send me the details');
     expect(booked).not.toContain('closed to new requests');
+  });
+  it('shows booked status above the footer even if the rep removed their booking link', () => {
+    const withoutCalendar = html(
+      createElement(ProspectView, {
+        resolved: prospect({ booked: true, repliesOpen: false }, { bookingUrl: null }),
+      }),
+    );
+    expect(at(withoutCalendar, 'booked in with')).toBeLessThan(at(withoutCalendar, '</main>'));
+  });
+  it('puts the preview booking notice inside the main content', () => {
+    const preview = html(createElement(ProspectView, { resolved: prospect(), preview: true }));
+    expect(at(preview, 'Their booking calendar opens here')).toBeLessThan(at(preview, '</main>'));
+    expect(preview).not.toContain('Book a meeting');
   });
   it('still offers the call request when nothing is booked', () => {
     const open = html(createElement(ProspectView, { resolved: prospect() }));
@@ -135,12 +149,10 @@ describe('the full page', () => {
     expect(page).toContain('Site safety kit delivered next day');
   });
 
-  it('leads with one booking action named from the rep’s own link, ahead of everything else', () => {
-    expect(page).toContain('Book a 15-min call');
-    expect(page).not.toContain('Book a meeting with');
-    expect(at(page, 'Book a 15-min call')).toBeLessThan(at(page, 'Save Sam’s contact'));
-    expect(at(page, 'Save Sam’s contact')).toBeLessThan(at(page, 'Connect with Sam on LinkedIn'));
-    expect(page.match(/Book a 15-min call/g)).toHaveLength(1);
+  it('keeps the privacy footer and removal control above the booking bar', () => {
+    expect(page).toContain('Unlisted link · anyone with this link can view it');
+    expect(at(page, 'Remove my details')).toBeLessThan(at(page, 'Book a meeting'));
+    expect(page.match(/Book a meeting/g)).toHaveLength(1);
   });
 
   it('keeps Save contact and LinkedIn as secondary links', () => {
@@ -158,24 +170,23 @@ describe('the full page', () => {
       expect(page.toLowerCase()).not.toContain(invented.toLowerCase());
   });
 
-  it('with no calendar, one "Ask Sam to get in touch" action leads and the rest sit under More ways', () => {
+  it('with no calendar, one "Ask Sam to message you" action leads and the rest sit under More ways', () => {
     const noCal = html(
       createElement(ProspectView, { resolved: prospect({}, { bookingUrl: null }) }),
     );
-    expect(noCal).toContain('Ask Sam to get in touch');
+    expect(noCal).toContain('Ask Sam to message you');
     expect(noCal).not.toContain('Book a');
     expect(noCal).not.toContain('Or just reply');
     expect(noCal.match(/id="page-action-reply"/g)).toHaveLength(1);
-    expect(at(noCal, 'Ask Sam to get in touch')).toBeLessThan(at(noCal, 'More ways to connect'));
     expect(at(noCal, 'More ways to connect')).toBeLessThan(at(noCal, 'Save Sam’s contact'));
     expect(at(noCal, 'Save Sam’s contact')).toBeLessThan(at(noCal, 'Connect with Sam on LinkedIn'));
     expect(noCal).not.toContain('What would help next');
   });
 
-  it('with a calendar, Book leads and the one secondary is "Ask Sam to get in touch"', () => {
+  it('with a calendar, Book leads and the one secondary is "Ask Sam to message you"', () => {
     expect(page.match(/id="page-action-reply"/g)).toHaveLength(1);
-    expect(at(page, 'Book a 15-min call')).toBeLessThan(at(page, 'id="page-action-reply"'));
-    expect(at(page, 'id="page-action-reply"')).toBeLessThan(at(page, 'More ways to connect'));
+    expect(at(page, 'Book a meeting')).toBeLessThan(at(page, 'id="page-action-reply"'));
+    expect(page).toContain('Ask Sam to message you');
     expect(page.match(/href="\/privacy"/g)).toHaveLength(1);
   });
 
@@ -187,7 +198,7 @@ describe('the full page', () => {
     expect(page).not.toContain('Contact directly');
     expect(page.toLowerCase()).not.toContain('ai assistant');
     expect(page).toContain('Ask Sam’s assistant');
-    expect(page).toContain('to get in touch above');
+    expect(page).toContain('to message you');
     const withContact = html(
       createElement(ProspectView, {
         resolved: prospect({}, { phone: '+44 7700 900123', contactEmail: 'sam@buildrite.co.uk' }),
@@ -240,7 +251,7 @@ describe('the full page', () => {
         resolved: prospect({}, { bookingUrl: 'https://cal.com/sam/intro' }),
       }),
     );
-    expect(generic).toContain('Book a call with Sam');
+    expect(generic).toContain('Book a meeting');
     expect(generic).not.toMatch(/\d+-min/);
   });
 
@@ -406,7 +417,7 @@ it('offers WhatsApp first, or direct email as the primary fallback without booki
     }),
   );
   expect(whatsapp).toMatch(/href="https:\/\/wa.me\/447700900123">Reply on WhatsApp<\/a>/);
-  expect(whatsapp).not.toContain('Book a 15-min call');
+  expect(whatsapp).not.toContain('Book a meeting');
   const email = html(
     createElement(ProspectView, {
       resolved: prospect({}, { bookingUrl: null, contactEmail: 'sam@buildrite.co.uk' }),

@@ -6,15 +6,17 @@ import { LeadList } from './lead-list';
 import { printedCode } from '@/lib/cards/issue-batch';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import {
-  boardActivity,
+  boardBookingStart,
   boardDateContext,
   boardHref,
   boardLeadState,
+  boardTimestamp,
   leadGroup,
   leadStatus,
   leadTitle,
   nearestBoardEvent,
   relativeTime,
+  requestAskLabels,
   type LeadState,
 } from '@/lib/rep/board';
 import { eventPhase } from '@/lib/rep/events';
@@ -48,6 +50,8 @@ export function Board({
     hourCycle: 'h23',
     timeZone: dateContext.timezone,
   });
+  const formatTimestamp = boardTimestamp(dateContext);
+  const nowMs = now.getTime();
   const today = day.format(now);
   const currentHour = Number(hour.format(now));
   const current = nearestBoardEvent(events, dateContext.today);
@@ -145,20 +149,25 @@ export function Board({
         key={eventId ?? 'all'}
         eventId={eventId}
         earlierEvents={earlierEvents}
+        now={nowMs}
         leads={leads.map((session) => {
           const state = boardLeadState(session, reviewBeforeLive);
           const event = eventNames.get(session.event_id);
           const name = leadTitle(session, event, dateContext.timezone);
-          const activity = boardActivity(session, now);
+          const group = leadGroup(state, Boolean(session.openRequest), {
+            cardFree: !session.cards,
+          });
+          const ask = group === 'reply-now' ? session.openRequest : null;
+          const askedAt = Date.parse(ask?.created_at ?? '');
+          const askTimestamp = Number.isFinite(askedAt) ? askedAt : undefined;
+          const bookedAt = state.booked ? boardBookingStart(session.bookings, nowMs) : Infinity;
           return {
             id: session.id,
             eventId: session.event_id,
-            group: leadGroup(state, session.has_open_reply, {
-              cardFree: !session.cards,
-              recentActivity: activity.recent,
-            }),
+            group,
+            askedAt: askTimestamp ?? Infinity,
             booked: state.booked,
-            activity: activity.timestamp,
+            bookedAt,
             searchText: [
               name,
               session.prospect_company,
@@ -170,7 +179,18 @@ export function Board({
             ]
               .filter(Boolean)
               .join(' '),
-            card: <LeadCard session={session} name={name} state={state} now={now} event={event} />,
+            card: (
+              <LeadCard
+                session={session}
+                name={name}
+                state={state}
+                now={now}
+                event={event}
+                ask={ask}
+                askTime={askTimestamp === undefined ? undefined : formatTimestamp(askTimestamp)}
+                bookingTime={Number.isFinite(bookedAt) ? formatTimestamp(bookedAt) : undefined}
+              />
+            ),
           };
         })}
       />
@@ -229,12 +249,18 @@ function LeadCard({
   state,
   event,
   now,
+  ask,
+  askTime,
+  bookingTime,
 }: {
   session: BoardSession;
   name: string;
   state: LeadState;
   event?: string;
   now: Date;
+  ask: BoardSession['openRequest'];
+  askTime?: string;
+  bookingTime?: string;
 }) {
   const initials =
     session.prospect_name
@@ -247,8 +273,7 @@ function LeadCard({
       })
       .join('')
       .toLocaleUpperCase() || '–';
-  const status =
-    !state.booked && session.has_open_reply ? 'New reply' : leadStatus(state, !session.cards);
+  const status = leadStatus(state, !session.cards);
   const open = `/sessions/${session.id}/edit`;
 
   return (
@@ -272,10 +297,20 @@ function LeadCard({
             {event ? <bdi className={styles.leadEvent}>{event}</bdi> : null}
             <time dateTime={session.registered_at}>{relativeTime(session.registered_at, now)}</time>
           </p>
+          {ask ? (
+            <p className={`${styles.label} ${styles.requestAsk}`}>
+              {requestAskLabels[ask.channel]} ·{' '}
+              {askTime ? <time dateTime={ask.created_at}>{askTime}</time> : 'Unknown time'}
+            </p>
+          ) : status === 'Booked' && bookingTime ? (
+            <p className={`${styles.label} ${styles.requestAsk}`}>Meeting · {bookingTime}</p>
+          ) : null}
         </div>
-        <span className={styles.status} data-status={status}>
-          {status}
-        </span>
+        {!ask ? (
+          <span className={styles.status} data-status={status}>
+            {status}
+          </span>
+        ) : null}
       </div>
       {session.problems?.length ? (
         <ul className={styles.problems} aria-label="Problems">

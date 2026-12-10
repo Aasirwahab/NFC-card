@@ -223,7 +223,7 @@ export function ChatWidget({
       ) : null}
       {!open ? (
         <p className="text-ink-3 mt-2 w-full basis-full text-[13px]">
-          For anything it can&rsquo;t answer, ask {repFirstName} to get in touch above.
+          For anything it can&rsquo;t answer, ask {repFirstName} to message you.
         </p>
       ) : null}
     </>

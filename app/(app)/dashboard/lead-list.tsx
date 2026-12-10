@@ -2,7 +2,7 @@
 
 import { ChevronDown } from 'lucide-react';
 import { Fragment, useId, useState, type ReactNode } from 'react';
-import { leadGroups, type LeadGroup } from '@/lib/rep/board';
+import { compareBookingStarts, leadGroups, type LeadGroup } from '@/lib/rep/board';
 import styles from '../signal.module.css';
 
 type Lead = {
@@ -10,8 +10,9 @@ type Lead = {
   eventId: string;
   group: LeadGroup | null;
   searchText: string;
-  booked?: boolean;
-  activity?: number;
+  askedAt: number;
+  booked: boolean;
+  bookedAt: number;
   card: ReactNode;
 };
 
@@ -39,14 +40,15 @@ function LeadGroupSection({
   const moreId = useId();
 
   if (!leads.length) return null;
+  const visibleCount = kind === 'reply-now' ? leads.length : PREVIEW_COUNT;
 
   return (
     <section id={kind} className={styles.leadGroup} aria-label={label}>
       <h3 className={styles.label}>
         {label} · {leads.length}
       </h3>
-      <LeadRows leads={leads.slice(0, PREVIEW_COUNT)} />
-      {leads.length > PREVIEW_COUNT ? (
+      <LeadRows leads={leads.slice(0, visibleCount)} />
+      {leads.length > visibleCount ? (
         <>
           <button
             type="button"
@@ -62,7 +64,7 @@ function LeadGroupSection({
             <ChevronDown size={16} aria-hidden="true" />
           </button>
           <div id={moreId} className={styles.leadGroup} hidden={!expanded}>
-            {expanded ? <LeadRows leads={leads.slice(PREVIEW_COUNT)} /> : null}
+            {expanded ? <LeadRows leads={leads.slice(visibleCount)} /> : null}
           </div>
         </>
       ) : null}
@@ -96,16 +98,18 @@ export function LeadList({
   leads,
   eventId,
   earlierEvents,
+  now,
 }: {
   leads: Lead[];
   eventId?: string;
   earlierEvents: { id: string; name: string }[];
+  now: number;
 }) {
   const [search, setSearch] = useState('');
   const searching = search.trim() !== '';
   const archive = new Map(earlierEvents.map(({ id }) => [id, [] as Lead[]]));
   const groups: Record<LeadGroup, Lead[]> = {
-    'call-now': [],
+    'reply-now': [],
     'needs-you': [],
     waiting: [],
     hot: [],
@@ -118,16 +122,21 @@ export function LeadList({
     if (eventId && lead.eventId !== eventId) continue;
     scopedCount++;
     const earlier = archive.get(lead.eventId);
-    if (lead.group === 'call-now') groups[lead.group].push(lead);
+    if (
+      lead.group === 'reply-now' ||
+      lead.group === 'hot' ||
+      (lead.booked && (lead.group === 'waiting' || lead.group === 'needs-you'))
+    )
+      groups[lead.group].push(lead);
     else if (earlier) earlier.push(lead);
     else if (lead.group) groups[lead.group].push(lead);
     else writing.push(lead);
   }
 
-  groups['call-now'].sort(
+  groups['reply-now'].sort((a, b) => a.askedAt - b.askedAt);
+  groups.waiting.sort(
     (a, b) =>
-      Number(Boolean(b.booked)) - Number(Boolean(a.booked)) ||
-      (b.activity ?? 0) - (a.activity ?? 0),
+      Number(b.booked) - Number(a.booked) || compareBookingStarts(a.bookedAt, b.bookedAt, now),
   );
 
   const matches = searching ? filterLeads(leads, search) : [];
