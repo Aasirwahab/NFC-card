@@ -16,6 +16,8 @@ export type ProgressStep = {
 export type ProgressInput = {
   registered_at: string;
   card_id: string | null;
+  /** The card can show its page (`cardServesPage`); false for an unverified sticker or removed details. */
+  card_ok: boolean;
   /** What a tap on the card gets: from `pageAvailability`, the same read the landing page uses. */
   availability: 'no_details' | 'held' | 'ready';
   enrichment_status: string;
@@ -33,7 +35,11 @@ export type ProgressInput = {
 export function leadProgress(input: ProgressInput): ProgressStep[] {
   const finished = input.enrichment_status === 'completed' || input.enrichment_status === 'failed';
   const edited = Boolean(input.rep_pitch?.trim());
-  const live = Boolean(input.card_id) && input.availability === 'ready' && (edited || finished);
+  const live =
+    Boolean(input.card_id) &&
+    input.card_ok &&
+    input.availability === 'ready' &&
+    (edited || finished);
   const liveAt = live
     ? ((edited ? input.rep_pitch_edited_at : null) ??
       // An approval only counts for the run it covered.

@@ -32,9 +32,10 @@ import {
   boardLeadState,
   boardTimestamp,
   leadGroup,
+  sentMovesToWaiting,
   relativeTime,
 } from '@/lib/rep/board';
-import { pageAvailability } from '@/lib/domain/render-state';
+import { cardServesPage, pageAvailability } from '@/lib/domain/render-state';
 import { leadProgress } from '@/lib/rep/lead-progress';
 import { resolveTab } from '@/lib/domain/lead-tabs';
 import { LeadSummary } from './lead-summary';
@@ -78,7 +79,9 @@ export default async function EditSessionPage({
     session.card_id
       ? serviceClient()
           .from('cards')
-          .select('code')
+          .select(
+            'code, status, written_at, verified_at, screen_issued_at, prospect_details_removed',
+          )
           .eq('id', session.card_id)
           .eq('user_id', rep.userId)
           .maybeSingle()
@@ -148,6 +151,22 @@ export default async function EditSessionPage({
     }),
     businessName: business?.company_name ?? null,
   };
+  const reviewBeforeLive = Boolean(profile?.review_before_live);
+  const leadState = boardLeadState(
+    {
+      first_viewed_at: session.first_viewed_at,
+      problems: session.problems,
+      custom_problems: session.custom_problems,
+      enrichment_status: session.enrichment_status,
+      has_rep_pitch: Boolean(session.rep_pitch),
+      details_revision: session.details_revision,
+      pitch_approved_revision: session.pitch_approved_revision,
+      bookings: activeBooking ? [{ status: 'confirmed', starts_at: activeBooking.starts_at }] : [],
+      followup_outcome: session.followup_outcome,
+      followup_sent_at: session.followup_sent_at,
+    },
+    reviewBeforeLive,
+  );
   const reach = session.details_completed_at ? (
     <ReachBy
       sessionId={id}
@@ -163,6 +182,7 @@ export default async function EditSessionPage({
         draftInput,
       )}
       metInPerson={session.followup_outcome === 'met_in_person'}
+      movesToWaiting={sentMovesToWaiting(leadState, { cardFree: !session.card_id })}
       chips={session.problems.map((p) => p.trim()).filter(Boolean)}
       shareText={draftForChannel('whatsapp', draftInput)?.text ?? ''}
     />
@@ -173,10 +193,10 @@ export default async function EditSessionPage({
     typeof tabParam === 'string' ? tabParam : null,
     Boolean(session.details_completed_at) || Boolean(ask),
   );
-  const reviewBeforeLive = Boolean(profile?.review_before_live);
   const steps = leadProgress({
     registered_at: session.registered_at,
     card_id: session.card_id,
+    card_ok: card ? cardServesPage(card) : false,
     availability: pageAvailability(session, reviewBeforeLive),
     enrichment_status: session.enrichment_status,
     enrichment_completed_at: session.enrichment_completed_at,
@@ -189,28 +209,7 @@ export default async function EditSessionPage({
     booking: activeBooking ? { created_at: activeBooking.created_at } : null,
   });
   // The header flame is the board's own Hot group: tapped, nothing asked, not booked.
-  const hot =
-    leadGroup(
-      boardLeadState(
-        {
-          first_viewed_at: session.first_viewed_at,
-          problems: session.problems,
-          custom_problems: session.custom_problems,
-          enrichment_status: session.enrichment_status,
-          has_rep_pitch: Boolean(session.rep_pitch),
-          details_revision: session.details_revision,
-          pitch_approved_revision: session.pitch_approved_revision,
-          bookings: activeBooking
-            ? [{ status: 'confirmed', starts_at: activeBooking.starts_at }]
-            : [],
-          followup_outcome: session.followup_outcome,
-          followup_sent_at: session.followup_sent_at,
-        },
-        reviewBeforeLive,
-      ),
-      Boolean(ask),
-      { cardFree: !session.card_id },
-    ) === 'hot';
+  const hot = leadGroup(leadState, Boolean(ask), { cardFree: !session.card_id }) === 'hot';
   const formatTimestamp = boardTimestamp(boardDateContext(now, timezone));
   const askAt = ask ? Date.parse(ask.createdAt) : NaN;
   const dayMonth = new Intl.DateTimeFormat('en-GB', {
@@ -263,8 +262,8 @@ export default async function EditSessionPage({
           aiEnabled={!chatUsesMock()}
           justRegistered={registered === '1'}
         >
-          {/* The dock handles the first ask; the list is for any further ones. */}
-          {requests.length > 1 ? <ProspectRequestInbox initial={requests} sessionId={id} /> : null}
+          {/* Keeps polling for changes at any count; the dock handles one ask, the list shows several. */}
+          <ProspectRequestInbox initial={requests} sessionId={id} showAbove={1} />
           {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
             <p className="text-ink-2 my-3 text-sm">
               {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}

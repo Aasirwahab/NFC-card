@@ -162,6 +162,11 @@ export function leadGroup(
   return null;
 }
 
+/** Whether marking this lead sent would put it in Waiting on them (it may stay Saved or Needs you). */
+export function sentMovesToWaiting(lead: LeadState, { cardFree = false } = {}): boolean {
+  return leadGroup({ ...lead, sent: true }, false, { cardFree }) === 'waiting';
+}
+
 export function leadStatus(lead: LeadState, cardFree = false): string {
   if (!lead.complete) return 'Needs conversation';
   if (cardFree) return 'Saved';

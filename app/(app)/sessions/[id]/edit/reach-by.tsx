@@ -47,6 +47,7 @@ export function ReachBy({
   shareText,
   metInPerson,
   chips = [],
+  movesToWaiting = false,
 }: {
   sessionId: string;
   first: string;
@@ -59,6 +60,8 @@ export function ReachBy({
   metInPerson: boolean;
   /** What they raised, shown under the draft. */
   chips?: string[];
+  /** Marking this lead sent would put it in Waiting on them (else the sheet makes no promise). */
+  movesToWaiting?: boolean;
 }) {
   const router = useRouter();
   const sheet = useRef<HTMLDialogElement>(null);
@@ -113,6 +116,12 @@ export function ReachBy({
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [sessionId, actionKey, followActive]);
   useEffect(() => () => clearTimeout(launchTimer.current), []);
+  // Leaving Follow up drops a hand-off that was waiting for its return.
+  useEffect(() => {
+    if (followActive) return;
+    phase.current = nextHandoff(phase.current, 'reset').phase;
+    clearTimeout(launchTimer.current);
+  }, [followActive]);
   // The save in flight, by operation id: it clears when that save settles, whatever the channel.
   const [busyOp, setBusyOp] = useState<number | null>(null);
   const busy = busyOp !== null;
@@ -243,8 +252,8 @@ export function ReachBy({
     if (!(await stillOpen(live))) return;
     const copied = await copyText(text, live);
     if (!live()) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
     arm();
+    window.open(url, '_blank', 'noopener,noreferrer');
     setDoneFor({ key: captured, kind: copied ? 'copied' : 'opened' });
     if (!copied) setError(MANUAL_COPY);
   }
@@ -660,9 +669,12 @@ export function ReachBy({
             Sent
           </button>
         </div>
-        <p className="text-ink-2 mt-3 text-sm" dir="auto">
-          Sent moves {first === 'They' ? 'them' : <bdi dir="auto">{first}</bdi>} to Waiting on them.
-        </p>
+        {movesToWaiting ? (
+          <p className="text-ink-2 mt-3 text-sm" dir="auto">
+            Sent moves {first === 'They' ? 'them' : <bdi dir="auto">{first}</bdi>} to Waiting on
+            them.
+          </p>
+        ) : null}
       </dialog>
     </section>
   );

@@ -80,6 +80,22 @@ export function pageAvailability(
 }
 
 /**
+ * Whether a card can show its page at all (the pure part of the landing page's card checks):
+ * the prospect's details have not been removed, and a written sticker is verified. The browser
+ * binding of a Phone Card is checked per tap and cannot be known here.
+ */
+export function cardServesPage(card: {
+  status: string;
+  written_at: string | null;
+  verified_at: string | null;
+  screen_issued_at: string | null;
+  prospect_details_removed: boolean;
+}): boolean {
+  if (card.prospect_details_removed) return false;
+  return Boolean(card.screen_issued_at) || !isUnverifiedSticker(card);
+}
+
+/**
  * A written sticker awaiting verification shows the owner's portfolio and contact
  * card. It can collect portfolio leads, while brief actions stay gated. PURE.
  */

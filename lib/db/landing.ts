@@ -10,6 +10,7 @@ import {
 import {
   isHeld,
   isUnverifiedSticker,
+  cardServesPage,
   pageAvailability,
   viewForSession,
   type ProspectView,
@@ -423,7 +424,7 @@ async function readGate(code: string): Promise<PageGate> {
       .maybeSingle(),
   );
   if (!card || card.prospect_details_removed) return { kind: 'missing' };
-  if (!card.screen_issued_at && isUnverifiedSticker(card)) return { kind: 'unverified' };
+  if (!cardServesPage(card)) return { kind: 'unverified' };
 
   const session = readOne(
     'gate session read',

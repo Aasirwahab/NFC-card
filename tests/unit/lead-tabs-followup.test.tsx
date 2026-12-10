@@ -10,10 +10,11 @@ import { LeadTabs } from '@/app/(app)/sessions/[id]/lead-tabs';
 import { followupPath } from '@/lib/domain/reach-by';
 import { resolveTab, tabHref } from '@/lib/domain/lead-tabs';
 import { nextHandoff, sentPromptBack } from '@/lib/domain/sent-prompt';
-import { pageAvailability } from '@/lib/domain/render-state';
+import { cardServesPage, pageAvailability } from '@/lib/domain/render-state';
 import { ReachBy } from '@/app/(app)/sessions/[id]/edit/reach-by';
 import { DEFAULT_FOLLOWUP_PREFS } from '@/lib/domain/followup-prefs';
 import { reachOptions } from '@/lib/domain/reach-by';
+import { sentMovesToWaiting } from '@/lib/rep/board';
 import {
   filledSteps,
   leadProgress,
@@ -54,6 +55,7 @@ describe('lead tabs', () => {
 const base: ProgressInput = {
   registered_at: '2026-12-08T14:36:00Z',
   card_id: 'c1',
+  card_ok: true,
   availability: 'ready',
   enrichment_status: 'queued',
   enrichment_completed_at: null,
@@ -92,6 +94,7 @@ describe('lead progress', () => {
     const done = { ...base, enrichment_status: 'completed' };
     expect(leadProgress({ ...done, availability: 'held' })[1]!.reached).toBe(false);
     expect(leadProgress({ ...done, availability: 'no_details' })[1]!.reached).toBe(false);
+    expect(leadProgress({ ...done, card_ok: false })[1]!.reached).toBe(false);
     expect(leadProgress({ ...done, card_id: null })[1]!.reached).toBe(false);
   });
   it('uses the approval time when the rep reviews, the rep edit time for their own words', () => {
@@ -281,6 +284,7 @@ describe('the sheet markup', () => {
       }}
       shareText=""
       metInPerson={false}
+      movesToWaiting
     />,
   );
   it('isolates the name in English copy and has sentence-case Not yet / Sent', () => {
@@ -308,5 +312,71 @@ describe('page availability (shared with the landing page)', () => {
     expect(pageAvailability(s, false)).toBe('ready');
     expect(pageAvailability(s, true)).toBe('held');
     expect(pageAvailability({ ...s, pitch_approved_revision: 1 }, true)).toBe('ready');
+  });
+});
+
+describe('the sheet footnote', () => {
+  const sheet = (movesToWaiting: boolean) =>
+    renderToStaticMarkup(
+      <ReachBy
+        sessionId="s1"
+        first="Tom"
+        initial="whatsapp"
+        request={null}
+        options={reachOptions(DEFAULT_FOLLOWUP_PREFS, null, 'Tom')}
+        targets={{
+          linkedin: { href: null, text: null },
+          whatsapp: { href: 'https://wa.me/1?text=Hi', text: 'Hi' },
+          email: { href: null, text: null },
+          call: { href: null, text: null },
+          text: { href: null, text: null },
+        }}
+        shareText=""
+        metInPerson={false}
+        movesToWaiting={movesToWaiting}
+      />,
+    );
+  it('promises Waiting only when the lead would land there', () => {
+    expect(sheet(true)).toContain('to Waiting on');
+    expect(sheet(false)).not.toContain('Waiting on');
+  });
+  const lead = {
+    viewed: true,
+    booked: false,
+    complete: true,
+    enrichment: 'completed',
+    held: false,
+    edited: false,
+    approved: true,
+  };
+  it('uses the board grouping: a card-free or incomplete lead stays where it is', () => {
+    expect(sentMovesToWaiting(lead)).toBe(true);
+    expect(sentMovesToWaiting(lead, { cardFree: true })).toBe(false);
+    expect(sentMovesToWaiting({ ...lead, complete: false })).toBe(false);
+  });
+});
+
+describe('card eligibility for Live', () => {
+  const card = {
+    status: 'active',
+    written_at: null,
+    verified_at: null,
+    screen_issued_at: null,
+    prospect_details_removed: false,
+  };
+  it('refuses removed details and an unverified written sticker', () => {
+    expect(cardServesPage(card)).toBe(true);
+    expect(cardServesPage({ ...card, prospect_details_removed: true })).toBe(false);
+    expect(
+      cardServesPage({ ...card, status: 'available', written_at: '2026-12-01T00:00:00Z' }),
+    ).toBe(false);
+    expect(
+      cardServesPage({
+        ...card,
+        status: 'available',
+        written_at: '2026-12-01T00:00:00Z',
+        verified_at: '2026-12-02T00:00:00Z',
+      }),
+    ).toBe(true);
   });
 });

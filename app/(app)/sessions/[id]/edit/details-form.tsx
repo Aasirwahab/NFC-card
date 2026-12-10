@@ -134,6 +134,16 @@ export function DetailsForm({
 }) {
   const router = useRouter();
   const [tab, selectTab] = useLeadTab(initialTab, hasFollowUp);
+  // A tab change can hide the control that had focus (Back, "Add one in Details", the dock):
+  // focus then goes to the tab now on show, not to the page.
+  const shownTab = useRef(tab);
+  useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[hidden]'))
+      document.querySelector<HTMLElement>('nav[aria-label="Lead"] [aria-current="page"]')?.focus();
+  }, [tab]);
 
   const [name, setName] = useState(session.prospect_name ?? '');
   const [company, setCompany] = useState(session.prospect_company ?? '');

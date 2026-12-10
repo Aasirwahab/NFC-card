@@ -15,10 +15,13 @@ export function ProspectRequestInbox({
   initial,
   sessionId,
   eventId,
+  showAbove = 0,
 }: {
   initial: RepRequest[];
   sessionId?: string;
   eventId?: string;
+  /** The list shows only above this many open requests; polling runs at every count. */
+  showAbove?: number;
 }) {
   const [requests, setRequests] = useState(initial);
   const [error, setError] = useState('');
@@ -64,7 +67,7 @@ export function ProspectRequestInbox({
       await refresh();
     }
   }
-  if (!requests.length && !error) return null;
+  if (requests.length <= showAbove && !error) return null;
   return (
     <section aria-label="Contact requests" className="mt-4 min-w-0">
       <h2 className="text-ink font-semibold">Contact requests</h2>
