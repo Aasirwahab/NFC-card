@@ -21,7 +21,8 @@ export function Textarea({ className, ...props }: React.ComponentProps<'textarea
   return (
     <textarea
       className={cn(
-        'border-field-line bg-surface text-ink placeholder:text-ink-3/70 w-full rounded-lg border px-3 py-2.5',
+        // Grows with its text, so a long note is all on screen (no inner scroll, no drag handle).
+        'border-field-line bg-surface text-ink placeholder:text-ink-3/70 [field-sizing:content] min-h-11 w-full resize-none rounded-lg border px-3 py-2.5',
         'focus:border-accent focus:ring-accent/20 text-base focus:ring-2 focus:outline-none',
         className,
       )}

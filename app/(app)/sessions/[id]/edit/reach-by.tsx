@@ -185,12 +185,19 @@ export function ReachBy({
   const text = channel ? (notes[channel] ?? target?.text ?? '') : '';
   const over = channel === 'linkedin' && text.length > CONNECTION_NOTE_MAX;
 
-  // The draft box grows to show all of its text, so nothing is clipped at 320px.
+  // The draft box grows to show all of its text (CSS field-sizing). Older browsers measure, and
+  // measure again once the box is laid out: on a hidden tab it first reads 0 tall.
   useEffect(() => {
     const box = draftBox.current;
-    if (!box) return;
-    box.style.height = 'auto';
-    box.style.height = `${box.scrollHeight}px`;
+    if (!box || CSS.supports('field-sizing', 'content')) return;
+    const fit = () => {
+      box.style.height = 'auto';
+      box.style.height = `${box.scrollHeight}px`;
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
   }, [text, channel]);
 
   async function choose(next: RequestChannel) {
@@ -413,7 +420,7 @@ export function ReachBy({
                 value={text}
                 rows={3}
                 onChange={(event) => setNotes({ ...notes, linkedin: event.target.value })}
-                className="text-ink mt-2 w-full resize-none overflow-hidden bg-transparent text-base"
+                className="text-ink mt-2 [field-sizing:content] w-full resize-none overflow-hidden bg-transparent text-base"
               />
               <p className="text-ink-3 font-mono text-[11px] uppercase">
                 Connection notes: {CONNECTION_NOTE_MAX} characters
