@@ -112,14 +112,16 @@ it('arms Mark as sent only for the ask and channel the action was taken for', ()
 it('offers a retry that revalidates after a hand-off, and says Copied only after a real copy', () => {
   const props = { request: ask, initial: 'whatsapp' as const };
   expect(seeded({ 4: { key: 'r1|whatsapp', kind: 'opened' } }, props)).toContain(
-    'Did not open? Try again.',
+    'Did it open? Try again.',
   );
   const linkedin = {
     request: { ...ask, channel: 'linkedin' as const },
     initial: 'linkedin' as const,
   };
   const opened = seeded({ 4: { key: 'r1|linkedin', kind: 'opened' } }, linkedin);
-  expect(opened).toContain('LinkedIn did not open? Try again.');
+  expect(opened).toContain('Did it open? Try again.');
   expect(opened).not.toContain('Copied.');
+  expect(opened).not.toMatch(/Opened\./);
+  expect(opened).toContain('target="_blank"');
   expect(seeded({ 4: { key: 'r1|linkedin', kind: 'copied' } }, linkedin)).toContain('Copied.');
 });

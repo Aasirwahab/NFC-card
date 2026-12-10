@@ -66,12 +66,19 @@ export function ReachBy({
   const [doneFor, setDoneFor] = useState<{ key: string; kind: 'copied' | 'opened' } | null>(null);
   const actionKey = `${requestKey}|${channel ?? ''}`;
   const done = doneFor?.key === actionKey ? doneFor.kind : null;
-  // The ask on screen right now, for dropping callbacks that belong to an earlier one.
-  const current = useRef(actionKey);
+  // Pending actions belong to the token they started under. It moves on when the lead, ask or
+  // channel changes and when the dock unmounts, so an abandoned action can never copy or navigate.
+  const token = useRef(0);
   useEffect(() => {
-    current.current = actionKey;
-  }, [actionKey]);
-  const [busy, setBusy] = useState(false);
+    token.current += 1;
+    return () => {
+      token.current += 1;
+    };
+  }, [sessionId, actionKey]);
+  // The save in flight, by operation id: it clears when that save settles, whatever the channel.
+  const [busyOp, setBusyOp] = useState<number | null>(null);
+  const busy = busyOp !== null;
+  const ops = useRef(0);
   const [error, setError] = useState('');
   const [warn, setWarn] = useState(false);
   const [seenKey, setSeenKey] = useState(requestKey);
@@ -79,7 +86,7 @@ export function ReachBy({
     setSeenKey(requestKey);
     setDoneFor(null);
     setNotes({});
-    setBusy(false);
+    setBusyOp(null);
     setWarn(false);
     setError('');
   }
@@ -142,56 +149,54 @@ export function ReachBy({
    * A confirmed request has the same contact the destination was built from (the check compares
    * it), so the destination used is the verified one.
    */
-  async function stillOpen(captured: string): Promise<boolean> {
+  async function stillOpen(live: () => boolean): Promise<boolean> {
     try {
       if (request && !(await recheckRequest({ ...request, sessionId }))) {
-        if (current.current !== captured) return false;
+        if (!live()) return false;
         setError('This request has changed or was cancelled. Refreshing.');
         router.refresh();
         return false;
       }
     } catch {
-      if (current.current === captured)
-        setError('Could not check this request. Please try again in a moment.');
+      if (live()) setError('Could not check this request. Please try again in a moment.');
       return false;
     }
-    return current.current === captured;
+    return live();
+  }
+
+  /** A pending action's view of "still current": checked right before every write or navigation. */
+  function start() {
+    const started = token.current;
+    const captured = actionKey;
+    return { captured, live: () => token.current === started };
   }
 
   async function openLink(href: string) {
-    const captured = actionKey;
+    const { captured, live } = start();
     setError('');
-    if (!(await stillOpen(captured))) return;
+    if (!(await stillOpen(live))) return;
     setDoneFor({ key: captured, kind: 'opened' });
-    // A browser that refuses this navigation leaves the retry button below the message.
+    // Verified: from here a failed launch is retried with a plain link, tapped by the rep.
     window.location.href = href;
   }
 
-  /** Opens LinkedIn only: the copy was already tried (and said so if it failed). */
-  async function openLinkedin(url: string) {
-    const captured = actionKey;
-    setError('');
-    if (!(await stillOpen(captured))) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setDoneFor((now) => (now?.key === captured ? now : { key: captured, kind: 'opened' }));
-  }
-
   async function copyThenOpen(url: string) {
-    const captured = actionKey;
+    const { captured, live } = start();
     setError('');
     if (over) return;
     // Nothing is copied or opened until the ask is confirmed still open. If the browser needs a
-    // fresh tap for the clipboard or the tab, the copy says so and the retry button is that tap.
-    if (!(await stillOpen(captured))) return;
-    const copied = await copyText(text);
-    if (current.current !== captured) return;
+    // fresh tap for the clipboard or the tab, the message says so and the link below is that tap.
+    if (!(await stillOpen(live))) return;
+    const copied = await copyText(text, live);
+    if (!live()) return;
     window.open(url, '_blank', 'noopener,noreferrer');
     setDoneFor({ key: captured, kind: copied ? 'copied' : 'opened' });
     if (!copied) setError(MANUAL_COPY);
   }
 
   /** Clipboard access can be missing or refused: never let it throw out of a tap. */
-  async function copyText(value: string): Promise<boolean> {
+  async function copyText(value: string, live: () => boolean): Promise<boolean> {
+    if (!live()) return false;
     try {
       await navigator.clipboard.writeText(value);
       return true;
@@ -201,16 +206,20 @@ export function ReachBy({
   }
 
   async function copyAgain() {
+    const { live } = start();
     if (over) return;
-    setError((await copyText(text)) ? '' : MANUAL_COPY);
+    if (!(await stillOpen(live))) return;
+    const copied = await copyText(text, live);
+    if (live()) setError(copied ? '' : MANUAL_COPY);
   }
 
   async function markSent(kind: 'sent' | 'met' = 'sent') {
     // The ask this tap was made for: the request and the confirmation both use it.
-    const captured = actionKey;
+    const { live } = start();
     const requestId = request?.id ?? null;
     const key = requestKey;
-    setBusy(true);
+    const op = ++ops.current;
+    setBusyOp(op);
     setError('');
     try {
       // Sent with an open ask completes that exact request (under the session lock); met in
@@ -221,7 +230,7 @@ export function ReachBy({
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : 0;
       if (status === 404 && requestId) router.refresh();
-      if (current.current !== captured) return;
+      if (!live()) return;
       setError(
         status === 409
           ? 'This follow-up is already closed.'
@@ -230,7 +239,7 @@ export function ReachBy({
             : 'Could not save. Try again.',
       );
     } finally {
-      if (current.current === captured) setBusy(false);
+      setBusyOp((now) => (now === op ? null : now));
     }
   }
 
@@ -300,21 +309,20 @@ export function ReachBy({
                 <p role="status" className="text-ink text-sm">
                   {done === 'copied'
                     ? `Copied. Tap Mark as sent once you've sent it in ${channel ? channelLabels[channel] : 'the app'}.`
-                    : `Opened. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
+                    : `Sent you to ${channel ? channelLabels[channel] : 'the app'}. Did it open? Try again below. Tap Mark as sent once you've ${channel === 'call' ? 'called' : 'sent it'}.`}
                 </p>
                 {link ? (
-                  // Revalidates the ask each time, so a withdrawn contact is never reopened.
-                  <button
-                    type="button"
-                    className="text-ink-2 min-h-11 text-left text-sm underline"
-                    onClick={() =>
-                      void (channel === 'linkedin' ? openLinkedin(link) : openLink(link))
-                    }
+                  // Verified at launch, so this is a plain link the rep taps: it navigates in the
+                  // tap itself and keeps the browser's activation.
+                  <a
+                    href={link}
+                    {...(channel === 'linkedin'
+                      ? { target: '_blank', rel: 'noopener noreferrer' }
+                      : {})}
+                    className="text-ink-2 inline-flex min-h-11 items-center text-sm underline"
                   >
-                    {channel === 'linkedin'
-                      ? 'LinkedIn did not open? Try again.'
-                      : 'Did not open? Try again.'}
-                  </button>
+                    Did it open? Try again.
+                  </a>
                 ) : null}
                 <button
                   type="button"
