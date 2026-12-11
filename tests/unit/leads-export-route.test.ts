@@ -119,6 +119,7 @@ describe('GET /api/leads/export', () => {
         kind: 'details',
         best_time: null,
         created_at: 'T1',
+        contact_value: `p${i}@example.test`,
       })),
     };
     const csv = await (await GET(new Request('https://x.test/api/leads/export'))).text();
@@ -127,5 +128,7 @@ describe('GET /api/leads/export', () => {
     expect(new Set(lines.slice(1).map((l) => l.split(',')[2])).size).toBe(n);
     expect(lines.slice(1).every((l) => l.includes(',yes,'))).toBe(true);
     expect(lines.slice(1).every((l) => l.includes('email details T1'))).toBe(true);
+    // Every lead keeps its own request contact across pages and id chunks.
+    expect(new Set(lines.slice(1).map((l) => l.split(',').at(-1))).size).toBe(n);
   });
 });

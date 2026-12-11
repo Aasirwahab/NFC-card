@@ -40,6 +40,7 @@ const row: LeadRow = {
     kind: 'call',
     created_at: '2026-12-01T11:00:00Z',
     best_time: 'today',
+    contact_value: '+44 7700 900456',
   },
 };
 
@@ -47,14 +48,14 @@ describe('leadsCsv', () => {
   it('keeps the original columns first and appends the new ones', () => {
     const [header] = leadsCsv([row]).split('\r\n');
     expect(header).toBe(
-      'card,colour,name,company,email,phone,linkedin,website,problems,registered_at,opened_at,booked,prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time',
+      'card,colour,name,company,email,phone,linkedin,website,problems,registered_at,opened_at,booked,prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time,request_contact',
     );
   });
 
   it('writes the new cells, flattening the prospect answers', () => {
     const line = leadsCsv([row]).split('\r\n')[1]!;
     expect(line).toContain(',Expo,Dental,Budget? Small; Role: =cmd(),whatsapp,');
-    expect(line).toContain(',replied,call call 2026-12-01T11:00:00Z,today');
+    expect(line).toContain(",replied,call call 2026-12-01T11:00:00Z,today,'+44 7700 900456");
   });
 
   it('leaves new cells blank when absent, and never exports the private note', () => {
@@ -70,7 +71,7 @@ describe('leadsCsv', () => {
       memorable_info: 'secret note',
     } as LeadRow;
     const csv = leadsCsv([blank]);
-    expect(csv.endsWith(',yes,,,,,,,,,,')).toBe(true);
+    expect(csv.endsWith(',yes,,,,,,,,,,,')).toBe(true);
     expect(csv).not.toContain('secret note');
   });
 
@@ -115,7 +116,13 @@ describe('every lead field has an export decision', () => {
       if (e.isDirectory()) return files(path);
       return /\.tsx?$/.test(e.name) ? [path] : [];
     });
-  const source = [...files('app/(app)'), ...files('components')]
+  // Plus the read helpers that rename columns for the UI (contact_value -> contact).
+  const source = [
+    ...files('app/(app)'),
+    ...files('components'),
+    'lib/db/requests.ts',
+    'lib/db/results.ts',
+  ]
     .map((f) => readFileSync(f, 'utf8'))
     .join('\n');
   const shown = new Set(
@@ -130,6 +137,7 @@ describe('every lead field has an export decision', () => {
     expect(columns('prospect_requests')).toContain('best_time');
     expect(shown.has('best_time')).toBe(true);
     expect(shown.has('memorable_info')).toBe(true);
+    expect(shown.has('contact_value')).toBe(true);
   });
 
   it('is a CSV column or on the never-exported list, never neither', () => {

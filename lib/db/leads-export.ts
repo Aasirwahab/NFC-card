@@ -14,6 +14,8 @@ const ID_CHUNK = 200;
 /**
  * Every row of a query, page by page. `run` must order by a unique key, or pages
  * could skip or repeat rows. A failed page throws, so a partial file is never served.
+ * shortcut: offset pages, so a lead removed mid-export can shift one row past a page
+ * boundary; upgrade to keyset paging if a rep ever has more than a few thousand leads.
  */
 async function allPages<T>(
   label: string,
@@ -71,7 +73,7 @@ export async function loadLeadRows(userId: string, eventId?: string): Promise<Le
       allPages('export requests read', (from, to) =>
         db
           .from('prospect_requests')
-          .select('id, session_id, channel, kind, best_time, created_at')
+          .select('id, session_id, channel, kind, best_time, created_at, contact_value')
           .in('session_id', ids)
           .in('status', ['open', 'done'])
           .order('created_at', { ascending: false })
@@ -87,6 +89,7 @@ export async function loadLeadRows(userId: string, eventId?: string): Promise<Le
           kind: r.kind,
           created_at: r.created_at,
           best_time: r.best_time,
+          contact_value: r.contact_value,
         });
       }
     }

@@ -33,7 +33,13 @@ export type LeadRow = {
   followup_sent_at: string | null;
   followup_outcome: string | null;
   /** The latest open or done request from the prospect, if any. */
-  request: { channel: string; kind: string; created_at: string; best_time: string | null } | null;
+  request: {
+    channel: string;
+    kind: string;
+    created_at: string;
+    best_time: string | null;
+    contact_value: string;
+  } | null;
 };
 
 const HEADER = [
@@ -59,6 +65,7 @@ const HEADER = [
   'followup_outcome',
   'request',
   'request_best_time',
+  'request_contact',
 ];
 
 /**
@@ -90,6 +97,7 @@ export const LEAD_FIELDS_EXPORTED = [
   'followup_outcome',
   'request',
   'best_time',
+  'contact_value',
   // The request's own channel, kind and time (session columns of the same name are below).
   'channel',
   'kind',
@@ -98,6 +106,8 @@ export const LEAD_FIELDS_EXPORTED = [
 ] as const;
 
 export const LEAD_FIELDS_NEVER_EXPORTED: Record<string, string> = {
+  first_view_source: 'only counted per event on the results page (NFC vs QR), not shown per lead',
+  chat_response_count: 'only counted per event on the results page, not shown per lead',
   memorable_info: "the rep's private note never leaves the app (spec 4, 23.1)",
   id: 'internal identifier',
   user_id: 'internal identifier',
@@ -163,6 +173,7 @@ export function leadsCsv(rows: LeadRow[]): string {
       r.followup_outcome,
       requestCell(r.request),
       requestBestTime(r.request),
+      r.request?.contact_value ?? null,
     ]
       .map(csvCell)
       .join(','),

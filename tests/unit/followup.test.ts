@@ -137,10 +137,10 @@ describe('leads CSV', () => {
     const [header, row, memory] = leadsCsv([lead, { ...lead, card_id: null }]).split('\r\n');
     expect(header).not.toMatch(/memorable|note/);
     expect(row).toBe(
-      "3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes,tom@example.com,'=+447700900123,,,,,,,,",
+      "3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes,tom@example.com,'=+447700900123,,,,,,,,,",
     );
     expect(header).toMatch(
-      /prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time$/,
+      /prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time,request_contact$/,
     );
     expect(memory).toBe(row?.replace(/^3,Blue,/, ',,'));
   });
