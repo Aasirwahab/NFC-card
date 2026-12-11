@@ -93,3 +93,17 @@ export function saveStatus(input: {
     };
   return { label: null, canMoveOn: false };
 }
+
+/**
+ * After a save fails for lack of signal, write the sent snapshot as the draft only when
+ * nothing newer exists: this form has not changed since it was sent, and no other tab has
+ * written the shared draft key since the save started.
+ */
+export function mayWriteFailedDraft(
+  formNow: string,
+  sent: string,
+  storedNow: string | null,
+  storedAtStart: string | null,
+): boolean {
+  return formNow === sent && storedNow === storedAtStart;
+}

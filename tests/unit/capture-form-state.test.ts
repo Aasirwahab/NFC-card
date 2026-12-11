@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isSaved,
+  mayWriteFailedDraft,
   mergeNoteProblems,
   resyncForEvent,
   saveFailureMessage,
@@ -117,5 +118,21 @@ describe('saveStatus', () => {
   });
   it('is quiet when nothing is pending', () => {
     expect(saveStatus(idle)).toEqual({ label: null, canMoveOn: false });
+  });
+});
+
+describe('mayWriteFailedDraft', () => {
+  it('writes the sent snapshot when nothing changed during the save', () => {
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd0', 'd0')).toBe(true);
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', null, null)).toBe(true);
+  });
+
+  it('leaves a newer edit in this tab to the autosave', () => {
+    expect(mayWriteFailedDraft('{"a":2}', '{"a":1}', 'd0', 'd0')).toBe(false);
+  });
+
+  it('never overwrites a draft another tab wrote while the save was in flight', () => {
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd1', 'd0')).toBe(false);
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd1', null)).toBe(false);
   });
 });

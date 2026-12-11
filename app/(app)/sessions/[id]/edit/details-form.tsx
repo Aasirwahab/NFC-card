@@ -35,6 +35,7 @@ import {
 import {
   CARD_UPLOAD_TIMEOUT_MS,
   isSaved,
+  mayWriteFailedDraft,
   mergeNoteProblems,
   resyncForEvent,
   SAVE_TIMEOUT_MS,
@@ -543,6 +544,8 @@ export function DetailsForm({
     }
     const sent = formJson;
     const sentDraft = draftNow;
+    // Another tab may write a newer draft to the same key while this save is in flight.
+    const storedAtStart = readStoredDraft(draftKey);
     setSaving(true);
     setError(null);
 
@@ -586,7 +589,7 @@ export function DetailsForm({
         // No signal: write the draft now (not after the autosave pause). Only when the form is
         // still exactly what was sent: a newer edit is the autosave's to write, and an older
         // snapshot must never replace it.
-        if (formRef.current === sent) {
+        if (mayWriteFailedDraft(formRef.current, sent, readStoredDraft(draftKey), storedAtStart)) {
           try {
             window.localStorage.setItem(draftKey, serializeCaptureDraft(sentDraft, baseline));
           } catch {
@@ -1716,4 +1719,12 @@ function NoteBox({
       ) : null}
     </section>
   );
+}
+
+function readStoredDraft(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
