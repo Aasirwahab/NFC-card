@@ -2177,6 +2177,13 @@ details[open] > .portfolioSummary svg {
   color: var(--signal-ground);
 }
 
+/* The People header: the export link beside the add-lead action. */
+.exportRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 /* A compact mono action on the right of a label row: no underline. */
 .textAction {
   display: inline-flex;

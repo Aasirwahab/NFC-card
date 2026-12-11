@@ -9,7 +9,7 @@ let userResult: { data: { user: { email: string } | null }; error: { message: st
 function builder(table: string) {
   let result = tables[table] ?? { data: null, error: null };
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'order', 'is']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'in', 'order', 'is', 'range']) b[m] = () => b;
   b.not = (column: string, operator: string, value: unknown) => {
     if (operator === 'is' && value === null && Array.isArray(result.data)) {
       result = { ...result, data: result.data.filter((row) => row[column] != null) };
