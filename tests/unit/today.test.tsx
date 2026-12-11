@@ -330,6 +330,7 @@ describe('leadSubtitle', () => {
     prospect_company: null,
     problems: [] as string[],
     registered_at: now.toISOString(),
+    cards: { code: 'ABCD1234' } as { code: string } | null,
   };
   it('prefers the company, then the first problem, then when and where it was scanned', () => {
     expect(leadSubtitle({ ...base, prospect_company: ' Acme ' }, now, 'Expo')).toBe('Acme');
@@ -340,6 +341,7 @@ describe('leadSubtitle', () => {
     expect(leadSubtitle(base, later, 'Excel Expo')).toBe('Scanned 2m ago · Excel Expo');
     expect(leadSubtitle(base, later, 'Unsorted')).toBe('Scanned 2m ago');
     expect(leadSubtitle(base, later)).toBe('Scanned 2m ago');
+    expect(leadSubtitle({ ...base, cards: null }, later, 'Expo')).toBe('Added 2m ago · Expo');
     expect(leadSubtitle({ ...base, prospect_name: 'Sam' }, later, 'Expo')).toBeNull();
   });
 });

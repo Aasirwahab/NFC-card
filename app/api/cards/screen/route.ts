@@ -8,6 +8,9 @@ import { env } from '@/lib/env';
 import { tagUrl } from '@/lib/cards/urls';
 import { checkRateLimit } from '@/lib/security/rate-limit';
 import { screenQrExpiresAt, type ScreenQr } from '@/lib/cards/screen';
+import { parseBookingUrl } from '@/lib/booking/link';
+import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
+import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 
 const requestSchema = z.strictObject({});
 
@@ -24,7 +27,7 @@ export const POST = withRep(async (rep, request) => {
   const db = serviceClient();
   const { data: profile, error: profileError } = await db
     .from('profiles')
-    .select('full_name, title, photo_url, phone, contact_email, booking_url')
+    .select('full_name, title, photo_url, phone, contact_email, booking_url, followup_prefs')
     .eq('id', rep.userId)
     .maybeSingle();
   if (profileError) return fail('temporarily_unavailable', 503);
@@ -57,7 +60,13 @@ export const POST = withRep(async (rep, request) => {
         gaps: {
           photo: !profile.photo_url,
           title: !profile.title?.trim(),
-          contact: !profile.phone && !profile.contact_email && !profile.booking_url,
+          // What a visitor can actually use, with the same rules as the public page.
+          contact:
+            !(parseFollowupPrefs(profile.followup_prefs).phone_off
+              ? null
+              : phoneHref(profile.phone)) &&
+            !emailHref(profile.contact_email) &&
+            !parseBookingUrl(profile.booking_url),
         },
       },
       { headers: { 'cache-control': 'no-store' } },

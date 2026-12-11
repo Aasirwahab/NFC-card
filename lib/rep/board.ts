@@ -228,7 +228,10 @@ export function leadTitle(session: Pick<BoardSession, 'prospect_name'>): string 
 
 /** The muted line under the title: the company; for an unnamed lead the first problem, else when and where it was scanned. */
 export function leadSubtitle(
-  session: Pick<BoardSession, 'prospect_name' | 'prospect_company' | 'problems' | 'registered_at'>,
+  session: Pick<
+    BoardSession,
+    'prospect_name' | 'prospect_company' | 'problems' | 'registered_at' | 'cards'
+  >,
   now: Date,
   event?: string,
 ): string | null {
@@ -237,8 +240,9 @@ export function leadSubtitle(
   if (session.prospect_name?.trim()) return null;
   const problem = session.problems.find((value) => value.trim())?.trim();
   if (problem) return problem;
-  const scanned = `Scanned ${relativeTime(session.registered_at, now)}`;
-  return event && event !== 'Unsorted' ? `${scanned} · ${event}` : scanned;
+  // Only a card or QR lead was scanned; a lead typed in by hand was added.
+  const when = `${session.cards ? 'Scanned' : 'Added'} ${relativeTime(session.registered_at, now)}`;
+  return event && event !== 'Unsorted' ? `${when} · ${event}` : when;
 }
 
 /** The one big action on a Reply now card: what the rep does for this prospect's ask. */
