@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   },
   session: null as { id: string; user_id: string; status: string; card_id: string } | null,
   bind: vi.fn(),
+  profile: { full_name: 'Sam' } as Record<string, unknown>,
 }));
 
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => state.approved }));
@@ -33,11 +34,7 @@ vi.mock('@/lib/db/service', () => ({
     rpc: state.bind,
     from: (table: string) => {
       let row: Record<string, unknown> | null =
-        table === 'cards'
-          ? state.card
-          : table === 'profiles'
-            ? { full_name: 'Sam' }
-            : state.session;
+        table === 'cards' ? state.card : table === 'profiles' ? state.profile : state.session;
       const query = {
         select: () => query,
         eq: (key: string, value: unknown) => {
@@ -71,6 +68,7 @@ const issueRequest = () =>
 
 beforeEach(() => {
   vi.useFakeTimers();
+  state.profile = { full_name: 'Sam' };
   vi.setSystemTime(new Date(state.card.screen_issued_at));
   state.rep = { userId: 'rep-1', confirmedEmail: 'rep@example.com' };
   state.approved = true;
@@ -197,4 +195,31 @@ it('serves a valid code even when the IP has used up its miss allowance', async 
   state.rep = null;
   const response = await scan(scanRequest(), context);
   expect(response.status).toBe(307);
+});
+
+it('reports profile gaps as booleans only, judged like the public page', async () => {
+  state.bind.mockImplementation((_name, args: { p_code: string }) => ({
+    maybeSingle: async () => ({
+      data: { code: args.p_code, screen_issued_at: state.card.screen_issued_at },
+      error: null,
+    }),
+  }));
+  // A stored phone the rep has switched off is not a way to reach them.
+  state.profile = {
+    full_name: 'Sam',
+    title: 'AE',
+    photo_url: 'https://example.test/p.jpg',
+    phone: '+447700900123',
+    followup_prefs: { phone_off: true },
+    contact_email: null,
+    booking_url: 'not a url',
+  };
+  const qr = await (await issue(issueRequest())).json();
+  expect(qr.gaps).toEqual({ photo: false, title: false, contact: true });
+  const raw = JSON.stringify(qr);
+  expect(raw).not.toContain('+447700900123');
+  expect(raw).not.toContain('example.test/p.jpg');
+
+  state.profile = { ...state.profile, contact_email: 'sam@example.test' };
+  expect((await (await issue(issueRequest())).json()).gaps.contact).toBe(false);
 });

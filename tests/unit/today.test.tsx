@@ -5,6 +5,7 @@ import { signature } from '@/app/(app)/dashboard/request-refresh';
 import { RepNav, tabs } from '@/app/(app)/rep-nav';
 import { People } from '@/app/(app)/people/people-board';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
+import { leadSubtitle } from '@/lib/rep/board';
 import { todayMode, todaySections, type TodayLead } from '@/lib/rep/today';
 
 const pathname = vi.hoisted(() => ({ value: '/dashboard' }));
@@ -96,7 +97,7 @@ describe('Today sections', () => {
     const html = today([...leads(), old], [summit('2026-11-20')]);
     expect(html).not.toContain(' met</span>');
     expect(html).not.toContain('Details');
-    expect(html).toContain('New this week · 3');
+    expect(html).toContain('New this week · 1');
     expect(html).not.toContain('Person old');
     expect(html).not.toContain('Just met today');
   });
@@ -192,7 +193,7 @@ describe('Today sections', () => {
   it('shows Unnamed lead with the problem as subtitle and a person glyph', () => {
     const html = today(
       [session('u', { prospect_name: null, prospect_company: null, details_completed_at: null })],
-      [],
+      [summit('2026-12-08')],
     );
     expect(html).toContain('<bdi>Unnamed lead</bdi>');
     expect(html).toContain('<bdi>Delivery</bdi>');
@@ -238,6 +239,18 @@ describe('todaySections', () => {
     expect(s.replyNow.map((l) => l.id)).toEqual(['early', 'late', 'unknown']);
     expect(s.needsYou.map((l) => l.id)).toEqual(['n1', 'n2']);
     expect(s.allClear).toBe(false);
+  });
+
+  it('shows a lead once: reply-now and needs-you leads are not repeated below', () => {
+    const rows = [
+      lead('ask', { group: 'reply-now', asked: true, registeredAt: 4 }),
+      lead('needs', { group: 'needs-you', registeredAt: 3 }),
+      lead('plain', { registeredAt: 2 }),
+    ];
+    const quiet = todaySections(rows, { mode: 'quiet', now: 5, isToday: () => true });
+    expect(quiet.thisWeek.shown.map((l) => l.id)).toEqual(['plain']);
+    const live = todaySections(rows, { mode: 'live', eventId: 'e', now: 5, isToday: () => true });
+    expect(live.justMet.shown.map((l) => l.id)).toEqual(['plain']);
   });
 
   it('caps Just met today at three and counts the rest', () => {
@@ -308,5 +321,27 @@ describe('RequestRefresh', () => {
       />,
     );
     expect(html).toContain('Reply now');
+  });
+});
+
+describe('leadSubtitle', () => {
+  const base = {
+    prospect_name: null,
+    prospect_company: null,
+    problems: [] as string[],
+    registered_at: now.toISOString(),
+    cards: { code: 'ABCD1234' } as { code: string } | null,
+  };
+  it('prefers the company, then the first problem, then when and where it was scanned', () => {
+    expect(leadSubtitle({ ...base, prospect_company: ' Acme ' }, now, 'Expo')).toBe('Acme');
+    expect(leadSubtitle({ ...base, problems: [' ', 'Slow replies'] }, now, 'Expo')).toBe(
+      'Slow replies',
+    );
+    const later = new Date(now.getTime() + 2 * 60_000);
+    expect(leadSubtitle(base, later, 'Excel Expo')).toBe('Scanned 2m ago · Excel Expo');
+    expect(leadSubtitle(base, later, 'Unsorted')).toBe('Scanned 2m ago');
+    expect(leadSubtitle(base, later)).toBe('Scanned 2m ago');
+    expect(leadSubtitle({ ...base, cards: null }, later, 'Expo')).toBe('Added 2m ago · Expo');
+    expect(leadSubtitle({ ...base, prospect_name: 'Sam' }, later, 'Expo')).toBeNull();
   });
 });

@@ -343,14 +343,15 @@ describe('the portfolio', () => {
     expect(at(page, '>Work email<')).toBeLessThan(at(page, 'name="email"'));
   });
   it('puts the consent line above Send, linked to it, with a hidden honeypot', () => {
-    expect(at(page, 'UK GDPR')).toBeLessThan(at(page, 'type="submit"'));
+    expect(at(page, 'data protection law')).toBeLessThan(at(page, 'type="submit"'));
     const id = page.match(/<p id="([^"]+-consent)"/)![1];
     expect(page).toContain(`aria-describedby="${id}"`);
     expect(page).toMatch(/aria-hidden="true"[^>]*><label[^>]*>Leave this empty/);
     expect(page).toContain('name="hp"');
   });
-  it('has a plain UK GDPR consent line linking the privacy notice', () => {
-    expect(page).toContain('UK GDPR');
+  it('has a plain data-protection consent line linking the privacy notice', () => {
+    expect(page).toContain('data protection law (including GDPR)');
+    expect(page).not.toContain('UK GDPR');
     expect(page).toMatch(/<a href="\/privacy">privacy notice<\/a>/);
   });
   it('shows the owner where an external booking link goes', () => {
