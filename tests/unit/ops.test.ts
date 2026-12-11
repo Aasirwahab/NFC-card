@@ -220,6 +220,9 @@ describe('safe redirect after sign-in', () => {
       expect(safeNextPath(bad)).toBe('/dashboard');
     }
     expect(safeNextPath('//evil.com', '')).toBe('');
+    expect(safeNextPath('/.//evil.com')).toBe('/dashboard');
+    expect(safeNextPath('/a/..//evil.com')).toBe('/dashboard');
+    expect(safeNextPath('/join/abc')).toBe('/join/abc');
   });
 });
 
