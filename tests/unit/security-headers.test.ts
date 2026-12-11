@@ -35,4 +35,8 @@ describe('next.config security headers', () => {
       /script-src|frame-src|connect-src|default-src/,
     );
   });
+
+  it('does not send an X-Powered-By header', () => {
+    expect(nextConfig.poweredByHeader).toBe(false);
+  });
 });
