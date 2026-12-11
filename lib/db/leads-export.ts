@@ -6,6 +6,30 @@ import type { LeadRow } from '@/lib/domain/leads-csv';
 const COLUMNS =
   'id, card_id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at, prospect_submitted_email, prospect_submitted_phone, niche, prospect_form_answers, preferred_channel, followup_sent_at, followup_outcome, events(name)';
 
+/** The API returns at most this many rows a request (supabase/config.toml max_rows). */
+const PAGE = 1000;
+/** Session ids per bookings/requests lookup, so the URL stays short. */
+const ID_CHUNK = 200;
+
+/**
+ * Every row of a query, page by page. `run` must order by a unique key, or pages
+ * could skip or repeat rows. A failed page throws, so a partial file is never served.
+ */
+async function allPages<T>(
+  label: string,
+  run: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = readMany(label, await run(from, from + PAGE - 1)) as T[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
+}
+
 /**
  * The rep's live leads as export rows: active, not erased, owned by `userId`.
  * With an event id, only that event; without, every lead including those with no
@@ -13,37 +37,58 @@ const COLUMNS =
  */
 export async function loadLeadRows(userId: string, eventId?: string): Promise<LeadRow[]> {
   const db = serviceClient();
-  let query = db
-    .from('sessions')
-    .select(COLUMNS)
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .is('erasure_requested_at', null);
-  if (eventId) query = query.eq('event_id', eventId);
-  const sessions = readMany(
-    'export sessions read',
-    await query
+  const sessions = await allPages('export sessions read', (from, to) => {
+    let query = db
+      .from('sessions')
+      .select(COLUMNS)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null);
+    if (eventId) query = query.eq('event_id', eventId);
+    return query
       .order('event_sequence_number', { ascending: true })
-      .order('registered_at', { ascending: true }),
-  );
+      .order('registered_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to);
+  });
+  if (!sessions.length) return [];
 
-  const ids = sessions.map((s) => s.id);
-  if (!ids.length) return [];
-  const [bookings, requests] = await Promise.all([
-    db.from('bookings').select('session_id').in('session_id', ids).eq('status', 'confirmed'),
-    db
-      .from('prospect_requests')
-      .select('session_id, channel, kind, created_at')
-      .in('session_id', ids)
-      .in('status', ['open', 'done'])
-      .order('created_at', { ascending: false }),
-  ]);
-  const booked = new Set(readMany('export bookings read', bookings).map((b) => b.session_id));
+  const booked = new Set<string>();
   // Newest first, so the first row seen per session is the latest.
   const latest = new Map<string, LeadRow['request']>();
-  for (const r of readMany('export requests read', requests)) {
-    if (!latest.has(r.session_id)) {
-      latest.set(r.session_id, { channel: r.channel, kind: r.kind, created_at: r.created_at });
+  for (let i = 0; i < sessions.length; i += ID_CHUNK) {
+    const ids = sessions.slice(i, i + ID_CHUNK).map((s) => s.id);
+    const [bookings, requests] = await Promise.all([
+      allPages('export bookings read', (from, to) =>
+        db
+          .from('bookings')
+          .select('id, session_id')
+          .in('session_id', ids)
+          .eq('status', 'confirmed')
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      allPages('export requests read', (from, to) =>
+        db
+          .from('prospect_requests')
+          .select('id, session_id, channel, kind, best_time, created_at')
+          .in('session_id', ids)
+          .in('status', ['open', 'done'])
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+      ),
+    ]);
+    for (const b of bookings) if (b.session_id) booked.add(b.session_id);
+    for (const r of requests) {
+      if (r.session_id && !latest.has(r.session_id)) {
+        latest.set(r.session_id, {
+          channel: r.channel,
+          kind: r.kind,
+          created_at: r.created_at,
+          best_time: r.best_time,
+        });
+      }
     }
   }
 

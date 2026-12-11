@@ -65,6 +65,7 @@ async function approveWhere(
   column: 'id' | 'email',
   value: string,
   actor: string,
+  retry = true,
 ): Promise<ApprovalResult | null> {
   const { data, error } = await db
     .from('early_access_requests')
@@ -76,15 +77,20 @@ async function approveWhere(
   const row = data?.[0];
   if (row) return { id: row.id, email: row.email, changed: true };
 
-  // Nothing waiting: either already approved, or no such row.
+  // Nothing matched: no such row, a row approved already, or one that appeared (still
+  // waiting) after the update ran. Only a row that is really approved counts as unchanged.
   const { data: found, error: findError } = await db
     .from('early_access_requests')
-    .select('id, email')
+    .select('id, email, approved_at')
     .eq(column, value)
     .limit(1);
   if (findError) throw new Error(`access read failed: ${findError.message}`);
   const existing = found?.[0];
-  return existing ? { id: existing.id, email: existing.email, changed: false } : null;
+  if (!existing) return null;
+  if (existing.approved_at) return { id: existing.id, email: existing.email, changed: false };
+  if (!retry) return { id: existing.id, email: existing.email, changed: false };
+  // Still waiting: approve it now (conditional again, so a concurrent approval wins once).
+  return approveWhere(db, column, value, actor, false);
 }
 
 export const inviteSchema = z.object({

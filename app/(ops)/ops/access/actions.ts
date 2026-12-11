@@ -20,10 +20,18 @@ import { inviteByEmail, inviteSchema, setApproval } from '@/lib/ops/access';
  * Tells the person they are in. Fails safe: the approval is already saved, so an
  * unconfigured or failing mailer is recorded in the audit log and never thrown.
  */
+/** An audit note about the email must never undo or hide a saved approval. */
+async function auditEmail(actor: string, action: string, requestId: string): Promise<void> {
+  try {
+    await audit({ actor, action, meta: { requestId } });
+  } catch (e) {
+    console.error(JSON.stringify({ event: 'audit_failed', action, error: String(e) }));
+  }
+}
+
 async function notifyApproved(actor: string, requestId: string, to: string): Promise<void> {
-  const meta = { requestId };
   if (!emailConfigured()) {
-    await audit({ actor, action: 'email_skipped', meta });
+    await auditEmail(actor, 'email_skipped', requestId);
     return;
   }
   try {
@@ -35,10 +43,10 @@ async function notifyApproved(actor: string, requestId: string, to: string): Pro
       to,
       idempotencyKey: `access-approved-${requestId}`,
     });
-    if (result === 'skipped') await audit({ actor, action: 'email_skipped', meta });
+    if (result === 'skipped') await auditEmail(actor, 'email_skipped', requestId);
   } catch (e) {
     console.error(JSON.stringify({ event: 'access_email_failed', requestId, error: String(e) }));
-    await audit({ actor, action: 'email_failed', meta });
+    await auditEmail(actor, 'email_failed', requestId);
   }
 }
 

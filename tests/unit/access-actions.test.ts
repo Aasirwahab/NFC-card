@@ -212,5 +212,21 @@ describe('access actions', () => {
       );
       expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'email_failed' }));
     });
+
+    it('still redirects to success when the audit write for the email note throws', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      mocks.configured = false;
+      mocks.audit.mockImplementation(async ({ action }: { action: string }) => {
+        if (action === 'email_skipped') throw new Error('audit down');
+      });
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+      mocks.send.mockRejectedValue(new Error('resend down'));
+      mocks.configured = true;
+      mocks.audit.mockImplementation(async ({ action }: { action: string }) => {
+        if (action === 'email_failed') throw new Error('audit down');
+      });
+      mocks.rows = [{ id: ID, email: 'rep@example.com' }];
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+    });
   });
 });

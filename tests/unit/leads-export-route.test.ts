@@ -6,18 +6,36 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
 }));
 
-// An in-memory query builder that really applies eq / is / in, so isolation is
-// proven by the data returned, not by the calls made.
+// An in-memory query builder that really applies eq / is / in, order and range, and
+// caps every response at 1,000 rows like the API, so isolation, ordering and paging
+// are proven by the data returned, not by the calls made.
+const MAX_ROWS = 1000;
 function builder(table: string) {
   let rows = [...(state.tables[table] ?? [])];
+  const sorts: { c: string; asc: boolean }[] = [];
+  let window: [number, number] | null = null;
   const b: Record<string, unknown> = {};
   b.select = () => b;
   b.eq = (c: string, v: unknown) => ((rows = rows.filter((r) => r[c] === v)), b);
   b.is = (c: string, v: unknown) => ((rows = rows.filter((r) => (r[c] ?? null) === v)), b);
   b.in = (c: string, v: unknown[]) => ((rows = rows.filter((r) => v.includes(r[c]))), b);
-  b.order = () => b;
-  b.then = (resolve: (r: unknown) => unknown) =>
-    Promise.resolve({ data: rows, error: null }).then(resolve);
+  b.order = (c: string, o?: { ascending?: boolean }) => (
+    sorts.push({ c, asc: o?.ascending ?? true }),
+    b
+  );
+  b.range = (from: number, to: number) => ((window = [from, to]), b);
+  b.then = (resolve: (r: unknown) => unknown) => {
+    const sorted = [...rows].sort((x, y) => {
+      for (const { c, asc } of sorts) {
+        const [p, q] = [x[c] as string | number, y[c] as string | number];
+        if (p !== q) return (p < q ? -1 : 1) * (asc ? 1 : -1);
+      }
+      return 0;
+    });
+    const [from, to] = window ?? [0, MAX_ROWS - 1];
+    const page = sorted.slice(from, Math.min(to + 1, from + MAX_ROWS));
+    return Promise.resolve({ data: page, error: null }).then(resolve);
+  };
   return b;
 }
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({ from: builder }) }));
@@ -74,5 +92,40 @@ describe('GET /api/leads/export', () => {
     expect(withEvent).toContain(',yes,');
     expect(withEvent).toContain('Expo');
     expect(withEvent).toContain('call call T2');
+  });
+
+  it('returns every lead, booking and request when there are more than one page of each', async () => {
+    const n = 2300;
+    state.tables = {
+      sessions: Array.from({ length: n }, (_, i) => ({
+        ...base,
+        id: `s${String(i).padStart(5, '0')}`,
+        user_id: 'rep-1',
+        event_sequence_number: i % 7,
+        prospect_name: `P${i}`,
+        events: null,
+      })),
+      // One booking and one request per session: each table spans three pages.
+      bookings: Array.from({ length: n }, (_, i) => ({
+        id: `b${String(i).padStart(5, '0')}`,
+        session_id: `s${String(i).padStart(5, '0')}`,
+        status: 'confirmed',
+      })),
+      prospect_requests: Array.from({ length: n }, (_, i) => ({
+        id: `r${i}`,
+        session_id: `s${String(i).padStart(5, '0')}`,
+        status: 'open',
+        channel: 'email',
+        kind: 'details',
+        best_time: null,
+        created_at: 'T1',
+      })),
+    };
+    const csv = await (await GET(new Request('https://x.test/api/leads/export'))).text();
+    const lines = csv.split('\r\n');
+    expect(lines).toHaveLength(n + 1);
+    expect(new Set(lines.slice(1).map((l) => l.split(',')[2])).size).toBe(n);
+    expect(lines.slice(1).every((l) => l.includes(',yes,'))).toBe(true);
+    expect(lines.slice(1).every((l) => l.includes('email details T1'))).toBe(true);
   });
 });

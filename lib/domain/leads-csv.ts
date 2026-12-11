@@ -33,7 +33,7 @@ export type LeadRow = {
   followup_sent_at: string | null;
   followup_outcome: string | null;
   /** The latest open or done request from the prospect, if any. */
-  request: { channel: string; kind: string; created_at: string } | null;
+  request: { channel: string; kind: string; created_at: string; best_time: string | null } | null;
 };
 
 const HEADER = [
@@ -58,6 +58,7 @@ const HEADER = [
   'followup_sent_at',
   'followup_outcome',
   'request',
+  'request_best_time',
 ];
 
 /**
@@ -88,11 +89,23 @@ export const LEAD_FIELDS_EXPORTED = [
   'followup_sent_at',
   'followup_outcome',
   'request',
+  'best_time',
+  // The request's own channel, kind and time (session columns of the same name are below).
+  'channel',
+  'kind',
+  'created_at',
+  'event_sequence_number',
 ] as const;
 
 export const LEAD_FIELDS_NEVER_EXPORTED: Record<string, string> = {
   memorable_info: "the rep's private note never leaves the app (spec 4, 23.1)",
   id: 'internal identifier',
+  user_id: 'internal identifier',
+  session_id: 'internal identifier',
+  status: 'internal state; only active, non-erased leads are exported',
+  erasure_requested_at: 'internal removal state; those leads are excluded',
+  research: 'generated research text, not lead data',
+  generated_pitch: 'generated draft text, not lead data',
   event_id: 'internal identifier; the event column carries its name',
   details_completed_at: 'internal progress marker',
   enrichment_status: 'internal pipeline state',
@@ -112,8 +125,13 @@ export const LEAD_FIELDS_NEVER_EXPORTED: Record<string, string> = {
 export function csvCell(value: string | number | boolean | null): string {
   if (value === null) return '';
   let text = String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  // Also catches a formula hidden behind leading whitespace or a line break.
+  if (/^[\t\r]|^\s*[=+\-@]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function requestBestTime(request: LeadRow['request']): string | null {
+  return request?.best_time ?? null;
 }
 
 function requestCell(request: LeadRow['request']): string | null {
@@ -144,6 +162,7 @@ export function leadsCsv(rows: LeadRow[]): string {
       r.followup_sent_at,
       r.followup_outcome,
       requestCell(r.request),
+      requestBestTime(r.request),
     ]
       .map(csvCell)
       .join(','),

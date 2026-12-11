@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   LEAD_FIELDS_EXPORTED,
@@ -34,21 +35,26 @@ const row: LeadRow = {
   preferred_channel: 'whatsapp',
   followup_sent_at: '2026-12-02T09:00:00Z',
   followup_outcome: 'replied',
-  request: { channel: 'call', kind: 'call', created_at: '2026-12-01T11:00:00Z' },
+  request: {
+    channel: 'call',
+    kind: 'call',
+    created_at: '2026-12-01T11:00:00Z',
+    best_time: 'today',
+  },
 };
 
 describe('leadsCsv', () => {
   it('keeps the original columns first and appends the new ones', () => {
     const [header] = leadsCsv([row]).split('\r\n');
     expect(header).toBe(
-      'card,colour,name,company,email,phone,linkedin,website,problems,registered_at,opened_at,booked,prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request',
+      'card,colour,name,company,email,phone,linkedin,website,problems,registered_at,opened_at,booked,prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time',
     );
   });
 
   it('writes the new cells, flattening the prospect answers', () => {
     const line = leadsCsv([row]).split('\r\n')[1]!;
     expect(line).toContain(',Expo,Dental,Budget? Small; Role: =cmd(),whatsapp,');
-    expect(line).toContain(',replied,call call 2026-12-01T11:00:00Z');
+    expect(line).toContain(',replied,call call 2026-12-01T11:00:00Z,today');
   });
 
   it('leaves new cells blank when absent, and never exports the private note', () => {
@@ -64,7 +70,7 @@ describe('leadsCsv', () => {
       memorable_info: 'secret note',
     } as LeadRow;
     const csv = leadsCsv([blank]);
-    expect(csv.endsWith(',yes,,,,,,,,,')).toBe(true);
+    expect(csv.endsWith(',yes,,,,,,,,,,')).toBe(true);
     expect(csv).not.toContain('secret note');
   });
 
@@ -80,22 +86,51 @@ describe('leadsCsv', () => {
   });
 });
 
+describe('formula guard', () => {
+  it.each(['\n=1+1', '  =cmd', '\t@x', '\r-1', ' \n+SUM(A1)', '=1', '@x'])(
+    'neutralises %j',
+    (v) => {
+      expect(csvCell(v).replace(/^"/, '').startsWith("'")).toBe(true);
+    },
+  );
+  it('leaves ordinary text alone', () => {
+    expect(csvCell('a=b')).toBe('a=b');
+    expect(csvCell('  hello')).toBe('  hello');
+  });
+});
+
 describe('every lead field has an export decision', () => {
-  const dir = 'app/(app)/sessions/[id]/edit/';
+  // The rep-facing UI reads lead and request columns by name (property reads and
+  // destructuring alike), so scan every source file there for the column names of
+  // sessions and prospect_requests instead of guessing at access patterns.
+  const types = readFileSync('lib/db/types.ts', 'utf8');
+  const columns = (table: string): string[] => {
+    const start = types.indexOf(`      ${table}: {\n        Row: {`);
+    const end = types.indexOf('};', start);
+    return [...types.slice(start, end).matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1]!).slice(1);
+  };
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) return files(path);
+      return /\.tsx?$/.test(e.name) ? [path] : [];
+    });
+  const source = [...files('app/(app)'), ...files('components')]
+    .map((f) => readFileSync(f, 'utf8'))
+    .join('\n');
   const shown = new Set(
-    ['page.tsx', 'details-form.tsx', 'lead-summary.tsx', 'mark-booked.tsx', 'reach-by.tsx'].flatMap(
-      (f) => [...readFileSync(dir + f, 'utf8').matchAll(/\bsession\.([a-z_]+)/g)].map((m) => m[1]!),
+    [...columns('sessions'), ...columns('prospect_requests')].filter((c) =>
+      new RegExp(`\\b${c}\\b`).test(source),
     ),
   );
-  // Not read as session.x in those files, but shown on the lead profile.
-  for (const extra of [
-    'event_name',
-    'request',
-    'booked',
-    'followup_sent_at',
-    'prospect_form_answers',
-  ])
-    shown.add(extra);
+  for (const extra of ['event_name', 'request', 'booked']) shown.add(extra);
+
+  it('reads the table columns it scans for', () => {
+    expect(columns('sessions')).toContain('memorable_info');
+    expect(columns('prospect_requests')).toContain('best_time');
+    expect(shown.has('best_time')).toBe(true);
+    expect(shown.has('memorable_info')).toBe(true);
+  });
 
   it('is a CSV column or on the never-exported list, never neither', () => {
     const decided = new Set<string>([
