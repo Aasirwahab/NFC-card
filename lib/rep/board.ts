@@ -226,15 +226,17 @@ export function leadTitle(session: Pick<BoardSession, 'prospect_name'>): string 
   return session.prospect_name?.trim() || 'Unnamed lead';
 }
 
-/** The muted line under the title: the company, or for an unnamed lead when and where it was scanned. */
+/** The muted line under the title: the company; for an unnamed lead the first problem, else when and where it was scanned. */
 export function leadSubtitle(
-  session: Pick<BoardSession, 'prospect_name' | 'prospect_company' | 'registered_at'>,
+  session: Pick<BoardSession, 'prospect_name' | 'prospect_company' | 'problems' | 'registered_at'>,
   now: Date,
   event?: string,
 ): string | null {
   const company = session.prospect_company?.trim();
   if (company) return company;
   if (session.prospect_name?.trim()) return null;
+  const problem = session.problems.find((value) => value.trim())?.trim();
+  if (problem) return problem;
   const scanned = `Scanned ${relativeTime(session.registered_at, now)}`;
   return event && event !== 'Unsorted' ? `${scanned} · ${event}` : scanned;
 }

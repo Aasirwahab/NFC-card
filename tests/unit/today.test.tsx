@@ -196,7 +196,7 @@ describe('Today sections', () => {
       [summit('2026-12-08')],
     );
     expect(html).toContain('<bdi>Unnamed lead</bdi>');
-    expect(html).toContain('Scanned just now · Fleet Summit');
+    expect(html).toContain('<bdi>Delivery</bdi>');
     expect(html).toContain('lucide-user');
   });
 
@@ -325,9 +325,17 @@ describe('RequestRefresh', () => {
 });
 
 describe('leadSubtitle', () => {
-  const base = { prospect_name: null, prospect_company: null, registered_at: now.toISOString() };
-  it('prefers the company, then when and where an unnamed lead was scanned', () => {
+  const base = {
+    prospect_name: null,
+    prospect_company: null,
+    problems: [] as string[],
+    registered_at: now.toISOString(),
+  };
+  it('prefers the company, then the first problem, then when and where it was scanned', () => {
     expect(leadSubtitle({ ...base, prospect_company: ' Acme ' }, now, 'Expo')).toBe('Acme');
+    expect(leadSubtitle({ ...base, problems: [' ', 'Slow replies'] }, now, 'Expo')).toBe(
+      'Slow replies',
+    );
     const later = new Date(now.getTime() + 2 * 60_000);
     expect(leadSubtitle(base, later, 'Excel Expo')).toBe('Scanned 2m ago · Excel Expo');
     expect(leadSubtitle(base, later, 'Unsorted')).toBe('Scanned 2m ago');
