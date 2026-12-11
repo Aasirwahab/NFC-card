@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { QrCode } from 'lucide-react';
 import { Button, buttonStyles } from '@/components/ui/button';
 import { keepScreenAwake, pollScreenQr } from '@/lib/browser/screen-qr';
-import type { ScreenQr, ScreenQrStatus } from '@/lib/cards/screen';
+import { thinPageNudge, type ScreenQr, type ScreenQrStatus } from '@/lib/cards/screen';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
 
 export function ShowQr({
@@ -61,6 +61,8 @@ export function ShowQr({
       setBusy(false);
     }
   }
+
+  const nudge = thinPageNudge(qr?.gaps);
 
   async function checkAgain() {
     if (!qr) return;
@@ -174,6 +176,13 @@ export function ShowQr({
             ) : null}
           </div>
           <div className="bg-bg sticky bottom-0 flex flex-col gap-2 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            {nudge && !sessionId && !closing ? (
+              <p className="text-sm">
+                <Link href="/settings/card" className="underline underline-offset-2">
+                  {nudge}
+                </Link>
+              </p>
+            ) : null}
             {sessionId ? (
               <Link
                 href={`/sessions/${sessionId}/edit`}

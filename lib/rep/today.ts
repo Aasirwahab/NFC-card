@@ -52,10 +52,14 @@ export function todaySections<T extends TodayLead>(
   const needsYou = leads
     .filter((lead) => lead.group === 'needs-you' && !lead.asked)
     .sort((a, b) => a.registeredAt - b.registeredAt);
+  const shownAbove = new Set([...replyNow, ...needsYou].map((lead) => lead.id));
   const eventLeads = mode === 'quiet' ? [] : latest.filter((lead) => lead.eventId === eventId);
-  const justMet = mode === 'live' ? eventLeads.filter(isToday) : [];
+  const justMet =
+    mode === 'live' ? eventLeads.filter((lead) => isToday(lead) && !shownAbove.has(lead.id)) : [];
   const thisWeek =
-    mode === 'quiet' ? latest.filter((lead) => now - lead.registeredAt <= WEEK_MS) : [];
+    mode === 'quiet'
+      ? latest.filter((lead) => now - lead.registeredAt <= WEEK_MS && !shownAbove.has(lead.id))
+      : [];
   return {
     replyNow,
     needsYou,

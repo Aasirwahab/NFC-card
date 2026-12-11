@@ -24,7 +24,7 @@ export const POST = withRep(async (rep, request) => {
   const db = serviceClient();
   const { data: profile, error: profileError } = await db
     .from('profiles')
-    .select('full_name')
+    .select('full_name, title, photo_url, phone, contact_email, booking_url')
     .eq('id', rep.userId)
     .maybeSingle();
   if (profileError) return fail('temporarily_unavailable', 503);
@@ -54,6 +54,11 @@ export const POST = withRep(async (rep, request) => {
         url,
         svg,
         expiresAt: new Date(screenQrExpiresAt(card.screen_issued_at)).toISOString(),
+        gaps: {
+          photo: !profile.photo_url,
+          title: !profile.title?.trim(),
+          contact: !profile.phone && !profile.contact_email && !profile.booking_url,
+        },
       },
       { headers: { 'cache-control': 'no-store' } },
     );

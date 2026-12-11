@@ -161,8 +161,8 @@ export function ShareDetails({ code, first }: { code: string; first: string }) {
           ) : null}
           <p id={`${id}-consent`} className={styles.shareConsent}>
             By tapping Send you agree {first} may contact you using these details. They are kept
-            only to follow up with you and handled under UK GDPR; see the{' '}
-            <Link href="/privacy">privacy notice</Link>. Ask {first} at any time to delete them.
+            only to follow up with you and handled under data protection law (including GDPR); see
+            the <Link href="/privacy">privacy notice</Link>. Ask {first} at any time to delete them.
           </p>
           <button type="submit" className={styles.shareSubmit} aria-describedby={`${id}-consent`}>
             <Send className="h-4 w-4" aria-hidden="true" />

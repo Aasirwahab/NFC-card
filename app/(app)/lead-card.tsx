@@ -94,7 +94,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
     asked: Boolean(ask),
     name,
     state,
-    company: leadSubtitle(session),
+    company: leadSubtitle(session, ctx.now, event),
     initials: initialsOf(session.prospect_name),
     status: leadStatus(state, !session.cards),
     askedAt: askTimestamp ?? Infinity,
@@ -159,7 +159,7 @@ export function LeadCard({
   variant?: 'full' | 'reply' | 'needs';
 }) {
   const initials = initialsOf(session.prospect_name);
-  const subtitle = leadSubtitle(session);
+  const subtitle = leadSubtitle(session, now, event);
   const status = leadStatus(state, !session.cards);
   const open = `/sessions/${session.id}/edit`;
   const first = session.prospect_name?.trim().split(/\s+/)[0];
