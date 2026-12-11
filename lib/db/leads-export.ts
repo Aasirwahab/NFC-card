@@ -4,7 +4,7 @@ import { serviceClient } from '@/lib/db/service';
 import type { LeadRow } from '@/lib/domain/leads-csv';
 
 const COLUMNS =
-  'id, card_id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at, prospect_submitted_email, prospect_submitted_phone, niche, prospect_form_answers, preferred_channel, followup_sent_at, followup_outcome, events(name)';
+  'id, card_id, event_sequence_number, colour_tag, prospect_name, prospect_company, prospect_email, prospect_phone, linkedin_url, prospect_website, problems, custom_problems, registered_at, first_viewed_at, prospect_submitted_email, prospect_submitted_phone, niche, prospect_form_answers, preferred_channel, followup_sent_at, followup_outcome, events(name), cards(prospect_details_removed)';
 
 /** The API returns at most this many rows a request (supabase/config.toml max_rows). */
 const PAGE = 1000;
@@ -39,7 +39,7 @@ async function allPages<T>(
  */
 export async function loadLeadRows(userId: string, eventId?: string): Promise<LeadRow[]> {
   const db = serviceClient();
-  const sessions = await allPages('export sessions read', (from, to) => {
+  const loaded = await allPages('export sessions read', (from, to) => {
     let query = db
       .from('sessions')
       .select(COLUMNS)
@@ -53,6 +53,8 @@ export async function loadLeadRows(userId: string, eventId?: string): Promise<Le
       .order('id', { ascending: true })
       .range(from, to);
   });
+  // A lead whose prospect removed their details is hidden from everyone, exports included.
+  const sessions = loaded.filter((s) => !s.cards?.prospect_details_removed);
   if (!sessions.length) return [];
 
   const booked = new Set<string>();

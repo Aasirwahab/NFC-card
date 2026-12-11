@@ -60,6 +60,13 @@ beforeEach(() => {
       { ...base, id: 's3', user_id: 'rep-2', prospect_name: 'OtherRep', events: null },
       { ...base, id: 's4', user_id: 'rep-1', prospect_name: 'Erased', erasure_requested_at: 'x' },
       { ...base, id: 's5', user_id: 'rep-1', prospect_name: 'Voided', status: 'voided' },
+      {
+        ...base,
+        id: 's6',
+        user_id: 'rep-1',
+        prospect_name: 'DetailsRemoved',
+        cards: { prospect_details_removed: true },
+      },
     ],
     bookings: [{ session_id: 's1', status: 'confirmed' }],
     prospect_requests: [
@@ -88,6 +95,7 @@ describe('GET /api/leads/export', () => {
     expect(csv).not.toContain('OtherRep');
     expect(csv).not.toContain('Erased');
     expect(csv).not.toContain('Voided');
+    expect(csv).not.toContain('DetailsRemoved');
     const withEvent = csv.split('\r\n').find((l) => l.includes('WithEvent'))!;
     expect(withEvent).toContain(',yes,');
     expect(withEvent).toContain('Expo');
