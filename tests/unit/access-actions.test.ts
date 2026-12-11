@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   update: vi.fn(),
   insert: vi.fn(),
-  rows: [] as { id: string; email: string }[],
+  rows: [] as { id: string; email: string; approved_at?: string | null }[],
+  configured: true,
+  send: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -29,16 +31,36 @@ vi.mock('@/lib/db/service', () => ({
     from: () => ({
       update: (values: Record<string, unknown>) => {
         mocks.update(values);
+        let col = '';
+        let val = '';
+        let waiting = false;
         const chain = {
-          eq: (col: string, v: string) => ({
-            select: async () => ({
-              data: mocks.rows.filter((r) => (r as Record<string, string>)[col] === v),
-              error: null,
-            }),
+          eq: (c: string, v: string) => {
+            col = c;
+            val = v;
+            return chain;
+          },
+          is: () => {
+            waiting = true;
+            return chain;
+          },
+          select: async () => ({
+            data: mocks.rows.filter(
+              (r) => (r as Record<string, unknown>)[col] === val && (!waiting || !r.approved_at),
+            ),
+            error: null,
           }),
         };
         return chain;
       },
+      select: () => ({
+        eq: (col: string, v: string) => ({
+          limit: async () => ({
+            data: mocks.rows.filter((r) => (r as Record<string, unknown>)[col] === v),
+            error: null,
+          }),
+        }),
+      }),
       insert: (values: Record<string, unknown>) => {
         mocks.insert(values);
         return {
@@ -48,6 +70,12 @@ vi.mock('@/lib/db/service', () => ({
     }),
   }),
 }));
+
+vi.mock('@/lib/email/mailer', () => ({
+  emailConfigured: () => mocks.configured,
+  sendEmail: (e: unknown) => mocks.send(e),
+}));
+vi.mock('@/lib/env', () => ({ env: { NEXT_PUBLIC_APP_URL: 'https://app.example.com' } }));
 
 import {
   approveAccessAction,
@@ -67,6 +95,9 @@ beforeEach(() => {
   mocks.audit.mockReset();
   mocks.update.mockReset();
   mocks.insert.mockReset();
+  mocks.send.mockReset();
+  mocks.send.mockResolvedValue('sent');
+  mocks.configured = true;
   mocks.rows = [{ id: ID, email: 'rep@example.com' }];
 });
 
@@ -127,5 +158,59 @@ describe('access actions', () => {
     await expect(inviteAccessAction(f({ name: 'X', email: 'not-an-email' }))).rejects.toThrow(
       'error=invalid',
     );
+  });
+
+  describe('approval email', () => {
+    it('sends once on approve, with the sign-up link', async () => {
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+      expect(mocks.send.mock.calls[0]![0]).toMatchObject({
+        to: 'rep@example.com',
+        subject: "You're in: INSIGNAR early access",
+        idempotencyKey: `access-approved-${ID}`,
+      });
+      expect(mocks.send.mock.calls[0]![0].text).toContain('https://app.example.com/sign-up');
+    });
+
+    it('does not send again when the approval is resubmitted', async () => {
+      mocks.rows = [{ id: ID, email: 'rep@example.com', approved_at: '2026-12-01' }];
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+      expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it('does not send on revoke', async () => {
+      await expect(revokeAccessAction(f({ id: ID }))).rejects.toThrow('done=revoked');
+      expect(mocks.send).not.toHaveBeenCalled();
+    });
+
+    it('sends on invite, for an existing and a new email', async () => {
+      await expect(inviteAccessAction(f({ name: 'R', email: 'rep@example.com' }))).rejects.toThrow(
+        'done=invited',
+      );
+      mocks.rows = [];
+      await expect(inviteAccessAction(f({ name: 'N', email: 'new@example.com' }))).rejects.toThrow(
+        'done=invited',
+      );
+      expect(mocks.send).toHaveBeenCalledTimes(2);
+      expect(mocks.send.mock.calls[1]![0]).toMatchObject({ to: 'new@example.com' });
+    });
+
+    it('records email_skipped when email is not configured, and still approves', async () => {
+      mocks.configured = false;
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.audit).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'email_skipped' }),
+      );
+    });
+
+    it('records email_failed when sending throws, and still approves', async () => {
+      mocks.send.mockRejectedValue(new Error('resend down'));
+      await expect(approveAccessAction(f({ id: ID }))).rejects.toThrow('done=approved');
+      expect(mocks.audit).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'approve_access' }),
+      );
+      expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'email_failed' }));
+    });
   });
 });

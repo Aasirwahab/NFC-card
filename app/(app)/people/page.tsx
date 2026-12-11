@@ -1,9 +1,11 @@
+import { Download } from 'lucide-react';
 import { z } from 'zod';
 import { getProfile, listEvents, listSessions } from '@/lib/db/rep';
 import { requireRep } from '@/lib/db/server';
 import { boardDateContext } from '@/lib/rep/board';
 import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
 import { DockActions } from '../dock-actions';
+import styles from '../signal.module.css';
 import { People } from './people-board';
 
 export const metadata = { title: 'People' };
@@ -26,7 +28,14 @@ export default async function PeoplePage({ searchParams }: PageProps<'/people'>)
       events={events}
       eventId={eventId}
       filter={filter === 'needs-you' ? 'needs-you' : undefined}
-      action={<DockActions mode="header" />}
+      action={
+        <div className={styles.exportRow}>
+          <a href="/api/leads/export" className={styles.textAction}>
+            <Download size={18} aria-hidden="true" /> Export all (CSV)
+          </a>
+          <DockActions mode="header" />
+        </div>
+      }
       timezone={boardDateContext(now, profile?.timezone ?? 'UTC').timezone}
       now={now}
       reviewBeforeLive={profile?.review_before_live ?? false}

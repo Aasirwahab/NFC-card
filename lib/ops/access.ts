@@ -32,24 +32,59 @@ export async function listAccessRequests(db: Db, limit = 500): Promise<AccessRow
   return data ?? [];
 }
 
-/** Returns the row's id when something changed, null when the row did not exist. */
+export type ApprovalResult = {
+  id: string;
+  email: string;
+  /** False when the row was already in the asked state: nothing to announce. */
+  changed: boolean;
+};
+
+/** Returns null when the row does not exist. Approving an approved row changes nothing. */
 export async function setApproval(
   db: Db,
   id: string,
   approve: boolean,
   actor: string,
-): Promise<string | null> {
+): Promise<ApprovalResult | null> {
+  if (!approve) {
+    const { data, error } = await db
+      .from('early_access_requests')
+      .update({ approved_at: null, approved_by: null })
+      .eq('id', id)
+      .select('id, email');
+    if (error) throw new Error(`access update failed: ${error.message}`);
+    const row = data?.[0];
+    return row ? { id: row.id, email: row.email, changed: true } : null;
+  }
+  return approveWhere(db, 'id', id, actor);
+}
+
+/** Approves the row matching a column, only if it is still waiting. */
+async function approveWhere(
+  db: Db,
+  column: 'id' | 'email',
+  value: string,
+  actor: string,
+): Promise<ApprovalResult | null> {
   const { data, error } = await db
     .from('early_access_requests')
-    .update(
-      approve
-        ? { approved_at: new Date().toISOString(), approved_by: actor.slice(0, 254) }
-        : { approved_at: null, approved_by: null },
-    )
-    .eq('id', id)
-    .select('id');
+    .update({ approved_at: new Date().toISOString(), approved_by: actor.slice(0, 254) })
+    .eq(column, value)
+    .is('approved_at', null)
+    .select('id, email');
   if (error) throw new Error(`access update failed: ${error.message}`);
-  return data?.[0]?.id ?? null;
+  const row = data?.[0];
+  if (row) return { id: row.id, email: row.email, changed: true };
+
+  // Nothing waiting: either already approved, or no such row.
+  const { data: found, error: findError } = await db
+    .from('early_access_requests')
+    .select('id, email')
+    .eq(column, value)
+    .limit(1);
+  if (findError) throw new Error(`access read failed: ${findError.message}`);
+  const existing = found?.[0];
+  return existing ? { id: existing.id, email: existing.email, changed: false } : null;
 }
 
 export const inviteSchema = z.object({
@@ -65,9 +100,9 @@ export async function inviteByEmail(
   db: Db,
   input: { name: string; email: string },
   actor: string,
-): Promise<string> {
+): Promise<ApprovalResult> {
   const email = input.email;
-  const existing = await setApprovalByEmail(db, email, actor);
+  const existing = await approveWhere(db, 'email', email, actor);
   if (existing) return existing;
 
   const { data, error } = await db
@@ -83,19 +118,9 @@ export async function inviteByEmail(
     .single();
   if (error) {
     // Someone requested between the update and the insert: approve that row.
-    const raced = await setApprovalByEmail(db, email, actor);
+    const raced = await approveWhere(db, 'email', email, actor);
     if (raced) return raced;
     throw new Error(`invite failed: ${error.message}`);
   }
-  return data.id;
-}
-
-async function setApprovalByEmail(db: Db, email: string, actor: string): Promise<string | null> {
-  const { data, error } = await db
-    .from('early_access_requests')
-    .update({ approved_at: new Date().toISOString(), approved_by: actor.slice(0, 254) })
-    .eq('email', email)
-    .select('id');
-  if (error) throw new Error(`access update failed: ${error.message}`);
-  return data?.[0]?.id ?? null;
+  return { id: data.id, email, changed: true };
 }

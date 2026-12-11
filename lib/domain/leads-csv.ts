@@ -4,6 +4,9 @@
  * PURE.
  */
 
+import { answerLine } from './contact-form-view';
+import { parseContactFormAnswers } from './contact-form';
+
 export type LeadRow = {
   card_id: string | null;
   event_sequence_number: number;
@@ -22,6 +25,15 @@ export type LeadRow = {
   /** What the prospect typed into their own page; kept apart from the rep's entry above. */
   prospect_submitted_email: string | null;
   prospect_submitted_phone: string | null;
+  event_name: string | null;
+  niche: string | null;
+  /** Raw JSON as stored; flattened to "question: answer; ..." on the way out. */
+  prospect_form_answers: unknown;
+  preferred_channel: string | null;
+  followup_sent_at: string | null;
+  followup_outcome: string | null;
+  /** The latest open or done request from the prospect, if any. */
+  request: { channel: string; kind: string; created_at: string } | null;
 };
 
 const HEADER = [
@@ -39,7 +51,59 @@ const HEADER = [
   'booked',
   'prospect_submitted_email',
   'prospect_submitted_phone',
+  'event',
+  'category',
+  'prospect_answers',
+  'preferred_channel',
+  'followup_sent_at',
+  'followup_outcome',
+  'request',
 ];
+
+/**
+ * Every field the rep sees on a lead (session columns, plus event name, requests
+ * and booked) is decided here: a CSV column below, or a reason it never leaves.
+ * A test fails when a lead field is in neither list. Append new columns at the end.
+ */
+export const LEAD_FIELDS_EXPORTED = [
+  'card_id',
+  'colour_tag',
+  'prospect_name',
+  'prospect_company',
+  'prospect_email',
+  'prospect_phone',
+  'linkedin_url',
+  'prospect_website',
+  'problems',
+  'custom_problems',
+  'registered_at',
+  'first_viewed_at',
+  'booked',
+  'prospect_submitted_email',
+  'prospect_submitted_phone',
+  'event_name',
+  'niche',
+  'prospect_form_answers',
+  'preferred_channel',
+  'followup_sent_at',
+  'followup_outcome',
+  'request',
+] as const;
+
+export const LEAD_FIELDS_NEVER_EXPORTED: Record<string, string> = {
+  memorable_info: "the rep's private note never leaves the app (spec 4, 23.1)",
+  id: 'internal identifier',
+  event_id: 'internal identifier; the event column carries its name',
+  details_completed_at: 'internal progress marker',
+  enrichment_status: 'internal pipeline state',
+  registered_by: 'internal provenance marker',
+  details_revision: 'internal revision counter',
+  pitch_approved_revision: 'internal revision counter',
+  enrichment_completed_at: 'internal pipeline timestamp',
+  rep_pitch_edited_at: 'internal edit timestamp of generated text',
+  pitch_approved_at: 'internal review timestamp',
+  rep_pitch: 'generated draft text, not lead data',
+};
 
 /**
  * RFC 4180 quoting, plus a guard against spreadsheet formula injection: a cell a
@@ -50,6 +114,10 @@ export function csvCell(value: string | number | boolean | null): string {
   let text = String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function requestCell(request: LeadRow['request']): string | null {
+  return request ? `${request.channel} ${request.kind} ${request.created_at}` : null;
 }
 
 export function leadsCsv(rows: LeadRow[]): string {
@@ -69,6 +137,13 @@ export function leadsCsv(rows: LeadRow[]): string {
       r.booked ? 'yes' : 'no',
       r.prospect_submitted_email,
       r.prospect_submitted_phone,
+      r.event_name,
+      r.niche,
+      parseContactFormAnswers(r.prospect_form_answers).map(answerLine).join('; ') || null,
+      r.preferred_channel,
+      r.followup_sent_at,
+      r.followup_outcome,
+      requestCell(r.request),
     ]
       .map(csvCell)
       .join(','),
