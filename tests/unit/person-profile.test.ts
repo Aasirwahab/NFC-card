@@ -6,7 +6,7 @@ vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
 
 import { createApifyProvider, parseApifyItem, PROFILE_MODE } from '@/lib/enrich/person/apify';
 import { createMockProvider } from '@/lib/enrich/person/mock';
-import { profileNameMatches } from '@/lib/enrich/person/match';
+import { isSafeProfileUrl, profileNameMatches } from '@/lib/enrich/person/match';
 import {
   createProfileFetchHandler,
   type FinishResult,
@@ -274,23 +274,115 @@ describe('profile_fetch job', () => {
     expect(s.finished[0]).toMatchObject({ status: 'not_matched', evidence: 'no profile found' });
   });
 
-  it('retries a timeout once, then gives up quietly without throwing', async () => {
+  it('never retries a timeout (the run may be paid for): one debit, one call, quiet error', async () => {
     const provider = createMockProvider(() => new FixedApiError('timeout', 'slow'));
     const s = setup({ provider });
     await expect(s.run()).resolves.toBeUndefined();
-    expect(provider.calls).toHaveLength(2);
+    expect(provider.calls).toHaveLength(1);
+    expect(s.spent).toHaveLength(1);
     expect(s.finished[0]).toMatchObject({ status: 'error', evidence: 'lookup failed (timeout)' });
   });
 
-  it('a timeout then success uses the retry', async () => {
+  it('retries a 5xx or network failure once, and the retry costs a second debit', async () => {
     let n = 0;
     const provider = createMockProvider(() =>
-      n++ === 0 ? new FixedApiError('timeout', 'slow') : SAM,
+      n++ === 0 ? new FixedApiError('status', 'HTTP 503', 503) : SAM,
     );
     const s = setup({ provider });
     await s.run();
     expect(provider.calls).toHaveLength(2);
+    expect(s.spent).toEqual(['u1', 'u1']);
     expect(s.finished[0]!.status).toBe('done');
+
+    const net = createMockProvider(() => new FixedApiError('network', 'down'));
+    const s2 = setup({ provider: net });
+    await s2.run();
+    expect(net.calls).toHaveLength(2);
+    expect(s2.spent).toHaveLength(2);
+    expect(s2.finished[0]!.status).toBe('error');
+  });
+
+  it('a retry that finds the daily cap used up makes no second call', async () => {
+    const provider = createMockProvider(() => new FixedApiError('status', 'HTTP 429', 429));
+    let n = 0;
+    const s = setup({ provider, budget: () => ++n <= 1 });
+    await s.run();
+    expect(provider.calls).toHaveLength(1);
+    expect(s.finished[0]!.status).toBe('error');
+  });
+
+  it('reads the cache for this rep only', async () => {
+    const seen: string[] = [];
+    const s = setup();
+    s.deps.cached = async (_url, userId) => (seen.push(userId), null);
+    await createProfileFetchHandler(s.deps)({
+      job: { session_id: 's1', attempts: 1, max_attempts: 3 } as Job,
+      step: async (_n, _e, fn) => fn(),
+      defer: () => {
+        throw new Error('no defer');
+      },
+    });
+    expect(seen).toEqual(['u1']);
+  });
+
+  it('the link changed after the first read: no paid call, the old row is skipped', async () => {
+    const provider = createMockProvider(SAM);
+    const s = setup({ provider });
+    let reads = 0;
+    s.deps.load = async () => ({
+      status: 'queued',
+      url: URL_A,
+      userId: 'u1',
+      leadName: 'Sam Example',
+      currentUrl: reads++ === 0 ? URL_A : 'https://www.linkedin.com/in/someone-else',
+      sessionActive: true,
+    });
+    await createProfileFetchHandler(s.deps)({
+      job: { session_id: 's1', attempts: 1, max_attempts: 3 } as Job,
+      step: async (_n, _e, fn) => fn(),
+      defer: () => {
+        throw new Error('no defer');
+      },
+    });
+    expect(provider.calls).toHaveLength(0);
+    expect(s.spent).toHaveLength(0);
+    expect(s.finished[0]).toMatchObject({ status: 'skipped', evidence: 'link changed' });
+  });
+
+  it('the session was voided or erased after the first read: no paid call', async () => {
+    const provider = createMockProvider(SAM);
+    const s = setup({ provider });
+    let reads = 0;
+    s.deps.load = async () => ({
+      status: 'queued',
+      url: URL_A,
+      userId: 'u1',
+      leadName: 'Sam Example',
+      currentUrl: URL_A,
+      sessionActive: reads++ === 0,
+    });
+    await createProfileFetchHandler(s.deps)({
+      job: { session_id: 's1', attempts: 1, max_attempts: 3 } as Job,
+      step: async (_n, _e, fn) => fn(),
+      defer: () => {
+        throw new Error('no defer');
+      },
+    });
+    expect(provider.calls).toHaveLength(0);
+    expect(s.finished[0]).toMatchObject({ status: 'skipped', evidence: 'session voided' });
+  });
+
+  it('refuses an unsafe slug at dispatch', async () => {
+    const provider = createMockProvider(SAM);
+    const bad = 'https://www.linkedin.com/in/a%2fb';
+    const s = setup({ provider, lead: { url: bad, currentUrl: bad } });
+    await s.run();
+    expect(provider.calls).toHaveLength(0);
+    expect(s.finished[0]).toMatchObject({ status: 'skipped', evidence: 'invalid link' });
+    expect(isSafeProfileUrl(URL_A)).toBe(true);
+    expect(isSafeProfileUrl('https://www.linkedin.com/in/a%5Cb')).toBe(false);
+    expect(isSafeProfileUrl('https://www.linkedin.com/in/a.b')).toBe(false);
+    expect(isSafeProfileUrl('https://www.linkedin.com/in/j%C3%B6rg-1')).toBe(true);
   });
 
   it('does not retry a refusal such as 402 or 404', async () => {
@@ -352,7 +444,7 @@ describe('profile_fetch job', () => {
     expect(done.finished).toHaveLength(0);
   });
 
-  it('skips a voided session, and leaves a lead whose link changed to the newer job', async () => {
+  it('skips a voided session, and closes the row of a lead whose link changed', async () => {
     const voided = setup({ lead: { sessionActive: false } });
     await voided.run();
     expect(voided.finished[0]!.status).toBe('skipped');
@@ -360,7 +452,7 @@ describe('profile_fetch job', () => {
     const moved = setup({ provider, lead: { currentUrl: 'https://www.linkedin.com/in/other' } });
     await moved.run();
     expect(provider.calls).toHaveLength(0);
-    expect(moved.finished).toHaveLength(0);
+    expect(moved.finished[0]).toMatchObject({ status: 'skipped', evidence: 'link changed' });
   });
 
   it('does not call Apify (or spend budget) when the lead was removed after the job started', async () => {

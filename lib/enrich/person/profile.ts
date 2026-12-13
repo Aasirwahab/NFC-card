@@ -1,6 +1,6 @@
 import { FixedApiError } from '@/lib/http/fixed-api';
 import type { JobHandler } from '@/lib/jobs/types';
-import { profileNameMatches } from './match';
+import { isSafeProfileUrl, profileNameMatches } from './match';
 import type { FetchedProfile, PersonFacts, PersonProvider } from './types';
 
 /** The cached outcome of an earlier lookup of the same link, newer than CACHE_DAYS. */
@@ -30,8 +30,11 @@ export type ProfileFetchDeps = {
   /** Null when the feature is off (no token): jobs then finish quietly as skipped. */
   provider: PersonProvider | null;
   load(sessionId: string): Promise<LoadedLead | null>;
-  /** A finished lookup of this link by anyone, under CACHE_DAYS old. */
-  cached(url: string): Promise<{ profile: FetchedProfile; fetchedAt: string } | null>;
+  /** A finished lookup of this link by THIS rep (never another rep's, never an erased lead's), under CACHE_DAYS old. */
+  cached(
+    url: string,
+    userId: string,
+  ): Promise<{ profile: FetchedProfile; fetchedAt: string } | null>;
   /** Spends one of the rep's daily lookups. False when the cap is used up. */
   spendBudget(userId: string): Promise<boolean>;
   /** Only ever changes a row that is still queued and still holds this link. */
@@ -39,19 +42,13 @@ export type ProfileFetchDeps = {
   log(event: string, details: Record<string, unknown>): void;
 };
 
-/** One try, then one more, for failures that may pass (a timeout, a network blip, 429, 5xx). */
-async function fetchWithRetry(provider: PersonProvider, url: string) {
-  try {
-    return await provider.fetchProfile(url);
-  } catch (error) {
-    const retryable =
-      error instanceof FixedApiError &&
-      (error.reason === 'timeout' ||
-        error.reason === 'network' ||
-        (error.reason === 'status' && (error.status === 429 || (error.status ?? 0) >= 500)));
-    if (!retryable) throw error;
-    return provider.fetchProfile(url);
-  }
+/** Only a 429, a 5xx or a network failure: the actor had not (provably) run. A timeout may already be paid for. */
+function retryable(error: unknown): boolean {
+  return (
+    error instanceof FixedApiError &&
+    (error.reason === 'network' ||
+      (error.reason === 'status' && (error.status === 429 || (error.status ?? 0) >= 500)))
+  );
 }
 
 const facts = (p: FetchedProfile): PersonFacts => ({
@@ -75,10 +72,11 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
       if (!loaded.sessionActive)
         return await end({ status: 'skipped', evidence: 'session voided' });
       // The link was edited since this job was queued; the newer job handles it.
-      if (loaded.currentUrl !== url) return;
+      if (loaded.currentUrl !== url)
+        return await end({ status: 'skipped', evidence: 'link changed' });
       if (!deps.provider) return await end({ status: 'skipped', evidence: 'feature off' });
 
-      const hit = await deps.cached(url);
+      const hit = await deps.cached(url, loaded.userId);
       let profile: FetchedProfile | null = hit?.profile ?? null;
       let costUsd = 0;
       if (!hit) {
@@ -86,17 +84,38 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
         // waited: look again right before the paid call.
         const again = await deps.load(sessionId);
         if (!again || again.status !== 'queued' || again.url !== url) return;
-        if (!(await deps.spendBudget(loaded.userId))) {
-          return await end({ status: 'skipped', evidence: 'daily cap reached' });
+        if (!again.sessionActive) {
+          return await end({ status: 'skipped', evidence: 'session voided' });
         }
+        if (again.currentUrl !== url) {
+          // The link changed under this job: close the old row; the new save queues its own.
+          return await end({ status: 'skipped', evidence: 'link changed' });
+        }
+        if (!isSafeProfileUrl(url))
+          return await end({ status: 'skipped', evidence: 'invalid link' });
+        // One debit per actor start: a retry is a second start and costs a second lookup.
         let result;
-        try {
-          result = await fetchWithRetry(deps.provider, url);
-        } catch (error) {
-          // Quiet: no throw, so no job retry (a timeout may still have been charged).
-          const reason = error instanceof FixedApiError ? error.reason : 'unknown';
-          deps.log('profile_fetch_failed', { sessionId, reason });
-          return await end({ status: 'error', evidence: `lookup failed (${reason})` });
+        let attempt = 0;
+        for (;;) {
+          if (!(await deps.spendBudget(loaded.userId))) {
+            return await end(
+              attempt === 0
+                ? { status: 'skipped', evidence: 'daily cap reached' }
+                : { status: 'error', evidence: 'lookup failed (daily cap reached)' },
+            );
+          }
+          try {
+            result = await deps.provider.fetchProfile(url);
+            break;
+          } catch (error) {
+            // A timeout is never retried (the run may have started and been paid for); a 429,
+            // 5xx or network failure once, before any run.
+            if (attempt++ === 0 && retryable(error)) continue;
+            // Quiet: no throw, so no job retry.
+            const reason = error instanceof FixedApiError ? error.reason : 'unknown';
+            deps.log('profile_fetch_failed', { sessionId, reason });
+            return await end({ status: 'error', evidence: `lookup failed (${reason})` });
+          }
         }
         profile = result.profile;
         costUsd = result.costUsd;

@@ -3,6 +3,7 @@ import { serviceClient } from '@/lib/db/service';
 import { personEnrichOn } from './flag';
 import { profileUrl } from '@/lib/lookup/linkedin';
 import { formatPersonFacts } from './format';
+import { isSafeProfileUrl } from './match';
 import { factsSchema, type PersonFacts } from './types';
 
 export { formatPersonFacts };
@@ -10,7 +11,8 @@ export { formatPersonFacts };
 /** The lead's link in the form we store and cache: canonical and lower case. */
 export function canonicalProfileUrl(raw: string | null | undefined): string | null {
   const url = raw ? profileUrl(raw.trim()) : null;
-  return url ? url.toLowerCase() : null;
+  const lower = url ? url.toLowerCase() : null;
+  return lower && isSafeProfileUrl(lower) ? lower : null;
 }
 
 /**

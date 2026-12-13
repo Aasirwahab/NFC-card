@@ -138,6 +138,22 @@ describe('2. never echoes the private note', () => {
     expect(checks(`How are your two young kids? ${GOOD}`, noted, plan)).toContain('echoes_note');
   });
 
+  it('reports fixed messages: no matched word ever reaches a retry prompt or a stored reason', () => {
+    const details = [
+      ...qualityGate(`Hope the Arsenal season is going well. ${GOOD}`, noted, plan).failures,
+      ...qualityGate(
+        `Mention the Arsenal season tickets. ${GOOD}`,
+        brief({ privateNote: 'mention the Arsenal season tickets, hates spreadsheets' }),
+      ).failures,
+    ]
+      .filter((f) => f.check === 'echoes_note')
+      .map((f) => f.detail);
+    expect(new Set(details)).toEqual(
+      new Set(['names a private detail from the note', 'copies the note']),
+    );
+    expect(details.join(' ')).not.toMatch(/arsenal|season|tickets/i);
+  });
+
   it('fails a pitch that copies a 6-word run of the note', () => {
     const copied = `Just to mention the Arsenal season tickets hates. ${GOOD}`;
     const b = brief({ privateNote: 'mention the Arsenal season tickets, hates spreadsheets' });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mentionsPrivateItem } from './gate';
 
 /**
  * Step 4b: the plan the pitch is written from (pitch-v9). A short, structured read of the
@@ -54,4 +55,36 @@ export function readPlan(research: unknown): Plan | null {
   if (!research || typeof research !== 'object') return null;
   const parsed = planSchema.safeParse((research as { plan?: unknown }).plan);
   return parsed.success ? parsed.data : null;
+}
+
+const clip = (text: string, max: number) =>
+  text
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+/**
+ * Run before the writer sees the plan. The planner reads the private note and untrusted
+ * LinkedIn and website text, so it could copy a sensitive detail into a field the writer is
+ * allowed to use. Any such string (it names a never_mention item: the phrase, or two or more
+ * of its distinctive words) is dropped, and every field is capped. Pure and deterministic.
+ */
+export function sanitizePlan(plan: Plan): Plan {
+  const never = plan.never_mention.map((n) => clip(n, 200)).filter(Boolean);
+  const keep = (text: string, max: number) => {
+    const t = clip(text, max);
+    return never.some((item) => mentionsPrivateItem(t, item)) ? '' : t;
+  };
+  const keepAll = (items: string[], max: number) => items.map((i) => keep(i, max)).filter(Boolean);
+  return {
+    ...plan,
+    their_real_problem: keep(plan.their_real_problem, 300),
+    why_now: plan.why_now === null ? null : keep(plan.why_now, 200) || null,
+    constraints: keepAll(plan.constraints, 160),
+    angle: keep(plan.angle, 300),
+    usable_context: keepAll(plan.usable_context, 160),
+    never_mention: never,
+    next_step: keep(plan.next_step, 200),
+  };
 }

@@ -15,6 +15,9 @@
 -- the owning rep could then read their own rows and nothing else. Deleting a
 -- session (rep delete, prospect "remove my details", retention purge) cascades here.
 
+-- Its foreign keys briefly lock sessions and auth.users: give up rather than queue behind a long transaction.
+set local lock_timeout = '5s';
+
 create table public.lead_profile (
   id           uuid primary key default gen_random_uuid(),
   session_id   uuid not null unique references public.sessions(id) on delete cascade,
@@ -67,15 +70,26 @@ set search_path = public, pg_temp
 as $fn$
 declare
   r public.lead_profile;
+  v_current text;
+  v_needle text := '/in/' || lower(substring(p_url from '/in/([^/?#]+)$'));
+  v_at int;
 begin
   perform public.lock_session(p_session_id);
 
-  if not exists (
-    select 1 from public.sessions
-    where id = p_session_id and user_id = p_user_id
-      and status = 'active' and erasure_requested_at is null
-  ) then
+  select lower(linkedin_url) into v_current from public.sessions
+   where id = p_session_id and user_id = p_user_id
+     and status = 'active' and erasure_requested_at is null;
+  if not found then
     raise exception 'session_not_found' using errcode = 'P0002';
+  end if;
+
+  -- The link may have been edited again since this call was made (the call runs after the
+  -- save's response). Under the lock, only the session's CURRENT link is queued; the newer
+  -- save queues its own.
+  v_at := position(v_needle in coalesce(v_current, ''));
+  if v_needle = '/in/' or v_at = 0
+     or substr(v_current, v_at + char_length(v_needle), 1) not in ('', '/', '?', '#') then
+    return false;
   end if;
 
   select * into r from public.lead_profile where session_id = p_session_id;

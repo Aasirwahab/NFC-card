@@ -16,7 +16,7 @@ import {
 } from './domain';
 import { qualityGate, type GateFailure } from './gate';
 import { htmlToText } from './html';
-import { planSchema, type Plan } from './plan';
+import { planSchema, sanitizePlan, type Plan } from './plan';
 import {
   PITCH_PROMPT_VERSION,
   PITCH_PROMPT_VERSION_NO_PLAN,
@@ -304,7 +304,7 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
       output: Output.object({ schema: planSchema }),
       abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
     });
-    return output;
+    return sanitizePlan(output);
   } catch (error) {
     // A fixed category only: the model's own message may quote the private note.
     const name = error instanceof Error ? error.name : '';
@@ -393,11 +393,14 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
 
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.
-    const plan = (await step(
-      'plan',
-      STEP_MS.plan,
-      async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
-    )) as unknown as Plan | null;
+    // No plan model wired: no plan step at all (no 35 s budget, no checkpoint).
+    const plan = deps.planModel
+      ? ((await step(
+          'plan',
+          STEP_MS.plan,
+          async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
+        )) as unknown as Plan | null)
+      : null;
     const promptVersion = plan ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN;
     // Stored with the research so the rep can read it; the prospect's page never does.
     const stored: Research & { plan?: Plan } = plan ? { ...found, plan } : found;

@@ -45,13 +45,16 @@ export function productionProfileFetchDeps(): ProfileFetchDeps {
         sessionActive: session.status === 'active' && !session.erasure_requested_at,
       };
     },
-    async cached(url) {
+    async cached(url, userId) {
       const since = new Date(Date.now() - CACHE_DAYS * 86_400_000).toISOString();
       const { data, error } = await db
         .from('lead_profile')
-        .select('profile_name, facts, fetched_at')
+        .select('profile_name, facts, fetched_at, sessions!inner(status, erasure_requested_at)')
         .eq('url', url)
+        .eq('user_id', userId)
         .eq('status', 'done')
+        .eq('sessions.status', 'active')
+        .is('sessions.erasure_requested_at', null)
         .gte('fetched_at', since)
         .order('fetched_at', { ascending: false })
         .limit(1);

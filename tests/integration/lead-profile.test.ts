@@ -28,14 +28,20 @@ async function lead() {
   return { ...fx, sessionId };
 }
 
-const enqueue = async (l: { sessionId: string; userId: string }, url: string) =>
-  (
+const setLink = (sessionId: string, url: string) =>
+  db.query(`update public.sessions set linkedin_url = $2 where id = $1`, [sessionId, url]);
+
+/** The save sets the session's link, then (after its response) the enqueue runs. */
+const enqueue = async (l: { sessionId: string; userId: string }, url: string, save = true) => {
+  if (save) await setLink(l.sessionId, url);
+  return (
     await db.query<{ ok: boolean }>(`select public.enqueue_profile_fetch($1, $2, $3) as ok`, [
       l.sessionId,
       l.userId,
       url,
     ])
   ).rows[0]!.ok;
+};
 
 const jobs = async (sessionId: string) =>
   (
@@ -46,6 +52,20 @@ const jobs = async (sessionId: string) =>
   ).rows[0]!.n;
 
 describe('enqueue_profile_fetch', () => {
+  it('refuses a link that is no longer the session link (a newer save will queue its own)', async () => {
+    const l = await lead();
+    await setLink(l.sessionId, URL_B);
+    expect(await enqueue(l, URL_A, false)).toBe(false);
+    expect(await jobs(l.sessionId)).toBe(0);
+    // Same slug with a different case / trailing query still counts as the same link.
+    await setLink(l.sessionId, 'https://uk.linkedin.com/in/Sam-Example/?trk=x');
+    expect(await enqueue(l, URL_A, false)).toBe(true);
+    // A longer slug that merely starts with it does not.
+    const m = await lead();
+    await setLink(m.sessionId, 'https://www.linkedin.com/in/sam-example-2');
+    expect(await enqueue(m, URL_A, false)).toBe(false);
+  });
+
   it('queues one row and one job', async () => {
     const l = await lead();
     expect(await enqueue(l, URL_A)).toBe(true);

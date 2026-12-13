@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ remove: vi.fn(), requeue: vi.fn() }));
+const mocks = vi.hoisted(() => ({ remove: vi.fn(), requeue: vi.fn(), on: vi.fn() }));
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
@@ -9,6 +9,7 @@ vi.mock('@/lib/enrich/person/deps', () => ({
   removeLeadProfile: mocks.remove,
   requeuePitchForProfile: mocks.requeue,
 }));
+vi.mock('@/lib/enrich/person/flag', () => ({ personEnrichOn: mocks.on }));
 vi.mock('@/lib/security/origin', () => ({ sameOrigin: () => true }));
 
 import { DELETE } from '@/app/api/sessions/[id]/profile/route';
@@ -25,6 +26,7 @@ const call = () =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.on.mockReturnValue(true);
   mocks.remove.mockResolvedValue(true);
   mocks.requeue.mockResolvedValue(true);
 });
@@ -36,6 +38,13 @@ describe('DELETE /api/sessions/[id]/profile', () => {
     expect(await res.json()).toEqual({ ok: true, requeued: true });
     expect(mocks.remove).toHaveBeenCalledWith('u1', ID);
     expect(mocks.requeue).toHaveBeenCalledWith(ID, 'u1');
+  });
+
+  it('is 404 and touches nothing when the lookup feature is switched off', async () => {
+    mocks.on.mockReturnValue(false);
+    expect((await call()).status).toBe(404);
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect(mocks.requeue).not.toHaveBeenCalled();
   });
 
   it('is 404 for a lead that is not the rep’s, and re-queues nothing', async () => {

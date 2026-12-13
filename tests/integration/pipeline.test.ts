@@ -509,7 +509,7 @@ describe('the quality gate in the loop (§14.2)', () => {
     // The retry's instructions named what the first draft got wrong.
     const retryInstructions = JSON.stringify(pitchModel.doGenerateCalls[1]!.prompt);
     expect(retryInstructions).toMatch(/REJECTED/);
-    expect(retryInstructions).toMatch(/private note/);
+    expect(retryInstructions).toMatch(/copies the note/);
   });
 
   it('accepts a retry that names a short topic and the company, in its own words', async () => {
@@ -570,7 +570,7 @@ describe('the quality gate in the loop (§14.2)', () => {
     const s = await session(sessionId);
     expect(s.enrichment_status).toBe('failed');
     expect(s.generated_pitch).toBeNull();
-    expect(s.enrichment_last_error).toMatch(/quality_gate: .*private note/);
+    expect(s.enrichment_last_error).toMatch(/quality_gate: .*copies the note/);
     // The pipeline did its job; the gate did its job. Not an outage.
     expect((await job(jobId)).status).toBe('succeeded');
 
@@ -856,6 +856,58 @@ describe('the plan step (pitch-v9)', () => {
     const failed = web.logs.find((l) => l.event === 'plan_failed')!;
     expect(failed.details.reason).toBe('timeout');
     expect(JSON.stringify(failed.details)).not.toContain('Arsenal');
+  });
+
+  it('drops a plan field that names a never_mention item before the writer sees it, and persists no note words', async () => {
+    const leaky = {
+      ...PLAN,
+      angle: 'Open with the Arsenal season tickets, then talk depots.',
+      usable_context: ['He loves the Arsenal season tickets', 'Seven depots'],
+      never_mention: ['Arsenal season tickets'],
+    };
+    const plan = new MockLanguageModelV4({
+      modelId: 'leaky-plan',
+      doGenerate: async () => ({
+        content: [{ type: 'text' as const, text: JSON.stringify(leaky) }],
+        finishReason: { unified: 'stop' as const, raw: undefined },
+        usage: {
+          inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 0, text: 0, reasoning: undefined },
+        },
+        warnings: [],
+      }),
+    });
+    const bad = 'Hi Tom, hope the Arsenal season tickets are going well. ';
+    const pitch = scriptedPitchModel([bad]);
+    const web = deps(
+      {},
+      { planModel: { id: 'plan', model: plan }, pitchModel: { id: 'm', model: pitch } },
+    );
+    const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+    await drain(runner(web), 5);
+
+    const saw = JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt))
+      .replace(/\\n/g, '\n')
+      .replace(/\\"/g, '"');
+    const planned = JSON.parse(/<plan>\n([\s\S]*?)\n<\/plan>/.exec(saw)![1]!) as typeof PLAN;
+    const { never_mention, ...rest } = planned;
+    expect(never_mention).toEqual(['Arsenal season tickets']);
+    expect(JSON.stringify(rest)).not.toMatch(/arsenal/i);
+    expect(planned.usable_context).toEqual(['Seven depots']);
+
+    // The pitch named the private detail: rejected, with a fixed reason and no note words.
+    const s = await session(sessionId);
+    expect(s.enrichment_status).toBe('failed');
+    const { rows } = await db.query<{ meta: unknown }>(
+      `select meta from public.session_events where session_id = $1 and type = 'quality_gate_rejected'`,
+      [sessionId],
+    );
+    expect(JSON.stringify(rows[0]!.meta)).toContain('names a private detail from the note');
+    expect(JSON.stringify(rows[0]!.meta)).not.toMatch(/arsenal/i);
+    expect(s.enrichment_last_error ?? '').not.toMatch(/arsenal/i);
+    // The strict retry prompt names the check, never the words.
+    expect(pitch.doGenerateCalls).toHaveLength(2);
+    expect(JSON.stringify(pitch.doGenerateCalls[1]!.prompt)).toContain('names a private detail');
   });
 
   it('skips the plan when no model slot is free, without delaying the pitch', async () => {

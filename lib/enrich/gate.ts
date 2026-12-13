@@ -365,6 +365,27 @@ export function echoesVerbatim(
   return false;
 }
 
+/**
+ * True when `text` names a never_mention item: the whole phrase, or two or more of its
+ * distinctive words. A single-word item counts only when `contextStems` (the legitimate brief)
+ * does not use that word too (e.g. the company is called "Arsenal Plant"); omit it to be strict.
+ */
+export function mentionsPrivateItem(
+  text: string,
+  item: string,
+  contextStems?: Set<string>,
+): boolean {
+  const phrase = normWords(item).join(' ');
+  if (!phrase) return false;
+  const itemStems = [...stems(item)];
+  const textStems = stems(text);
+  const hit = itemStems.filter((s) => textStems.has(s));
+  const whole = phrase.includes(' ') && ` ${normWords(text).join(' ')} `.includes(` ${phrase} `);
+  const single =
+    itemStems.length === 1 && hit.length === 1 && !(contextStems?.has(hit[0]!) ?? false);
+  return whole || hit.length >= 2 || single;
+}
+
 // ----------------------------------------------------------------- the gate
 
 /** A run of this many words copied from the private note is an echo, however it is framed. */
@@ -451,23 +472,15 @@ export function qualityGate(
   //    "morning" are no evidence of an echo): (a) a detail the plan marked never_mention shows
   //    up, by its distinctive words; (b) a run of 5+ words is copied from the note.
   if (brief.privateNote && echoesVerbatim(trimmed, brief.privateNote, { run: NOTE_RUN })) {
-    fail('echoes_note', 'copies a run of words from the private note');
+    fail('echoes_note', 'copies the note');
   }
   //     Each item is matched as a whole, wherever else its words appear in the brief: the whole
   //     phrase, or two or more of its distinctive words. A single-word item is exempt only when
   //     the legitimate context uses that word too (e.g. the company is called "Arsenal Plant").
-  const bodyWords = ` ${normWords(trimmed).join(' ')} `;
   for (const item of plan?.never_mention ?? []) {
-    const phrase = normWords(item).join(' ');
-    const itemStems = [...stems(item)];
-    const hit = itemStems.filter((s) => bodyStems.has(s));
-    const whole = phrase.includes(' ') && bodyWords.includes(` ${phrase} `);
-    const single = itemStems.length === 1 && hit.length === 1 && !contextStems.has(hit[0]!);
-    if (whole || hit.length >= 2 || single) {
-      fail(
-        'echoes_note',
-        `mentions something the plan said to keep private (${hit.join(', ') || phrase})`,
-      );
+    if (mentionsPrivateItem(trimmed, item, contextStems)) {
+      // Fixed text only: the matched words must never reach a retry prompt, a log or the database.
+      fail('echoes_note', 'names a private detail from the note');
     }
   }
 
