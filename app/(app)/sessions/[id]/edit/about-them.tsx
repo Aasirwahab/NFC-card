@@ -1,0 +1,45 @@
+import { loadLeadFacts } from '@/lib/enrich/person/store';
+import { RemoveAboutThem } from './remove-about-them';
+
+/**
+ * T-068: a few public professional facts about this lead, from their LinkedIn profile.
+ * Rep page only; the prospect page never shows it. Renders nothing when there is nothing
+ * matched. The caller has already proved the session belongs to the signed-in rep.
+ */
+export async function AboutThem({ sessionId }: { sessionId: string }) {
+  const found = await loadLeadFacts(sessionId);
+  if (!found) return null;
+  const { facts: f } = found;
+  const role = (r: { title: string | null; company: string | null }) =>
+    r.title && r.company ? `${r.title} at ${r.company}` : (r.title ?? r.company);
+  const now = role({ title: f.title, company: f.company });
+  const earlier = f.roles.map(role).filter((r): r is string => Boolean(r) && r !== now);
+  const rows = [
+    ['Now', now],
+    ['Headline', f.headline],
+    ['Before', earlier.join('; ') || null],
+    ['Based in', f.country],
+  ].filter((r): r is [string, string] => Boolean(r[1]));
+  if (rows.length === 0) return null;
+
+  return (
+    <section aria-label="About them" className="border-line bg-surface my-4 rounded-xl border p-4">
+      <h2 className="text-ink font-semibold">About them</h2>
+      <dl className="mt-2 space-y-1 text-sm wrap-anywhere">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-ink-2 inline font-medium">{label}: </dt>
+            <dd className="text-ink inline">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-ink-3 text-[13px]">
+          From LinkedIn
+          {found.fetchedAt ? ` · ${new Date(found.fetchedAt).toLocaleDateString('en-GB')}` : ''}
+        </p>
+        <RemoveAboutThem sessionId={sessionId} />
+      </div>
+    </section>
+  );
+}

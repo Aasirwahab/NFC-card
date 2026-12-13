@@ -401,6 +401,10 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string; p_guidance?: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
+      enqueue_profile_fetch: {
+        Args: { p_session_id: string; p_user_id: string; p_url: string };
+        Returns: boolean;
+      };
       colour_for_sequence: {
         Args: { p_sequence: number };
         Returns: string;

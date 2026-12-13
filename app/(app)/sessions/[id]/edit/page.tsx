@@ -39,6 +39,7 @@ import { cardServesPage, pageAvailability } from '@/lib/domain/render-state';
 import { leadProgress } from '@/lib/rep/lead-progress';
 import { resolveTab } from '@/lib/domain/lead-tabs';
 import { LeadSummary } from './lead-summary';
+import { AboutThem } from './about-them';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -256,6 +257,7 @@ export default async function EditSessionPage({
         >
           {/* Keeps polling for changes at any count; the dock handles one ask, the list shows several. */}
           <ProspectRequestInbox initial={requests} sessionId={id} showAbove={1} />
+          <AboutThem sessionId={id} />
           {requestStatus?.status === 'done' || requestStatus?.status === 'withdrawn' ? (
             <p className="text-ink-2 my-3 text-sm">
               {requestStatus.kind === 'call' ? 'Call request' : 'Details request'}{' '}

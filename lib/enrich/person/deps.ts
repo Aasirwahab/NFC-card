@@ -1,0 +1,129 @@
+import 'server-only';
+import { serviceClient } from '@/lib/db/service';
+import { env } from '@/lib/env';
+import { personEnrichOn } from './flag';
+import { spendDailyBudget } from '@/lib/security/budget';
+import { createApifyProvider } from './apify';
+import { CACHE_DAYS, type ProfileFetchDeps } from './profile';
+import { canonicalProfileUrl } from './store';
+import { factsSchema } from './types';
+
+export function productionProfileFetchDeps(): ProfileFetchDeps {
+  const db = serviceClient();
+  const check = (what: string, error: { code?: string } | null) => {
+    if (error) throw new Error(`profile fetch ${what} failed: ${error.code}`);
+  };
+  return {
+    provider:
+      personEnrichOn() && env.APIFY_TOKEN
+        ? createApifyProvider({ token: env.APIFY_TOKEN, actor: env.APIFY_PROFILE_ACTOR })
+        : null,
+    async load(sessionId) {
+      const [{ data: row, error }, { data: session, error: sError }] = await Promise.all([
+        db
+          .from('lead_profile')
+          .select('status, url, user_id')
+          .eq('session_id', sessionId)
+          .maybeSingle(),
+        db
+          .from('sessions')
+          .select('status, prospect_name, linkedin_url, erasure_requested_at')
+          .eq('id', sessionId)
+          .maybeSingle(),
+      ]);
+      check('load', error ?? sError);
+      if (!row || !session) return null;
+      return {
+        status: row.status,
+        url: row.url,
+        userId: row.user_id,
+        leadName: session.prospect_name,
+        currentUrl: canonicalProfileUrl(session.linkedin_url),
+        sessionActive: session.status === 'active' && !session.erasure_requested_at,
+      };
+    },
+    async cached(url) {
+      const since = new Date(Date.now() - CACHE_DAYS * 86_400_000).toISOString();
+      const { data, error } = await db
+        .from('lead_profile')
+        .select('profile_name, facts, fetched_at')
+        .eq('url', url)
+        .eq('status', 'done')
+        .gte('fetched_at', since)
+        .order('fetched_at', { ascending: false })
+        .limit(1);
+      check('cache', error);
+      const parsed = factsSchema.safeParse(data?.[0]?.facts);
+      const row = data?.[0];
+      return row && row.fetched_at && parsed.success
+        ? { profile: { name: row.profile_name, ...parsed.data }, fetchedAt: row.fetched_at }
+        : null;
+    },
+    async spendBudget(userId) {
+      return (await spendDailyBudget(userId, 'profileLookup')) === null;
+    },
+    async finish(sessionId, url, result) {
+      const { error } = await db
+        .from('lead_profile')
+        .update({
+          status: result.status,
+          profile_name: result.profileName ?? null,
+          facts: result.facts ?? {},
+          evidence: result.evidence,
+          cost_usd: result.costUsd ?? 0,
+          fetched_at:
+            result.status === 'done' ? (result.fetchedAt ?? new Date().toISOString()) : null,
+        })
+        .eq('session_id', sessionId)
+        .eq('url', url)
+        .eq('status', 'queued');
+      check('finish', error);
+    },
+    log(event, details) {
+      console.log(JSON.stringify({ event, ...details }));
+    },
+  };
+}
+
+/**
+ * Called after a lead is saved. Never throws and never blocks the save: any failure is
+ * logged and the lead is simply not looked up. Returns true when a job was queued.
+ */
+export async function enqueueProfileFetch(
+  userId: string,
+  sessionId: string,
+  linkedinUrl: string | null | undefined,
+): Promise<boolean> {
+  try {
+    const url = canonicalProfileUrl(linkedinUrl);
+    if (!personEnrichOn() || !url) return false;
+    const { data, error } = await serviceClient().rpc('enqueue_profile_fetch', {
+      p_session_id: sessionId,
+      p_user_id: userId,
+      p_url: url,
+    });
+    if (error) throw new Error(error.code ?? error.message);
+    return data === true;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: 'profile_fetch_enqueue_failed',
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+    return false;
+  }
+}
+
+/** "Not them? Remove": drops the facts and keeps the link from being looked up again. Owner only. */
+export async function removeLeadProfile(userId: string, sessionId: string): Promise<boolean> {
+  const { data, error } = await serviceClient()
+    .from('lead_profile')
+    .update({ status: 'removed', facts: {}, profile_name: null, evidence: 'removed by rep' })
+    .eq('session_id', sessionId)
+    .eq('user_id', userId)
+    .select('id');
+  if (error) throw new Error(`profile remove failed: ${error.code}`);
+  return (data?.length ?? 0) > 0;
+}

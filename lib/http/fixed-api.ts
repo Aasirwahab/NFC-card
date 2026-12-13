@@ -10,6 +10,7 @@ const ALLOWED_HOSTS = new Set([
   'api.search.brave.com',
   'google.serper.dev',
   'serpapi.com',
+  'api.apify.com',
 ]);
 
 export class FixedApiError extends Error {
