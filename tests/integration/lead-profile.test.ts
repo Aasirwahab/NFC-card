@@ -1,5 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { canonicalProfileUrl } from '@/lib/enrich/person/store';
 import { createTestDb, seedFixture, type TestDb } from './harness';
+
+vi.mock('@/lib/db/service', () => ({ serviceClient: vi.fn() }));
+vi.mock('@/lib/enrich/person/flag', () => ({ personEnrichOn: () => true }));
 
 /** T-068: the lead_profile table and enqueue_profile_fetch, run against the real SQL. */
 
@@ -130,6 +134,30 @@ describe('enqueue_profile_fetch', () => {
     expect(await enqueue(l, URL_A)).toBe(false);
   });
 
+  it('keeps a removed URL suppressed after the lead switches links', async () => {
+    const l = await lead();
+    const other = await seedFixture(db, { cards: 1 });
+    const remove = async (userId: string) =>
+      (
+        await db.query<{ removed: boolean }>(
+          'select public.remove_lead_profile($1, $2) as removed',
+          [l.sessionId, userId],
+        )
+      ).rows[0]!.removed;
+    await enqueue(l, URL_A);
+    expect(await remove(other.userId)).toBe(false);
+    expect(await remove(l.userId)).toBe(true);
+    await db.query("update public.jobs set status = 'succeeded' where session_id = $1", [
+      l.sessionId,
+    ]);
+    expect(await enqueue(l, URL_B)).toBe(true);
+    await db.query("update public.jobs set status = 'succeeded' where session_id = $1", [
+      l.sessionId,
+    ]);
+    expect(await enqueue(l, URL_A)).toBe(false);
+    expect(await jobs(l.sessionId)).toBe(2);
+  });
+
   it('is only callable by the service role', async () => {
     const l = await lead();
     await setLink(l.sessionId, URL_A); // as the owner role, BEFORE switching roles
@@ -146,6 +174,9 @@ describe('enqueue_profile_fetch', () => {
         await expect(call()).rejects.toThrow(
           /permission denied for function enqueue_profile_fetch/,
         );
+        await expect(
+          db.query('select public.remove_lead_profile($1, $2)', [l.sessionId, l.userId]),
+        ).rejects.toThrow(/permission denied for function remove_lead_profile/);
       } finally {
         await db.exec('reset role');
       }
@@ -165,6 +196,7 @@ describe('enqueue_profile_fetch', () => {
       'https://www.linkedin.com/in/other?next=/in/sam-example',
       'https://www.linkedin.com/in/other#/in/sam-example',
       'https://www.linkedin.com/in/other/in/sam-example',
+      'https://www.linkedin.com/in/sam-example/other',
       'https://evil.example/in/sam-example',
       'https://notlinkedin.com/in/sam-example',
       'https://www.linkedin.com/in/sam-example%20x',
@@ -174,14 +206,18 @@ describe('enqueue_profile_fetch', () => {
       expect(await enqueue(l, URL_A, false), stale).toBe(false);
       expect(await jobs(l.sessionId)).toBe(0);
     }
+    expect(canonicalProfileUrl('https://www.linkedin.com/in/sam-example/other')).toBeNull();
     // The app's own canonical forms still match.
     for (const ok of [
-      'http://linkedin.com/in/SAM-example/',
+      URL_A,
+      ' https://linkedin.com/IN/SAM-example/ ',
+      'https://www.linkedin.com/in/sam-example?trk=x',
       'https://www.linkedin.com/in/sam-example#about',
       'https://uk.linkedin.com/in/sam-example?trk=x',
     ]) {
       const l = await lead();
       await setLink(l.sessionId, ok);
+      expect(canonicalProfileUrl(ok)).toBe(URL_A);
       expect(await enqueue(l, URL_A, false), ok).toBe(true);
     }
   });

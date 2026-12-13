@@ -87,7 +87,7 @@ export function productionProfileFetchDeps(): ProfileFetchDeps {
       check('finish', error);
       // Facts found after the first pitch: rewrite it with them (the plan step reads them).
       const owner = data?.[0]?.user_id;
-      if (result.status === 'done' && owner) await requeuePitchForProfile(sessionId, owner);
+      if (result.match === 'exact' && owner) await requeuePitchForProfile(sessionId, owner);
     },
     log(event, details) {
       console.log(JSON.stringify({ event, ...details }));
@@ -128,14 +128,12 @@ export async function enqueueProfileFetch(
 
 /** "Not them? Remove": drops the facts and keeps the link from being looked up again. Owner only. */
 export async function removeLeadProfile(userId: string, sessionId: string): Promise<boolean> {
-  const { data, error } = await serviceClient()
-    .from('lead_profile')
-    .update({ status: 'removed', facts: {}, profile_name: null, evidence: 'removed by rep' })
-    .eq('session_id', sessionId)
-    .eq('user_id', userId)
-    .select('id');
+  const { data, error } = await serviceClient().rpc('remove_lead_profile', {
+    p_session_id: sessionId,
+    p_user_id: userId,
+  });
   if (error) throw new Error(`profile remove failed: ${error.code}`);
-  return (data?.length ?? 0) > 0;
+  return data === true;
 }
 
 /**

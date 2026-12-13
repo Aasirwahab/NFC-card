@@ -1,6 +1,6 @@
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { MockLanguageModelV4 } from 'ai/test';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockPitchModel, mockResearchModel } from '@/lib/ai/mock';
 import { qualityGate } from '@/lib/enrich/gate';
 import {
@@ -802,6 +802,36 @@ describe('the plan step (pitch-v9)', () => {
       if ((await facts().catch(() => null)) === null) expect(saw).not.toContain('Northgate');
       else expect(saw).toContain('Operations Director at Northgate Freight');
     }
+  });
+
+  it('writes the pitch when a profile read is still pending after three seconds', async () => {
+    const plan = planModel('plan');
+    const { promise: started, resolve: start } = Promise.withResolvers<void>();
+    const web = deps(
+      {},
+      {
+        planModel: { id: 'plan', model: plan },
+        personFactsTimeoutMs: 3_000,
+        personFacts() {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          start();
+          return new Promise<string[]>(() => {});
+        },
+      },
+    );
+    const { sessionId } = await prospect({});
+    const job = drain(runner(web), 5);
+    await started;
+    try {
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(plan.doGenerateCalls).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(plan.doGenerateCalls).toHaveLength(1));
+    await job;
+    expect((await session(sessionId)).enrichment_status).toBe('completed');
   });
 
   it('is off when no plan model is wired (PLAN_PITCH_ENABLED unset): pitch-v8, no plan, no extra call', async () => {

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   owner: [] as unknown[],
 }));
 vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => false }));
+vi.mock('@/lib/enrich/person/flag', () => ({ personEnrichOn: () => false }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({

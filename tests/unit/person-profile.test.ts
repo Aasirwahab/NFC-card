@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/security/rate-limit', () => ({ checkDailyBudget: vi.fn() }));
 vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
+vi.mock('@/app/(app)/sessions/[id]/edit/remove-about-them', () => ({
+  RemoveAboutThem: () => null,
+}));
 
 import { createApifyProvider, parseApifyItem, PROFILE_MODE } from '@/lib/enrich/person/apify';
 import { createMockProvider } from '@/lib/enrich/person/mock';
-import { isSafeProfileUrl, profileNameMatches } from '@/lib/enrich/person/match';
+import { isSafeProfileUrl, profileNameMatch } from '@/lib/enrich/person/match';
 import {
   createProfileFetchHandler,
   type FinishResult,
@@ -155,18 +159,18 @@ describe('createApifyProvider (fetch mocked)', () => {
   });
 });
 
-describe('profileNameMatches', () => {
+describe('profileNameMatch', () => {
   it.each([
-    ['Sam Example', 'Sam Example', true],
-    ['Robert Smith', 'Rob Smith', true],
-    ['José García', 'Jose Garcia', true],
-    ['Sam Example', 'Samuel Other', false],
-    ['Sam Example', 'Alex Example', false],
-    ['Sam', 'Sam Example', false],
-    [null, 'Sam Example', false],
-    ['Sam Example', null, false],
+    ['Sam Example', 'Sam Example', 'exact'],
+    ['Robert Smith', 'Rob Smith', 'close'],
+    ['José García', 'Jose Garcia', 'exact'],
+    ['Sam Example', 'Samuel Other', 'different'],
+    ['Sam Example', 'Alex Example', 'different'],
+    ['Sam', 'Sam Example', 'different'],
+    [null, 'Sam Example', 'different'],
+    ['Sam Example', null, 'different'],
   ])('%s vs %s -> %s', (lead, profile, expected) => {
-    expect(profileNameMatches(lead, profile)).toBe(expected);
+    expect(profileNameMatch(lead, profile)).toBe(expected);
   });
 });
 
@@ -574,5 +578,58 @@ describe('the master switch', () => {
     expect(rpc).not.toHaveBeenCalled();
     vi.doUnmock('@/lib/env');
     vi.doUnmock('@/lib/db/service');
+  });
+});
+
+describe('identity confidence for About them and the pitch', () => {
+  it.each([
+    ['Sam Example', true, false],
+    ['Example Sam', false, true],
+    ['Sam Example García', false, true],
+    ['Alex Other', false, false],
+  ])('uses exact matches and labels close matches (%s)', async (name, used, uncertain) => {
+    const worker = setup({ provider: createMockProvider({ ...SAM, name }) });
+    await worker.run();
+    const stored = worker.finished[0]!;
+    vi.resetModules();
+    vi.doMock('@/lib/env', () => ({ env: { PERSON_ENRICH_ENABLED: true, APIFY_TOKEN: 'x' } }));
+    vi.doMock('@/lib/db/service', () => ({
+      serviceClient: () => ({
+        from: (table: string) => {
+          const query = {
+            select: () => query,
+            eq: () => query,
+            maybeSingle: async () => ({
+              error: null,
+              data:
+                table === 'lead_profile'
+                  ? { ...stored, url: URL_A, profile_name: stored.profileName }
+                  : { status: 'active', linkedin_url: URL_A, prospect_name: 'Sam Example' },
+            }),
+          };
+          return query;
+        },
+      }),
+    }));
+    try {
+      const { personFactsFor } = await import('@/lib/enrich/person/store');
+      const { AboutThem } = await import('@/app/(app)/sessions/[id]/edit/about-them');
+      const panel = await AboutThem({ sessionId: 's' });
+      if (used || uncertain) {
+        expect(stored.status).toBe('done');
+        const html = renderToStaticMarkup(panel);
+        expect(html).toContain('Head of Operations at Acme Plant');
+        expect(html.includes('Not sure this is them')).toBe(uncertain);
+      } else {
+        expect(stored.status).toBe('not_matched');
+        expect(panel).toBeNull();
+      }
+      const facts = await personFactsFor('s');
+      if (used) expect(facts).toContain('Current role: Head of Operations at Acme Plant');
+      else expect(facts).toEqual([]);
+    } finally {
+      vi.doUnmock('@/lib/env');
+      vi.doUnmock('@/lib/db/service');
+    }
   });
 });

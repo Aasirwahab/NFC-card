@@ -674,6 +674,7 @@ export type Database = {
           session_id: string;
           user_id: string;
           url: string;
+          removed_urls: string[];
           status: string;
           profile_name: string | null;
           facts: Json;
@@ -688,6 +689,7 @@ export type Database = {
           session_id: string;
           user_id: string;
           url: string;
+          removed_urls?: string[];
           status?: string;
           profile_name?: string | null;
           facts?: Json;
@@ -702,6 +704,7 @@ export type Database = {
           session_id?: string;
           user_id?: string;
           url?: string;
+          removed_urls?: string[];
           status?: string;
           profile_name?: string | null;
           facts?: Json;
@@ -1741,6 +1744,10 @@ export type Database = {
       };
       enqueue_profile_fetch: {
         Args: { p_session_id: string; p_user_id: string; p_url: string };
+        Returns: boolean;
+      };
+      remove_lead_profile: {
+        Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
       colour_for_sequence: {
