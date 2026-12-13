@@ -52,8 +52,12 @@ const GOOD = [
   '— Zaid',
 ].join('\n');
 
-function checks(body: string, b: Brief = brief()): GateCheck[] {
-  return qualityGate(body, b).failures.map((f) => f.check);
+function checks(
+  body: string,
+  b: Brief = brief(),
+  plan: { never_mention: string[] } | null = null,
+): GateCheck[] {
+  return qualityGate(body, b, plan).failures.map((f) => f.check);
 }
 
 describe('the baseline', () => {
@@ -112,19 +116,42 @@ describe('1. references the stated problem', () => {
 });
 
 describe('2. never echoes the private note', () => {
-  it.each([
-    ['How are the kids? ', 'kids'],
-    ['Hope Arsenal are treating you well. ', 'arsenal'],
-    ['I know you hate spreadsheets. ', 'spreadsheet'],
-  ])('fails: %s', (leak) => {
-    expect(checks(leak + GOOD)).toContain('echoes_note');
+  const noted = brief({
+    privateNote: 'Works mornings only, mention the Arsenal season tickets, hates spreadsheets',
+  });
+  const plan = { never_mention: ['Arsenal season tickets', 'two young kids'] };
+
+  it('passes a pitch that shares only common words with the note', () => {
+    // "work", "morning", "mention" are ordinary words, not an echo.
+    const common = GOOD.replace(
+      'It was good to meet you',
+      'It was good to meet you. Mornings are when most of this work happens, so I will keep it brief',
+    );
+    expect(checks(common, noted)).not.toContain('echoes_note');
+    expect(checks(common, noted, plan)).not.toContain('echoes_note');
   });
 
-  it('allows a word the note shares with the legitimate context', () => {
-    // The note mentions spreadsheets; if the services did too, using the word
-    // about the services would not be an echo.
+  it('fails a pitch that names a never_mention detail', () => {
+    expect(checks(`Hope the Arsenal run continues. ${GOOD}`, noted, plan)).toContain('echoes_note');
+    expect(checks(`How are the kids? ${GOOD}`, noted, plan)).toContain('echoes_note');
+  });
+
+  it('fails a pitch that copies a 6-word run of the note', () => {
+    const copied = `Just to mention the Arsenal season tickets hates. ${GOOD}`;
+    const b = brief({ privateNote: 'mention the Arsenal season tickets, hates spreadsheets' });
+    expect(checks(copied, b)).toContain('echoes_note');
+    expect(checks(`Mention the Arsenal season tickets. ${GOOD}`, b)).toContain('echoes_note'); // 5 words
+  });
+
+  it('passes a 4-word overlap with no plan', () => {
+    expect(checks(`Mention the Arsenal season. ${GOOD}`, noted)).not.toContain('echoes_note');
+  });
+
+  it('allows a never_mention word the legitimate context also uses', () => {
     const b = brief({ business: { ...brief().business, knowledge: 'We replace spreadsheets.' } });
-    expect(checks(`We replace spreadsheets. ${GOOD}`, b)).not.toContain('echoes_note');
+    expect(
+      checks(`We replace spreadsheets. ${GOOD}`, b, { never_mention: ['hates spreadsheets'] }),
+    ).not.toContain('echoes_note');
   });
 });
 
@@ -546,6 +573,6 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v8');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v9');
   });
 });

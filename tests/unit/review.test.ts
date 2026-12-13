@@ -14,7 +14,7 @@ const brief: Brief = {
   customProblem: null,
   niche: 'plant hire',
   guidance: null,
-  privateNote: 'Arsenal fan, two kids',
+  privateNote: 'Arsenal fan with two kids and a season ticket',
   rep: { firstName: 'Zaid', fullName: 'Zaid Hameer', title: 'Founder', language: 'en-GB' },
   voice: { tone: 'warm' as const, hook: null, avoid: [] as string[] },
   business: {
@@ -36,9 +36,9 @@ describe('reviewRepPitch', () => {
     expect(review.warnings.map((w) => w.check)).toContain('length');
   });
 
-  it('blocks an edit that repeats the private note', () => {
+  it('blocks an edit that copies a run of the private note', () => {
     const review = reviewRepPitch(
-      'Great chatting about idle machine tracking, and about Arsenal. Book a time below.',
+      'Great chatting about idle machine tracking, and about Arsenal fan with two kids. Book a time below.',
       brief,
     );
     expect(review.blocked.map((f) => f.check)).toEqual(['echoes_note']);

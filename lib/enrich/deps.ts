@@ -53,6 +53,7 @@ export function productionEnrichDeps(): EnrichDeps {
     semaphore: createModelSemaphore(),
     researchModel: modelFor('research'),
     pitchModel: modelFor('pitch'),
+    planModel: modelFor('chat'),
     log: (event, details) => console.log(JSON.stringify({ event, ...details })),
   };
 }

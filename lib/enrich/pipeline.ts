@@ -16,7 +16,14 @@ import {
 } from './domain';
 import { qualityGate, type GateFailure } from './gate';
 import { htmlToText } from './html';
-import { PITCH_PROMPT_VERSION, pitchPrompt, researchPrompt } from './prompts';
+import { planSchema, type Plan } from './plan';
+import {
+  PITCH_PROMPT_VERSION,
+  PITCH_PROMPT_VERSION_NO_PLAN,
+  pitchPrompt,
+  planPrompt,
+  researchPrompt,
+} from './prompts';
 import { EMPTY_RESEARCH, researchOutputSchema, verifyFacts, type Research } from './research';
 import { hasConversation } from '@/lib/domain/pitch';
 import { snapshotSchema, type Snapshot } from './snapshot';
@@ -29,6 +36,7 @@ import { snapshotSchema, type Snapshot } from './snapshot';
  *   2 site     homepage + about page, via safeFetch         cached by domain, 7 days
  *   3 research structured, verified facts                   cached by domain + model, 7 days
  *   4 brief    pure
+ *   4b plan    the conversation read into a plan; optional, never blocks
  *   5 pitch    the best model, under the concurrency limit  never cached
  *   6 gate     pure; one stricter retry of step 5, then the template
  *   7 commit   one transaction, refused if the rep edited mid-run
@@ -80,6 +88,8 @@ export type EnrichDeps = {
   semaphore: Semaphore;
   researchModel: ModelHandle;
   pitchModel: ModelHandle;
+  /** Reads the conversation into a plan before the pitch. Absent: no plan step, pitch-v8 as before. */
+  planModel?: ModelHandle;
   log(event: string, details: Record<string, unknown>): void;
   /** Injected so tests do not wait in real time. */
   sleep?(ms: number): Promise<void>;
@@ -99,9 +109,12 @@ export const STEP_MS = {
   site: 30_000,
   research: 60_000,
   pitch: 60_000,
+  plan: 35_000,
 } as const;
 
 const MODEL_TIMEOUT_MS = 50_000;
+/** The plan is optional, so it gets less time than the pitch and never holds it up. */
+const PLAN_TIMEOUT_MS = 25_000;
 
 /** How long a model call waits for a free concurrency slot before deferring. */
 const SEMAPHORE_PATIENCE_MS = 10_000;
@@ -269,13 +282,46 @@ async function research(
 
 // ------------------------------------------------------------- step 5
 
+/**
+ * The plan (pitch-v9). Never blocks: any failure, timeout or busy model slot is null, and the
+ * pitch is written exactly as before (pitch-v8). Checkpointed, so a retry does not re-plan.
+ */
+async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promise<Plan | null> {
+  const model = deps.planModel;
+  if (!model) return null;
+  const { instructions, prompt } = planPrompt(brief);
+  let release: (() => Promise<void>) | null = null;
+  try {
+    // Never waits for a slot: a busy model means no plan, not a delayed pitch.
+    release = await deps.semaphore.tryAcquire();
+    if (!release) return null;
+    const { output } = await generateText({
+      model: model.model,
+      instructions,
+      prompt,
+      output: Output.object({ schema: planSchema }),
+      abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
+    });
+    return output;
+  } catch (error) {
+    deps.log('plan_failed', {
+      jobId: ctx.job.id,
+      error: error instanceof Error ? error.message : 'unknown',
+    });
+    return null;
+  } finally {
+    await release?.().catch(() => {});
+  }
+}
+
 async function writePitch(
   brief: Brief,
   failures: GateFailure[],
+  plan: Plan | null,
   deps: EnrichDeps,
   ctx: JobContext,
 ): Promise<string> {
-  const { instructions, prompt } = pitchPrompt(brief, failures);
+  const { instructions, prompt } = pitchPrompt(brief, failures, plan);
   const { text } = await withModelSlot(deps, ctx, () =>
     generateText({
       model: deps.pitchModel.model,
@@ -337,9 +383,18 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
 
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.
-    const pitchKey = `pitch@${PITCH_PROMPT_VERSION}`;
-    let pitch = await step(pitchKey, STEP_MS.pitch, () => writePitch(brief, [], deps, ctx));
-    let verdict = qualityGate(pitch, brief);
+    const plan = (await step(
+      'plan',
+      STEP_MS.plan,
+      async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
+    )) as unknown as Plan | null;
+    const promptVersion = plan ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN;
+    // Stored with the research so the rep can read it; the prospect's page never does.
+    const stored: Research & { plan?: Plan } = plan ? { ...found, plan } : found;
+
+    const pitchKey = `pitch@${promptVersion}`;
+    let pitch = await step(pitchKey, STEP_MS.pitch, () => writePitch(brief, [], plan, deps, ctx));
+    let verdict = qualityGate(pitch, brief, plan);
     const firstFailures = verdict.failures;
 
     if (!verdict.pass) {
@@ -348,24 +403,24 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
         sessionId,
         failures: verdict.failures.map((f) => f.check),
       });
-      pitch = await step(`pitch_strict@${PITCH_PROMPT_VERSION}`, STEP_MS.pitch, () =>
-        writePitch(brief, verdict.failures, deps, ctx),
+      pitch = await step(`pitch_strict@${promptVersion}`, STEP_MS.pitch, () =>
+        writePitch(brief, verdict.failures, plan, deps, ctx),
       );
-      verdict = qualityGate(pitch, brief);
+      verdict = qualityGate(pitch, brief, plan);
     }
 
     const outcome = verdict.pass
       ? await deps.commit({
           sessionId,
-          research: found,
+          research: stored,
           pitch,
           model: deps.pitchModel.id,
-          prompt: PITCH_PROMPT_VERSION,
+          prompt: promptVersion,
           revision: brief.revision,
         })
       : await deps.reject({
           sessionId,
-          research: found,
+          research: stored,
           reason: verdict.failures.map((f) => f.detail).join('; '),
           revision: brief.revision,
         });

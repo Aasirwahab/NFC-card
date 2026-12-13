@@ -8,7 +8,8 @@ import {
 } from '@/lib/enrich/domain';
 import { htmlToText } from '@/lib/enrich/html';
 import { qualityGate } from '@/lib/enrich/gate';
-import { pitchPrompt, researchPrompt } from '@/lib/enrich/prompts';
+import { planPrompt, pitchPrompt, researchPrompt } from '@/lib/enrich/prompts';
+import { readPlan } from '@/lib/enrich/plan';
 import { verifyFacts } from '@/lib/enrich/research';
 import type { Brief } from '@/lib/enrich/brief';
 
@@ -280,5 +281,65 @@ describe('the rep style request', () => {
 
   it('is absent from the prompt when there is none', () => {
     expect(pitchPrompt(base).prompt).not.toContain('salesperson_style_request');
+  });
+});
+
+describe('the plan prompts (pitch-v9)', () => {
+  const brief = {
+    revision: 1,
+    prospect: { firstName: 'Tom', company: null },
+    problems: ['Idle machine tracking'],
+    primaryProblem: 'Idle machine tracking',
+    customProblem: null,
+    niche: null,
+    guidance: null,
+    privateNote: 'Arsenal fan, wants to keep the old depot system',
+    rep: { firstName: 'Zaid', fullName: 'Zaid', title: null, language: 'en-GB' as const },
+    voice: { tone: 'warm' as const, hook: null, avoid: [] as string[] },
+    business: { name: 'TMA', tagline: null, services: [], pricing: null, knowledge: '' },
+    facts: [],
+    personFacts: ['Operations director since 2021'],
+    eventName: null,
+    cta: 'Book 15 minutes on idle machine tracking',
+  };
+  const plan = {
+    their_real_problem: 'Idle machines go unnoticed.',
+    why_now: null,
+    constraints: ['Keeps the old depot system'],
+    best_service: 'Plant hire automation',
+    angle: 'Practical',
+    usable_context: ['Existing depot system stays'],
+    never_mention: ['Arsenal'],
+    intent: 'medium' as const,
+    next_step: 'A short call',
+  };
+
+  it('shows the note and person facts to the plan step only', () => {
+    const { prompt } = planPrompt(brief);
+    expect(prompt).toContain('Arsenal fan');
+    expect(prompt).toContain('Operations director since 2021');
+    expect(pitchPrompt(brief, [], plan).prompt).not.toContain('Arsenal fan');
+    expect(pitchPrompt(brief).prompt).not.toContain('Operations director');
+  });
+
+  it('adds the plan and the AI-service wording only when there is a plan', () => {
+    const withPlan = pitchPrompt(brief, [], plan);
+    expect(withPlan.prompt).toContain('<plan>');
+    expect(withPlan.instructions).toMatch(/describing an AI service the business sells is fine/);
+    expect(withPlan.instructions).not.toMatch(/Never mention AI/);
+    expect(withPlan.instructions).toMatch(
+      /Never mention, name or hint at anything in never_mention/,
+    );
+
+    const without = pitchPrompt(brief);
+    expect(without.prompt).not.toContain('<plan>');
+    expect(without.instructions).toMatch(/Never mention AI/);
+  });
+
+  it('reads a stored plan back, and nothing from junk', () => {
+    expect(readPlan({ plan })?.best_service).toBe('Plant hire automation');
+    expect(readPlan({ plan: { angle: 'x' } })).toBeNull();
+    expect(readPlan(null)).toBeNull();
+    expect(readPlan({ facts: [] })).toBeNull();
   });
 });

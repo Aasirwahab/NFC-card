@@ -199,6 +199,7 @@ async function session(id: string) {
     enrichment_status: string;
     generated_pitch: string | null;
     generated_pitch_model: string | null;
+    generated_pitch_prompt: string | null;
     research: Research | null;
     enrichment_last_error: string | null;
     status: string;
@@ -487,14 +488,18 @@ describe('checkpointing (§14.1) — the Phase 4 done-when', () => {
 });
 
 describe('the quality gate in the loop (§14.2)', () => {
+  const NOTE = 'Arsenal fan with two kids and a season ticket';
   const BAD =
-    'Hope Arsenal are doing well and the kids are good! It costs £499 a month. ' +
+    'Hope the Arsenal fan with two kids and a season ticket is doing well! It costs £499 a month. ' +
     'Book 15 minutes below. — Zaid';
 
   it('retries once with a stricter prompt, and commits when the retry passes', async () => {
     const pitchModel = scriptedPitchModel([BAD, 'mock']);
     const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
-    const { sessionId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });
+    const { sessionId } = await prospect({
+      prospect_company: 'BuildRite Plant Hire',
+      memorable_info: NOTE,
+    });
 
     await drain(runner(web), 5);
 
@@ -555,7 +560,10 @@ describe('the quality gate in the loop (§14.2)', () => {
 
   it('falls back to the template after two rejections — and does not dead-letter', async () => {
     const web = deps({}, { pitchModel: { id: 'mock', model: scriptedPitchModel([BAD]) } });
-    const { sessionId, jobId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });
+    const { sessionId, jobId } = await prospect({
+      prospect_company: 'BuildRite Plant Hire',
+      memorable_info: NOTE,
+    });
 
     await drain(runner(web), 5);
 
@@ -715,5 +723,98 @@ describe('everything else a real event throws at it', () => {
     expect(web.fetched.length).toBe(fetchesAfterFirst);
     expect(web.researchModelMock.doGenerateCalls.length).toBe(researchAfterFirst);
     expect((await session(second.sessionId)).research!.facts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('the plan step (pitch-v9)', () => {
+  const PLAN = {
+    their_real_problem: 'Idle machines go unnoticed across seven depots.',
+    why_now: null,
+    constraints: [],
+    best_service: 'Plant hire automation',
+    angle: 'Plain and practical, for someone who runs depots.',
+    usable_context: [],
+    never_mention: ['supports Arsenal'],
+    intent: 'medium',
+    next_step: 'A short call',
+  };
+
+  function planModel(script: 'plan' | 'fail' | 'junk') {
+    return new MockLanguageModelV4({
+      modelId: 'scripted-plan',
+      doGenerate: async () => {
+        if (script === 'fail') throw new Error('plan provider down');
+        return {
+          content: [
+            { type: 'text' as const, text: script === 'junk' ? 'not json' : JSON.stringify(PLAN) },
+          ],
+          finishReason: { unified: 'stop' as const, raw: undefined },
+          usage: {
+            inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 0, text: 0, reasoning: undefined },
+          },
+          warnings: [],
+        };
+      },
+    });
+  }
+
+  it('gives the plan the private note, keeps it from the pitch, and stores the plan with the pitch', async () => {
+    const plan = planModel('plan');
+    const pitch = scriptedPitchModel(['mock']);
+    const web = deps(
+      {},
+      { planModel: { id: 'plan', model: plan }, pitchModel: { id: 'mock', model: pitch } },
+    );
+    const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+    await drain(runner(web), 5);
+
+    const saved = await session(sessionId);
+    expect(saved.enrichment_status).toBe('completed');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v9');
+    expect((saved.research as unknown as { plan: { angle: string } }).plan.angle).toMatch(/depots/);
+    expect(JSON.stringify(plan.doGenerateCalls[0]!.prompt)).toContain('Arsenal fan');
+    const pitchSaw = JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt));
+    expect(pitchSaw).not.toContain('Arsenal fan');
+    expect(pitchSaw).toContain('their_real_problem');
+  });
+
+  it.each(['fail', 'junk'] as const)(
+    'carries on exactly as before when the plan %s',
+    async (script) => {
+      const pitch = scriptedPitchModel(['mock']);
+      const web = deps(
+        {},
+        {
+          planModel: { id: 'plan', model: planModel(script) },
+          pitchModel: { id: 'mock', model: pitch },
+        },
+      );
+      const { sessionId } = await prospect({});
+      await drain(runner(web), 5);
+
+      const saved = await session(sessionId);
+      expect(saved.enrichment_status).toBe('completed');
+      expect(saved.generated_pitch_prompt).toBe('pitch-v8');
+      expect(saved.research).not.toHaveProperty('plan');
+      expect(JSON.stringify(pitch.doGenerateCalls[0]!.prompt)).not.toContain('<plan>');
+      expect(web.logs.map((l) => l.event)).toContain('plan_failed');
+    },
+  );
+
+  it('skips the plan when no model slot is free, without delaying the pitch', async () => {
+    const plan = planModel('plan');
+    const web = deps(
+      {},
+      {
+        planModel: { id: 'plan', model: plan },
+        semaphore: { tryAcquire: async () => null },
+      },
+    );
+    const { sessionId } = await prospect({});
+    const ctxOutcomes = await drain(runner(web), 5);
+    expect(plan.doGenerateCalls).toHaveLength(0);
+    expect(ctxOutcomes.length).toBeGreaterThan(0);
+    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v9');
   });
 });

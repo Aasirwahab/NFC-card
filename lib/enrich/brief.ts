@@ -21,10 +21,10 @@ export type Brief = {
   customProblem: string | null;
   niche: string | null;
   /**
-   * The rep's private note. It is NEVER put in a prompt (decision 2026-09-29,
-   * after an A/B test: with it, half the drafts echoed it and were rejected, and
-   * two of six fell back to the template; without it, none did). It stays here
-   * only so the quality gate can still refuse a note that happens to echo it.
+   * The rep's private note. It is NEVER put in the pitch prompt (decision 2026-09-29: half
+   * the drafts echoed it). Since pitch-v9 (2026-12-13) it goes to the plan step ONLY, which
+   * sorts it into usable_context and never_mention; the pitch sees that plan. The quality
+   * gate still refuses a pitch that copies a run of it.
    */
   privateNote: string | null;
   /** The rep's style request for this draft. Style only: it never adds a fact or a claim. */
@@ -53,6 +53,8 @@ export type Brief = {
   };
   /** Verified public facts about the prospect's company. */
   facts: string[];
+  /** Verified public facts about the person. Only the plan step reads them. Filled by a later lookup. */
+  personFacts?: string[];
   eventName: string | null;
   cta: string;
 };
@@ -142,6 +144,7 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
     // facts wait for the rep's "yes, that's their site" in the preview; until
     // then the pitch is written from the conversation alone.
     facts: research.domainSource === 'guess' ? [] : research.facts,
+    personFacts: [],
     eventName: publicEventName(snapshot.event?.name),
     cta: callToAction({
       problems: session.problems,

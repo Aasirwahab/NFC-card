@@ -39,6 +39,8 @@ import { cardServesPage, pageAvailability } from '@/lib/domain/render-state';
 import { leadProgress } from '@/lib/rep/lead-progress';
 import { resolveTab } from '@/lib/domain/lead-tabs';
 import { LeadSummary } from './lead-summary';
+import { PlanSection } from './plan-section';
+import { readPlan } from '@/lib/enrich/plan';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -212,6 +214,7 @@ export default async function EditSessionPage({
   const hot = leadGroup(leadState, Boolean(ask), { cardFree: !session.card_id }) === 'hot';
   const formatTimestamp = boardTimestamp(boardDateContext(now, timezone));
   const askAt = ask ? Date.parse(ask.createdAt) : NaN;
+  const plan = readPlan(session.research);
   const lead = (
     <LeadSummary
       company={session.prospect_company?.trim() || null}
@@ -262,6 +265,7 @@ export default async function EditSessionPage({
               {requestStatus.status === 'done' ? 'completed' : 'withdrawn'}.
             </p>
           ) : null}
+          {plan ? <PlanSection plan={plan} /> : null}
           {shared.length ? (
             <section className="border-line bg-surface my-4 rounded-xl border p-4">
               <h2 className="text-ink font-semibold">Shared by the prospect</h2>

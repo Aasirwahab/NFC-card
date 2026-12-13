@@ -1,5 +1,6 @@
 import { greeting } from '@/lib/domain/pitch';
 import { briefText, type Brief } from './brief';
+import type { Plan } from './plan';
 
 /**
  * Step 6: the quality gate (spec §14.2). PURE and DETERMINISTIC.
@@ -366,7 +367,14 @@ export function echoesVerbatim(
 
 // ----------------------------------------------------------------- the gate
 
-export function qualityGate(body: string, brief: Brief): GateResult {
+/** A run of this many words copied from the private note is an echo, however it is framed. */
+export const NOTE_RUN = 5;
+
+export function qualityGate(
+  body: string,
+  brief: Brief,
+  plan: Pick<Plan, 'never_mention'> | null = null,
+): GateResult {
   const failures: GateFailure[] = [];
   if (/\bI (?:often hear|hear [^.!?]{0,35}often) (?:in|among|across)\b/i.test(body)) {
     failures.push({
@@ -439,13 +447,16 @@ export function qualityGate(body: string, brief: Brief): GateResult {
   }
 
   // 2. Does not echo the note. "You mentioned you support Arsenal" reads as
-  //    surveillance. Words the note shares with the legitimate context (the
-  //    problem, the company, the services) are not evidence of an echo.
-  if (brief.privateNote) {
-    const distinctive = [...stems(brief.privateNote)].filter((s) => !contextStems.has(s));
-    const echoed = distinctive.filter((s) => bodyStems.has(s));
-    if (echoed.length > 0) {
-      fail('echoes_note', `repeats the private note (${echoed.join(', ')})`);
+  //    surveillance. Two checks, neither a bare shared word (common words like "work" or
+  //    "morning" are no evidence of an echo): (a) a detail the plan marked never_mention shows
+  //    up, by its distinctive words; (b) a run of 5+ words is copied from the note.
+  if (brief.privateNote && echoesVerbatim(trimmed, brief.privateNote, { run: NOTE_RUN })) {
+    fail('echoes_note', 'copies a run of words from the private note');
+  }
+  for (const item of plan?.never_mention ?? []) {
+    const hit = [...stems(item)].filter((s) => !contextStems.has(s) && bodyStems.has(s));
+    if (hit.length > 0) {
+      fail('echoes_note', `mentions something the plan said to keep private (${hit.join(', ')})`);
     }
   }
 
