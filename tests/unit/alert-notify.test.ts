@@ -51,20 +51,20 @@ describe('notifyStaff', () => {
   it('sends one email per event type per hour (Redis claim)', async () => {
     m.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-10T10:00:00Z'));
     expect(await notifyStaff('job_dead', {})).toBe('sent');
     // Another instance: its memory is empty but Redis says someone already sent it.
-    vi.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-10T12:00:00Z'));
     expect(await notifyStaff('job_dead', {})).toBe('throttled');
   });
 
   it('also throttles in memory, so a Redis outage cannot cause a flood', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-11T10:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-11T10:00:00Z'));
     expect(await notifyStaff('redis_degraded', {})).toBe('sent');
-    vi.setSystemTime(new Date('2026-12-11T10:30:00Z'));
+    vi.setSystemTime(new Date('2099-12-11T10:30:00Z'));
     expect(await notifyStaff('redis_degraded', {})).toBe('throttled');
-    vi.setSystemTime(new Date('2026-12-11T11:00:01Z'));
+    vi.setSystemTime(new Date('2099-12-11T11:00:01Z'));
     expect(await notifyStaff('redis_degraded', {})).toBe('sent');
   });
 
@@ -79,33 +79,33 @@ describe('notifyStaff', () => {
 
   it('never throws when the mailer fails', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-12T10:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-12T10:00:00Z'));
     m.send.mockRejectedValue(new Error('resend down'));
     await expect(notifyStaff('queue_stalled', {})).resolves.toBe('skipped');
   });
 
   it('releases the hourly claim and the memory guard when the send fails, so the next alert retries', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-13T10:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-13T10:00:00Z'));
     m.send.mockRejectedValueOnce(new Error('resend down'));
     expect(await notifyStaff('job_dead', {})).toBe('skipped');
     expect(m.release).toHaveBeenCalledWith('alert-email:job_dead');
-    vi.setSystemTime(new Date('2026-12-13T10:01:00Z'));
+    vi.setSystemTime(new Date('2099-12-13T10:01:00Z'));
     expect(await notifyStaff('job_dead', {})).toBe('sent');
   });
 
   it('names every limit that failed, including ones that arrived while throttled', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
+    vi.setSystemTime(new Date('2099-12-14T10:00:00Z'));
     m.claim.mockResolvedValue(true);
     // A throttled-by-memory call first would hide it; send the first, throttle the second.
     expect(await notifyStaff('redis_degraded', { limit: 'chat', reason: 'redis_error' })).toBe(
       'sent',
     );
     expect(m.send.mock.calls[0]![0].text).toContain('"limits": [\n    "chat"\n  ]');
-    vi.setSystemTime(new Date('2026-12-14T10:10:00Z'));
+    vi.setSystemTime(new Date('2099-12-14T10:10:00Z'));
     expect(await notifyStaff('redis_degraded', { limit: 'landingEmail' })).toBe('throttled');
-    vi.setSystemTime(new Date('2026-12-14T11:10:00Z'));
+    vi.setSystemTime(new Date('2099-12-14T11:10:00Z'));
     expect(await notifyStaff('redis_degraded', { limit: 'chat' })).toBe('sent');
     const text = m.send.mock.calls.at(-1)![0].text as string;
     expect(text).toContain('landingEmail');
