@@ -1,6 +1,6 @@
 import { FixedApiError } from '@/lib/http/fixed-api';
 import type { JobHandler } from '@/lib/jobs/types';
-import { isSafeProfileUrl, profileNameMatches } from './match';
+import { isSafeProfileUrl, profileNameMatch } from './match';
 import type { FetchedProfile, PersonFacts, PersonProvider } from './types';
 
 /** The cached outcome of an earlier lookup of the same link, newer than CACHE_DAYS. */
@@ -19,6 +19,7 @@ export type LoadedLead = {
 export type FinishResult = {
   status: 'done' | 'not_matched' | 'error' | 'skipped';
   evidence: string;
+  match?: 'exact' | 'close';
   profileName?: string | null;
   facts?: PersonFacts;
   costUsd?: number;
@@ -135,16 +136,18 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
           latencyMs: result.latencyMs,
           costUsd,
         });
-        if (!profile)
-          return await end({ status: 'not_matched', evidence: 'no profile found', costUsd });
       }
 
-      if (!profile || !profileNameMatches(loaded.leadName, profile.name)) {
+      if (!profile)
+        return await end({ status: 'not_matched', evidence: 'no profile found', costUsd });
+      const match = profileNameMatch(loaded.leadName, profile.name);
+      if (match === 'different') {
         return await end({ status: 'not_matched', evidence: 'name mismatch', costUsd });
       }
       return await end({
         status: 'done',
-        evidence: 'name matches',
+        evidence: match === 'exact' ? 'name matches' : 'name is close',
+        match,
         profileName: profile.name,
         facts: facts(profile),
         costUsd,

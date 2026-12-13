@@ -6,7 +6,8 @@
 -- object { title, company, headline, roles[{title, company}], country }. Never an
 -- email, a phone number or the provider's raw answer.
 --
--- Rollback: drop function public.enqueue_profile_fetch(uuid, uuid, text);
+-- Rollback: drop function public.enqueue_profile_fetch(uuid, uuid, text),
+-- public.remove_lead_profile(uuid, uuid);
 -- delete from public.jobs where type = 'profile_fetch'; drop table public.lead_profile.
 -- jobs.type has no check constraint, so 'profile_fetch' needs no change there.
 --
@@ -25,6 +26,7 @@ create table public.lead_profile (
   -- Canonical lower-case https://www.linkedin.com/in/<slug>. Also the 30-day cache key.
   url          text not null
                check (url ~ '^https://www\.linkedin\.com/in/[^/?#[:space:]]+$' and char_length(url) <= 300),
+  removed_urls text[] not null default '{}',
   status       text not null default 'queued'
                check (status in ('queued','done','not_matched','error','skipped','removed')),
   profile_name text check (profile_name is null or char_length(profile_name) <= 200),
@@ -85,18 +87,15 @@ begin
   -- The link may have been edited again since this call was made (the call runs after the
   -- save's response). Under the lock, only the session's CURRENT link is queued; the newer
   -- save queues its own.
-  -- An exact comparison of canonical links, normalised as the app does (profileUrl +
-  -- lower case): any linkedin.com host, http or https, the /in/<slug> path only, no query,
-  -- fragment or trailing slash. A stale link that merely CONTAINS the new one, say in a
-  -- query string, is not the same link.
-  v_slug := (regexp_match(trim(v_current), '^https?://(?:[^/?#@]*\.)?linkedin\.com(?::[0-9]+)?/in/([^/?#]+)'))[1];
+  -- Match canonicalProfileUrl: lower-case HTTPS LinkedIn links with a single profile slug.
+  v_slug := (regexp_match(v_current, '^[[:space:]]*https://(?:[a-z0-9._-]+\.)?linkedin\.com(?::[0-9]+)?/in/([a-z0-9_%-]+)/?(?:[?#].*)?[[:space:]]*$'))[1];
   if v_slug is null or 'https://www.linkedin.com/in/' || v_slug <> p_url then
     return false;
   end if;
 
   select * into r from public.lead_profile where session_id = p_session_id;
   if found then
-    if r.url = p_url and r.status <> 'queued' then
+    if p_url = any(r.removed_urls) or (r.url = p_url and r.status <> 'queued') then
       return false;
     end if;
     if r.url <> p_url then
@@ -119,3 +118,23 @@ end $fn$;
 revoke execute on function public.enqueue_profile_fetch(uuid, uuid, text)
   from public, anon, authenticated;
 grant execute on function public.enqueue_profile_fetch(uuid, uuid, text) to service_role;
+
+-- Record the current row's URL and erase its facts atomically with respect to enqueue.
+create function public.remove_lead_profile(p_session_id uuid, p_user_id uuid)
+returns boolean
+language plpgsql
+security invoker
+set search_path = public, pg_temp
+as $fn$
+begin
+  perform public.lock_session(p_session_id);
+  update public.lead_profile
+     set status = 'removed', facts = '{}', profile_name = null, evidence = 'removed by rep',
+         removed_urls = case when url = any(removed_urls) then removed_urls
+                             else array_append(removed_urls, url) end
+   where session_id = p_session_id and user_id = p_user_id;
+  return found;
+end $fn$;
+
+revoke execute on function public.remove_lead_profile(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.remove_lead_profile(uuid, uuid) to service_role;

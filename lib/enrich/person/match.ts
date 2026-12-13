@@ -1,15 +1,18 @@
 import { nameRelation } from '@/lib/lookup/linkedin';
 
 /**
- * Is the profile's name the lead's name? Roughly: accents, case, nicknames (Rob / Robert)
- * and a one-letter typo in the first name pass. Fails closed: a wrong person's job on a
- * rep's lead is worse than none, so a lead with no full name never gets facts attached.
+ * Classify the match for display and pitch use. Require a full lead name.
  */
-export function profileNameMatches(leadName: string | null, profileName: string | null): boolean {
+export function profileNameMatch(
+  leadName: string | null,
+  profileName: string | null,
+): 'exact' | 'close' | 'different' {
   const lead = (leadName ?? '').trim();
   const found = (profileName ?? '').trim();
-  if (lead.split(/\s+/).length < 2 || !found) return false;
-  return nameRelation(lead, found) !== 'different';
+  if (lead.split(/\s+/).length < 2 || !found) return 'different';
+  const relation = nameRelation(lead, found);
+  if (relation === 'same') return 'exact';
+  return relation === 'different' ? 'different' : 'close';
 }
 
 /**

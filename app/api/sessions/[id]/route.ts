@@ -14,6 +14,7 @@ import {
 } from '@/lib/schemas/sessions';
 import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { isUuid } from '@/lib/domain/ids';
+import { personEnrichOn } from '@/lib/enrich/person/flag';
 
 function kickEnrichmentAfterResponse(sessionId: string) {
   // The minute-by-minute cron handles jobs if the after() kick is missed.
@@ -33,6 +34,7 @@ function kickEnrichmentAfterResponse(sessionId: string) {
 }
 
 function queueProfileAfterResponse(userId: string, sessionId: string, linkedinUrl: string | null) {
+  if (!personEnrichOn()) return;
   after(async () => {
     try {
       // Loaded here so the save route does not pull the lookup's server code in at import time.

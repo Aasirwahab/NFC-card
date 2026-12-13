@@ -24,4 +24,8 @@ describe('release runbooks cover every pending migration', () => {
   it('lists each pending migration by file name', () => {
     expect(pending.filter((name) => !text.includes(name))).toEqual([]);
   });
+
+  it('documents that step 33 is applied once', () => {
+    expect(text).toMatch(/\*\*Step 33\*\*[^\n]+Apply it once[^\n]+objects already exist/);
+  });
 });

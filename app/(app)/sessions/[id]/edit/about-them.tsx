@@ -25,6 +25,9 @@ export async function AboutThem({ sessionId }: { sessionId: string }) {
   return (
     <section aria-label="About them" className="border-line bg-surface my-4 rounded-xl border p-4">
       <h2 className="text-ink font-semibold">About them</h2>
+      {!found.usedForPitch && (
+        <p className="text-ink-2 mt-1 text-sm">Not sure this is them. Not used for the pitch.</p>
+      )}
       <dl className="mt-2 space-y-1 text-sm wrap-anywhere">
         {rows.map(([label, value]) => (
           <div key={label}>

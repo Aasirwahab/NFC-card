@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   jobs: [] as unknown[],
   rpc: vi.fn(),
   kick: vi.fn(),
+  after: vi.fn((fn: () => unknown) => void fn()),
   disabled: false,
   session: { id: '11111111-1111-4111-8111-111111111111' } as {
     id: string;
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   nullChecks: [] as [string, unknown][],
 }));
 vi.mock('@/lib/ai/models', () => ({ enrichmentDisabled: () => mocks.disabled }));
+vi.mock('@/lib/enrich/person/flag', () => ({ personEnrichOn: () => false }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => ({ userId: 'u1', email: 'a@b.co' }) }));
 vi.mock('@/lib/db/service', () => ({
@@ -37,7 +39,7 @@ vi.mock('@/lib/db/service', () => ({
 }));
 vi.mock('next/server', async (orig) => ({
   ...(await orig<typeof import('next/server')>()),
-  after: (fn: () => unknown) => void fn(),
+  after: mocks.after,
 }));
 vi.mock('@/lib/jobs/kick', () => ({ kickWorkers: mocks.kick }));
 vi.mock('@/lib/security/rate-limit', () => ({ checkDailyBudget: mocks.limit }));
@@ -83,6 +85,17 @@ beforeEach(() => {
 });
 
 describe('PATCH /api/sessions/[id] enrichment budget', () => {
+  it('does not register background work for a save with lookups off and no pitch job', async () => {
+    mocks.disabled = true;
+    const response = await patch({
+      prospect_name: 'Ana',
+      problems: ['Late deliveries'],
+      linkedin_url: 'https://www.linkedin.com/in/ana',
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
   it('queues a pitch with only a typed conversation', async () => {
     expect((await patch({ custom_problems: 'Late deliveries' })).status).toBe(200);
     expect(mocks.rpc).toHaveBeenCalledWith(
