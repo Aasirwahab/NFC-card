@@ -7,6 +7,9 @@ import { createApifyProvider } from './apify';
 import { CACHE_DAYS, type ProfileFetchDeps } from './profile';
 import { canonicalProfileUrl } from './store';
 import { factsSchema } from './types';
+import { enrichmentDisabled } from '@/lib/ai/models';
+import { hasConversation } from '@/lib/domain/pitch';
+import { kickWorkers } from '@/lib/jobs/kick';
 
 export function productionProfileFetchDeps(): ProfileFetchDeps {
   const db = serviceClient();
@@ -63,7 +66,7 @@ export function productionProfileFetchDeps(): ProfileFetchDeps {
       return (await spendDailyBudget(userId, 'profileLookup')) === null;
     },
     async finish(sessionId, url, result) {
-      const { error } = await db
+      const { data, error } = await db
         .from('lead_profile')
         .update({
           status: result.status,
@@ -76,8 +79,12 @@ export function productionProfileFetchDeps(): ProfileFetchDeps {
         })
         .eq('session_id', sessionId)
         .eq('url', url)
-        .eq('status', 'queued');
+        .eq('status', 'queued')
+        .select('user_id');
       check('finish', error);
+      // Facts found after the first pitch: rewrite it with them (the plan step reads them).
+      const owner = data?.[0]?.user_id;
+      if (result.status === 'done' && owner) await requeuePitchForProfile(sessionId, owner);
     },
     log(event, details) {
       console.log(JSON.stringify({ event, ...details }));
@@ -126,4 +133,41 @@ export async function removeLeadProfile(userId: string, sessionId: string): Prom
     .select('id');
   if (error) throw new Error(`profile remove failed: ${error.code}`);
   return (data?.length ?? 0) > 0;
+}
+
+/**
+ * Rewrites the pitch after the LinkedIn facts change (found, or removed by the rep), keeping
+ * the rep's style request (requeue_enrichment clears it when given null). Only when the plan
+ * step is on, since nothing else reads the facts. Never throws; returns whether it re-queued.
+ */
+export async function requeuePitchForProfile(sessionId: string, userId: string): Promise<boolean> {
+  if (!env.PLAN_PITCH_ENABLED || enrichmentDisabled()) return false;
+  try {
+    const db = serviceClient();
+    const { data: live } = await db
+      .from('sessions')
+      .select('details_completed_at, problems, custom_problems, pitch_guidance')
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!live?.details_completed_at || !hasConversation(live)) return false;
+    if ((await spendDailyBudget(userId, 'enrichment')) !== null) return false;
+    const { error } = await db.rpc('requeue_enrichment', {
+      p_session_id: sessionId,
+      p_user_id: userId,
+      p_guidance: live.pitch_guidance ?? null,
+    });
+    if (error) throw new Error(error.code ?? 'requeue failed');
+    await kickWorkers().catch(() => {});
+    return true;
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        event: 'profile_requeue_failed',
+        sessionId,
+        error: error instanceof Error ? error.message : 'unknown',
+      }),
+    );
+    return false;
+  }
 }

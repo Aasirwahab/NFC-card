@@ -1,13 +1,6 @@
-import { after } from 'next/server';
 import { fail, json, withRep } from '@/lib/api';
-import { enrichmentDisabled } from '@/lib/ai/models';
-import { liveRepSession } from '@/lib/db/rep';
-import { serviceClient } from '@/lib/db/service';
-import { removeLeadProfile } from '@/lib/enrich/person/deps';
-import { hasConversation } from '@/lib/domain/pitch';
+import { removeLeadProfile, requeuePitchForProfile } from '@/lib/enrich/person/deps';
 import { isUuid } from '@/lib/domain/ids';
-import { kickWorkers } from '@/lib/jobs/kick';
-import { spendDailyBudget } from '@/lib/security/budget';
 import { sameOrigin } from '@/lib/security/origin';
 
 /**
@@ -24,34 +17,9 @@ export const DELETE = withRep(
     if (!sameOrigin(request)) return fail('forbidden', 403);
     if (!(await removeLeadProfile(rep.userId, id))) return fail('not_found', 404);
 
-    let requeued = false;
-    try {
-      const live = enrichmentDisabled() ? null : await liveRepSession(rep.userId, id);
-      if (
-        live?.details_completed_at &&
-        hasConversation(live) &&
-        (await spendDailyBudget(rep.userId, 'enrichment')) === null
-      ) {
-        const { error } = await serviceClient().rpc('requeue_enrichment', {
-          p_session_id: id,
-          p_user_id: rep.userId,
-          p_guidance: null,
-        });
-        if (error) throw new Error(error.message);
-        requeued = true;
-        after(async () => {
-          await kickWorkers().catch(() => {});
-        });
-      }
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: 'profile_remove_requeue_failed',
-          sessionId: id,
-          reason: error instanceof Error ? error.message : 'unknown',
-        }),
-      );
-    }
+    // Rewrites the pitch without the facts, keeping the rep's style request. Only when the
+    // plan step is on (nothing else reads the facts); a failure never undoes the removal.
+    const requeued = await requeuePitchForProfile(id, rep.userId);
     return json({ ok: true, requeued });
   },
 );

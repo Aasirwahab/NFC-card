@@ -90,6 +90,8 @@ export type EnrichDeps = {
   pitchModel: ModelHandle;
   /** Reads the conversation into a plan before the pitch. Absent: no plan step, pitch-v8 as before. */
   planModel?: ModelHandle;
+  /** LinkedIn profile facts for the lead (only the plan step reads them). Absent or failing: none. */
+  personFacts?(sessionId: string): Promise<string[]>;
   log(event: string, details: Record<string, unknown>): void;
   /** Injected so tests do not wait in real time. */
   sleep?(ms: number): Promise<void>;
@@ -384,6 +386,10 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     )) as unknown as Research;
 
     const brief = composeBrief(snapshot, found);
+    if (deps.planModel && deps.personFacts) {
+      // A lookup that fails or is slow never holds the pitch up: it is written without them.
+      brief.personFacts = await deps.personFacts(sessionId).catch(() => []);
+    }
 
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.

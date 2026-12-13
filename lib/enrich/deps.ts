@@ -6,6 +6,7 @@ import { serviceClient } from '@/lib/db/service';
 import { safeFetch } from '@/lib/http/safe-fetch';
 import type { CommitOutcome, EnrichDeps, RejectOutcome } from './pipeline';
 import { createModelSemaphore, redisResearchCache } from './redis';
+import { personFactsFor } from './person/store';
 
 /**
  * Production wiring for the pipeline: Supabase for the session, safeFetch for
@@ -55,6 +56,7 @@ export function productionEnrichDeps(): EnrichDeps {
     researchModel: modelFor('research'),
     pitchModel: modelFor('pitch'),
     planModel: env.PLAN_PITCH_ENABLED ? modelFor('chat') : undefined,
+    personFacts: personFactsFor,
     log: (event, details) => console.log(JSON.stringify({ event, ...details })),
   };
 }

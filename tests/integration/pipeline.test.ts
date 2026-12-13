@@ -779,6 +779,31 @@ describe('the plan step (pitch-v9)', () => {
     expect(pitchSaw).toContain('their_real_problem');
   });
 
+  it('gives the plan the LinkedIn facts, and a failing lookup never holds the pitch up', async () => {
+    for (const facts of [
+      async () => ['Operations Director at Northgate Freight'],
+      async () => {
+        throw new Error('profile store down');
+      },
+    ]) {
+      const plan = planModel('plan');
+      const web = deps(
+        {},
+        {
+          planModel: { id: 'plan', model: plan },
+          pitchModel: { id: 'mock', model: scriptedPitchModel(['mock']) },
+          personFacts: facts,
+        },
+      );
+      const { sessionId } = await prospect({});
+      await drain(runner(web), 5);
+      expect((await session(sessionId)).enrichment_status).toBe('completed');
+      const saw = JSON.stringify(plan.doGenerateCalls[0]!.prompt);
+      if ((await facts().catch(() => null)) === null) expect(saw).not.toContain('Northgate');
+      else expect(saw).toContain('Operations Director at Northgate Freight');
+    }
+  });
+
   it('is off when no plan model is wired (PLAN_PITCH_ENABLED unset): pitch-v8, no plan, no extra call', async () => {
     const web = deps({}, { planModel: undefined });
     const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
