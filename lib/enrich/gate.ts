@@ -453,10 +453,21 @@ export function qualityGate(
   if (brief.privateNote && echoesVerbatim(trimmed, brief.privateNote, { run: NOTE_RUN })) {
     fail('echoes_note', 'copies a run of words from the private note');
   }
+  //     Each item is matched as a whole, wherever else its words appear in the brief: the whole
+  //     phrase, or two or more of its distinctive words. A single-word item is exempt only when
+  //     the legitimate context uses that word too (e.g. the company is called "Arsenal Plant").
+  const bodyWords = ` ${normWords(trimmed).join(' ')} `;
   for (const item of plan?.never_mention ?? []) {
-    const hit = [...stems(item)].filter((s) => !contextStems.has(s) && bodyStems.has(s));
-    if (hit.length > 0) {
-      fail('echoes_note', `mentions something the plan said to keep private (${hit.join(', ')})`);
+    const phrase = normWords(item).join(' ');
+    const itemStems = [...stems(item)];
+    const hit = itemStems.filter((s) => bodyStems.has(s));
+    const whole = phrase.includes(' ') && bodyWords.includes(` ${phrase} `);
+    const single = itemStems.length === 1 && hit.length === 1 && !contextStems.has(hit[0]!);
+    if (whole || hit.length >= 2 || single) {
+      fail(
+        'echoes_note',
+        `mentions something the plan said to keep private (${hit.join(', ') || phrase})`,
+      );
     }
   }
 

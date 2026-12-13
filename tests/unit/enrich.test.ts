@@ -10,6 +10,8 @@ import { htmlToText } from '@/lib/enrich/html';
 import { qualityGate } from '@/lib/enrich/gate';
 import { planPrompt, pitchPrompt, researchPrompt } from '@/lib/enrich/prompts';
 import { readPlan } from '@/lib/enrich/plan';
+import v8 from '../fixtures/pitch-v8-prompt.json';
+import { V8_BRIEF } from './v8-brief';
 import { verifyFacts } from '@/lib/enrich/research';
 import type { Brief } from '@/lib/enrich/brief';
 
@@ -341,5 +343,12 @@ describe('the plan prompts (pitch-v9)', () => {
     expect(readPlan({ plan: { angle: 'x' } })).toBeNull();
     expect(readPlan(null)).toBeNull();
     expect(readPlan({ facts: [] })).toBeNull();
+  });
+});
+
+describe('with the plan switch off', () => {
+  it('writes exactly the pitch-v8 prompt of the v3 release, first try and retry', () => {
+    expect(pitchPrompt(V8_BRIEF, [], null)).toEqual(v8[0]);
+    expect(pitchPrompt(V8_BRIEF, [{ check: 'length', detail: 'too short' }], null)).toEqual(v8[1]);
   });
 });

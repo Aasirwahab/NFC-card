@@ -812,6 +812,27 @@ describe('the plan step (pitch-v9)', () => {
     },
   );
 
+  it('carries on as pitch-v8 when the plan model times out, logging only a category', async () => {
+    const slow = new MockLanguageModelV4({
+      modelId: 'slow-plan',
+      doGenerate: async () => {
+        const e = new Error('timed out reading: Arsenal fan, two kids');
+        e.name = 'TimeoutError';
+        throw e;
+      },
+    });
+    const web = deps({}, { planModel: { id: 'plan', model: slow } });
+    const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+    await drain(runner(web), 5);
+
+    const saved = await session(sessionId);
+    expect(saved.enrichment_status).toBe('completed');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v8');
+    const failed = web.logs.find((l) => l.event === 'plan_failed')!;
+    expect(failed.details.reason).toBe('timeout');
+    expect(JSON.stringify(failed.details)).not.toContain('Arsenal');
+  });
+
   it('skips the plan when no model slot is free, without delaying the pitch', async () => {
     const plan = planModel('plan');
     const web = deps(

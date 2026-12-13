@@ -132,8 +132,10 @@ describe('2. never echoes the private note', () => {
   });
 
   it('fails a pitch that names a never_mention detail', () => {
-    expect(checks(`Hope the Arsenal run continues. ${GOOD}`, noted, plan)).toContain('echoes_note');
-    expect(checks(`How are the kids? ${GOOD}`, noted, plan)).toContain('echoes_note');
+    expect(checks(`Hope the Arsenal season is going well. ${GOOD}`, noted, plan)).toContain(
+      'echoes_note',
+    );
+    expect(checks(`How are your two young kids? ${GOOD}`, noted, plan)).toContain('echoes_note');
   });
 
   it('fails a pitch that copies a 6-word run of the note', () => {
@@ -145,6 +147,17 @@ describe('2. never echoes the private note', () => {
 
   it('passes a 4-word overlap with no plan', () => {
     expect(checks(`Mention the Arsenal season. ${GOOD}`, noted)).not.toContain('echoes_note');
+  });
+
+  it('matches a never_mention item as a whole even when one word is in the brief', () => {
+    const b = brief({
+      prospect: { firstName: 'Tom', company: 'Arsenal Plant' },
+      privateNote: null,
+    });
+    const keep = { never_mention: ['Arsenal season tickets'] };
+    const withCompany = GOOD.replace('BuildRite Plant', 'Arsenal Plant');
+    expect(checks(withCompany, b, keep)).not.toContain('echoes_note');
+    expect(checks(`How are the season tickets? ${withCompany}`, b, keep)).toContain('echoes_note');
   });
 
   it('allows a never_mention word the legitimate context also uses', () => {

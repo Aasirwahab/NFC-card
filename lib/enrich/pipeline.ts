@@ -304,10 +304,14 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
     });
     return output;
   } catch (error) {
-    deps.log('plan_failed', {
-      jobId: ctx.job.id,
-      error: error instanceof Error ? error.message : 'unknown',
-    });
+    // A fixed category only: the model's own message may quote the private note.
+    const name = error instanceof Error ? error.name : '';
+    const reason = /timeout|abort/i.test(name)
+      ? 'timeout'
+      : /json|parse|schema|validation|output/i.test(name)
+        ? 'invalid_output'
+        : 'provider_error';
+    deps.log('plan_failed', { jobId: ctx.job.id, reason });
     return null;
   } finally {
     await release?.().catch(() => {});
