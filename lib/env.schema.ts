@@ -155,6 +155,24 @@ export const serverEnvSchema = z
     EMAIL_FROM: blankAsUnset(z.string().optional()),
     CAL_WEBHOOK_SECRET: blankAsUnset(z.string().optional()),
 
+    // T-068 — LinkedIn profile facts through Apify. Off when the token is unset.
+    APIFY_TOKEN: blankAsUnset(z.string().optional()),
+    /** Actor id, "owner/name". Unset = the default in lib/enrich/person/apify.ts. */
+    APIFY_PROFILE_ACTOR: blankAsUnset(
+      z
+        .string()
+        .regex(/^[\w.-]+[/~][\w.-]+$/)
+        .optional(),
+    ),
+
+    /** T-068 master switch. Off (default): nothing is looked up, queued, stored or shown. */
+    PERSON_ENRICH_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
+
     // Queue tuning, changeable without a code change (§25.3).
     JOB_CONCURRENCY: blankAsUnset(z.coerce.number().int().min(1).max(50).default(4)),
     JOB_BATCH: blankAsUnset(z.coerce.number().int().min(1).max(100).default(10)),

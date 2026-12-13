@@ -20,6 +20,8 @@ export const DAILY_BUDGETS = {
   noteReading: { limit: 120, label: 'reading notes' },
   /** Company website and LinkedIn searches (paid search calls). */
   lookups: { limit: 200, label: 'searches' },
+  /** LinkedIn profile lookups through Apify (paid, per profile). Counted when the call is made. */
+  profileLookup: { limit: 30, label: 'profile lookups' },
   /** First drafts of playbook entries (chat model). */
   playbookDraft: { limit: 20, label: 'playbook drafts' },
   /** Issuing batches of card codes. */

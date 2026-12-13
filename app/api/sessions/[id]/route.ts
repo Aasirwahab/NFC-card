@@ -32,6 +32,24 @@ function kickEnrichmentAfterResponse(sessionId: string) {
   });
 }
 
+function queueProfileAfterResponse(userId: string, sessionId: string, linkedinUrl: string | null) {
+  after(async () => {
+    try {
+      // Loaded here so the save route does not pull the lookup's server code in at import time.
+      const { enqueueProfileFetch } = await import('@/lib/enrich/person/deps');
+      if (await enqueueProfileFetch(userId, sessionId, linkedinUrl)) await kickWorkers();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'profile_kick_failed',
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  });
+}
+
 /**
  * PATCH /api/sessions/[id] — add or edit details (spec §15.2).
  *
@@ -161,6 +179,8 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
   }
 
   if (enqueue) kickEnrichmentAfterResponse(id);
+  // T-068: the LinkedIn facts are fetched off the save's critical path and never block it.
+  queueProfileAfterResponse(rep.userId, id, details.linkedin_url);
   return json({ session });
 });
 

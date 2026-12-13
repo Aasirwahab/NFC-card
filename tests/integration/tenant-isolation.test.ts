@@ -129,6 +129,12 @@ const SEEDS: Seed[] = [
     childOfSession: true,
   },
   {
+    table: 'lead_profile',
+    sql: (x) =>
+      `insert into public.lead_profile (session_id, user_id, url) values (${q(x.s)}, ${q(x.u)}, 'https://www.linkedin.com/in/p${x.n}')`,
+    childOfSession: true,
+  },
+  {
     table: 'followup_drafts',
     sql: (x) =>
       `insert into public.followup_drafts (session_id, channel, draft_text) values (${q(x.s)}, 'email', 'd${x.n}')`,

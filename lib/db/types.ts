@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 27 tables by scripts/gen-types.ts.
+ * Generated from 28 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -668,6 +668,66 @@ export type Database = {
           },
         ];
       };
+      lead_profile: {
+        Row: {
+          id: string;
+          session_id: string;
+          user_id: string;
+          url: string;
+          status: string;
+          profile_name: string | null;
+          facts: Json;
+          evidence: string | null;
+          cost_usd: number;
+          fetched_at: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          session_id: string;
+          user_id: string;
+          url: string;
+          status?: string;
+          profile_name?: string | null;
+          facts?: Json;
+          evidence?: string | null;
+          cost_usd?: number;
+          fetched_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          session_id?: string;
+          user_id?: string;
+          url?: string;
+          status?: string;
+          profile_name?: string | null;
+          facts?: Json;
+          evidence?: string | null;
+          cost_usd?: number;
+          fetched_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'lead_profile_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: true;
+            referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'lead_profile_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       pitch_ratings: {
         Row: {
           id: number;
@@ -1025,7 +1085,6 @@ export type Database = {
           prospect_email: string | null;
           prospect_phone: string | null;
           linkedin_url: string | null;
-          preferred_channel: string | null;
           niche: string | null;
           problems: string[];
           custom_problems: string | null;
@@ -1067,6 +1126,7 @@ export type Database = {
           prospect_form_answers: Json | null;
           prospect_visit_token_hash: string | null;
           erasure_requested_at: string | null;
+          preferred_channel: string | null;
         };
         Insert: {
           id: string;
@@ -1080,7 +1140,6 @@ export type Database = {
           prospect_email?: string | null;
           prospect_phone?: string | null;
           linkedin_url?: string | null;
-          preferred_channel?: string | null;
           niche?: string | null;
           problems?: string[];
           custom_problems?: string | null;
@@ -1122,6 +1181,7 @@ export type Database = {
           prospect_form_answers?: Json | null;
           prospect_visit_token_hash?: string | null;
           erasure_requested_at?: string | null;
+          preferred_channel?: string | null;
         };
         Update: {
           id?: string;
@@ -1135,7 +1195,6 @@ export type Database = {
           prospect_email?: string | null;
           prospect_phone?: string | null;
           linkedin_url?: string | null;
-          preferred_channel?: string | null;
           niche?: string | null;
           problems?: string[];
           custom_problems?: string | null;
@@ -1177,6 +1236,7 @@ export type Database = {
           prospect_form_answers?: Json | null;
           prospect_visit_token_hash?: string | null;
           erasure_requested_at?: string | null;
+          preferred_channel?: string | null;
         };
         Relationships: [
           {
@@ -1678,6 +1738,10 @@ export type Database = {
       requeue_enrichment: {
         Args: { p_session_id: string; p_user_id: string; p_guidance?: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
+      };
+      enqueue_profile_fetch: {
+        Args: { p_session_id: string; p_user_id: string; p_url: string };
+        Returns: boolean;
       };
       colour_for_sequence: {
         Args: { p_sequence: number };

@@ -46,6 +46,7 @@ describe('migrations', () => {
       'followup_drafts',
       'jobs',
       'knowledge_base',
+      'lead_profile',
       'pitch_ratings',
       'playbook_entries',
       'profiles',

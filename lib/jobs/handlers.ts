@@ -2,6 +2,8 @@ import 'server-only';
 import { enrichmentDisabled } from '@/lib/ai/models';
 import { productionEnrichDeps } from '@/lib/enrich/deps';
 import { createEnrichHandler } from '@/lib/enrich/pipeline';
+import { createProfileFetchHandler } from '@/lib/enrich/person/profile';
+import { productionProfileFetchDeps } from '@/lib/enrich/person/deps';
 import { emailConfigured } from '@/lib/email/mailer';
 import { productionFollowupDeps } from '@/lib/followup/deps';
 import { createFollowupHandler } from '@/lib/followup/handler';
@@ -82,6 +84,10 @@ const needsEmail =
     await run(context);
   };
 
+/** `profile_fetch` — public LinkedIn facts through Apify (T-068). Jobs only exist when APIFY_TOKEN is set. */
+const profileFetch: Handlers[string] = (context) =>
+  createProfileFetchHandler(productionProfileFetchDeps())(context);
+
 const notifyContact: Handlers[string] = needsEmail('notify_contact', (context) =>
   createNotifyContactHandler(productionNotifyContactDeps())(context),
 );
@@ -98,6 +104,7 @@ export const handlers: Handlers = enrichEnabled
       notify_card_lead: notifyCardLead,
       event_digest: eventDigest,
       followup,
+      profile_fetch: profileFetch,
     }
   : {
       notify_tap: notifyTap,
@@ -105,4 +112,5 @@ export const handlers: Handlers = enrichEnabled
       notify_card_lead: notifyCardLead,
       event_digest: eventDigest,
       followup,
+      profile_fetch: profileFetch,
     };
