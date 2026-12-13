@@ -80,6 +80,13 @@ export const serverEnvSchema = z
         .default('true')
         .transform((v) => v === 'true'),
     ),
+    /** Plan-first pitch (pitch-v9): read the conversation into a plan before the note. Off = pitch-v8 as before. */
+    PLAN_PITCH_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
     /** Pinned, because an alias like ~typesafe/jev-latest can change behaviour under us. */
     JEV_MODEL: blankAsUnset(z.string().default('typesafe/jev-1.13')),
 

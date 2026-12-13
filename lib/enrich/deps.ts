@@ -1,5 +1,6 @@
 import 'server-only';
 import { modelFor } from '@/lib/ai/models';
+import { env } from '@/lib/env';
 import type { Json } from '@/lib/db/types';
 import { serviceClient } from '@/lib/db/service';
 import { safeFetch } from '@/lib/http/safe-fetch';
@@ -53,7 +54,7 @@ export function productionEnrichDeps(): EnrichDeps {
     semaphore: createModelSemaphore(),
     researchModel: modelFor('research'),
     pitchModel: modelFor('pitch'),
-    planModel: modelFor('chat'),
+    planModel: env.PLAN_PITCH_ENABLED ? modelFor('chat') : undefined,
     log: (event, details) => console.log(JSON.stringify({ event, ...details })),
   };
 }

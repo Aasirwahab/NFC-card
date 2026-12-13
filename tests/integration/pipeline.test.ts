@@ -779,6 +779,16 @@ describe('the plan step (pitch-v9)', () => {
     expect(pitchSaw).toContain('their_real_problem');
   });
 
+  it('is off when no plan model is wired (PLAN_PITCH_ENABLED unset): pitch-v8, no plan, no extra call', async () => {
+    const web = deps({}, { planModel: undefined });
+    const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+    await drain(runner(web), 5);
+    const saved = await session(sessionId);
+    expect(saved.generated_pitch_prompt).toBe('pitch-v8');
+    expect(saved.research).not.toHaveProperty('plan');
+    expect(web.logs.map((l) => l.event)).not.toContain('plan_failed');
+  });
+
   it.each(['fail', 'junk'] as const)(
     'carries on exactly as before when the plan %s',
     async (script) => {

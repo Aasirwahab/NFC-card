@@ -25,6 +25,16 @@ describe('server environment (§22.3)', () => {
     expect(parsed.MODEL_PITCH).toBe('mock');
   });
 
+  it('keeps the plan-first pitch off unless asked', () => {
+    expect(serverEnvSchema.parse(valid).PLAN_PITCH_ENABLED).toBe(false);
+    expect(serverEnvSchema.parse({ ...valid, PLAN_PITCH_ENABLED: '' }).PLAN_PITCH_ENABLED).toBe(
+      false,
+    );
+    expect(serverEnvSchema.parse({ ...valid, PLAN_PITCH_ENABLED: 'true' }).PLAN_PITCH_ENABLED).toBe(
+      true,
+    );
+  });
+
   it('rejects a missing required secret (Phase 0 done-when)', () => {
     for (const key of Object.keys(valid) as (keyof typeof valid)[]) {
       const without: Partial<typeof valid> = { ...valid };

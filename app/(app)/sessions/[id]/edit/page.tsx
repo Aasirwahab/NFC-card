@@ -214,7 +214,7 @@ export default async function EditSessionPage({
   const hot = leadGroup(leadState, Boolean(ask), { cardFree: !session.card_id }) === 'hot';
   const formatTimestamp = boardTimestamp(boardDateContext(now, timezone));
   const askAt = ask ? Date.parse(ask.createdAt) : NaN;
-  const plan = readPlan(session.research);
+  const plan = env.PLAN_PITCH_ENABLED ? readPlan(session.research) : null;
   const lead = (
     <LeadSummary
       company={session.prospect_company?.trim() || null}
