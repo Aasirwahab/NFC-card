@@ -132,11 +132,57 @@ describe('enqueue_profile_fetch', () => {
 
   it('is only callable by the service role', async () => {
     const l = await lead();
-    await db.exec('set role authenticated');
+    await setLink(l.sessionId, URL_A); // as the owner role, BEFORE switching roles
+    // Call the RPC itself: the denial must come from its execute grant, not from a table write.
+    const call = () =>
+      db.query<{ ok: boolean }>(`select public.enqueue_profile_fetch($1, $2, $3) as ok`, [
+        l.sessionId,
+        l.userId,
+        URL_A,
+      ]);
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec(`set role ${role}`);
+      try {
+        await expect(call()).rejects.toThrow(
+          /permission denied for function enqueue_profile_fetch/,
+        );
+      } finally {
+        await db.exec('reset role');
+      }
+    }
+    expect(await jobs(l.sessionId)).toBe(0);
+    await db.exec('set role service_role');
     try {
-      await expect(enqueue(l, URL_A)).rejects.toThrow(/permission denied/);
+      expect((await call()).rows[0]!.ok).toBe(true);
     } finally {
       await db.exec('reset role');
+    }
+    expect(await jobs(l.sessionId)).toBe(1);
+  });
+
+  it('compares the canonical link exactly: a stale link that contains the new one is refused', async () => {
+    for (const stale of [
+      'https://www.linkedin.com/in/other?next=/in/sam-example',
+      'https://www.linkedin.com/in/other#/in/sam-example',
+      'https://www.linkedin.com/in/other/in/sam-example',
+      'https://evil.example/in/sam-example',
+      'https://notlinkedin.com/in/sam-example',
+      'https://www.linkedin.com/in/sam-example%20x',
+    ]) {
+      const l = await lead();
+      await setLink(l.sessionId, stale);
+      expect(await enqueue(l, URL_A, false), stale).toBe(false);
+      expect(await jobs(l.sessionId)).toBe(0);
+    }
+    // The app's own canonical forms still match.
+    for (const ok of [
+      'http://linkedin.com/in/SAM-example/',
+      'https://www.linkedin.com/in/sam-example#about',
+      'https://uk.linkedin.com/in/sam-example?trk=x',
+    ]) {
+      const l = await lead();
+      await setLink(l.sessionId, ok);
+      expect(await enqueue(l, URL_A, false), ok).toBe(true);
     }
   });
 });

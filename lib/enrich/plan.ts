@@ -64,22 +64,50 @@ const clip = (text: string, max: number) =>
     .trim()
     .slice(0, max);
 
+const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+
+/**
+ * The writer is told to recommend best_service, so it must be one of the business's own
+ * services and not a private detail. Otherwise: the service sharing most words with the
+ * problem, or '' (the writer then describes what the business does in one thing).
+ */
+function pickService(chosen: string, problem: string, services: string[], never: string[]): string {
+  const safe = services.filter((s) => !never.some((n) => mentionsPrivateItem(s, n)));
+  const want = clip(chosen, 200).toLowerCase();
+  const exact = safe.find((s) => clip(s, 200).toLowerCase() === want);
+  if (exact) return clip(exact, 200);
+  const theirs = words(problem);
+  let best = '';
+  let top = 0;
+  for (const s of safe) {
+    let n = 0;
+    for (const w of words(s)) if (theirs.has(w)) n++;
+    if (n > top) {
+      top = n;
+      best = s;
+    }
+  }
+  return clip(best, 200);
+}
+
 /**
  * Run before the writer sees the plan. The planner reads the private note and untrusted
  * LinkedIn and website text, so it could copy a sensitive detail into a field the writer is
  * allowed to use. Any such string (it names a never_mention item: the phrase, or two or more
  * of its distinctive words) is dropped, and every field is capped. Pure and deterministic.
  */
-export function sanitizePlan(plan: Plan): Plan {
+export function sanitizePlan(plan: Plan, services: string[]): Plan {
   const never = plan.never_mention.map((n) => clip(n, 200)).filter(Boolean);
   const keep = (text: string, max: number) => {
     const t = clip(text, max);
     return never.some((item) => mentionsPrivateItem(t, item)) ? '' : t;
   };
+  const bestService = pickService(plan.best_service, plan.their_real_problem, services, never);
   const keepAll = (items: string[], max: number) => items.map((i) => keep(i, max)).filter(Boolean);
   return {
     ...plan,
     their_real_problem: keep(plan.their_real_problem, 300),
+    best_service: bestService,
     why_now: plan.why_now === null ? null : keep(plan.why_now, 200) || null,
     constraints: keepAll(plan.constraints, 160),
     angle: keep(plan.angle, 300),

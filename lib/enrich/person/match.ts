@@ -14,12 +14,20 @@ export function profileNameMatches(leadName: string | null, profileName: string 
 
 /**
  * A canonical profile link safe to hand to the provider: https://www.linkedin.com/in/<slug>
- * with a slug of only letters, digits, "-", "_" and "%" escapes, and no encoded slash,
- * backslash or dot (no path tricks through the provider's URL handling).
+ * with a slug of only letters, digits, "-", "_" and well-formed "%XX" escapes. The decoded
+ * slug may hold no slash, backslash, dot, NUL or other control character (no path tricks
+ * through the provider's URL handling), and a "%" not followed by two hex digits is refused.
  */
 export function isSafeProfileUrl(url: string): boolean {
-  return (
-    /^https:\/\/www\.linkedin\.com\/in\/[A-Za-z0-9\-_%]+$/.test(url) &&
-    !/%(?:2f|5c|2e|00)/i.test(url)
-  );
+  const m = /^https:\/\/www\.linkedin\.com\/in\/([A-Za-z0-9\-_%]+)$/.exec(url);
+  if (!m) return false;
+  const slug = m[1]!;
+  if (/%(?![0-9A-Fa-f]{2})/.test(slug)) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(slug);
+  } catch {
+    return false;
+  }
+  return !/[/\\.\u0000-\u001f\u007f-\u009f]/.test(decoded);
 }

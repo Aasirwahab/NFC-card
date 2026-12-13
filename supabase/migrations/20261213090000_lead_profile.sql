@@ -71,8 +71,7 @@ as $fn$
 declare
   r public.lead_profile;
   v_current text;
-  v_needle text := '/in/' || lower(substring(p_url from '/in/([^/?#]+)$'));
-  v_at int;
+  v_slug text;
 begin
   perform public.lock_session(p_session_id);
 
@@ -86,9 +85,12 @@ begin
   -- The link may have been edited again since this call was made (the call runs after the
   -- save's response). Under the lock, only the session's CURRENT link is queued; the newer
   -- save queues its own.
-  v_at := position(v_needle in coalesce(v_current, ''));
-  if v_needle = '/in/' or v_at = 0
-     or substr(v_current, v_at + char_length(v_needle), 1) not in ('', '/', '?', '#') then
+  -- An exact comparison of canonical links, normalised as the app does (profileUrl +
+  -- lower case): any linkedin.com host, http or https, the /in/<slug> path only, no query,
+  -- fragment or trailing slash. A stale link that merely CONTAINS the new one, say in a
+  -- query string, is not the same link.
+  v_slug := (regexp_match(trim(v_current), '^https?://(?:[^/?#@]*\.)?linkedin\.com(?::[0-9]+)?/in/([^/?#]+)'))[1];
+  if v_slug is null or 'https://www.linkedin.com/in/' || v_slug <> p_url then
     return false;
   end if;
 

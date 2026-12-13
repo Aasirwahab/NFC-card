@@ -137,6 +137,7 @@ const PLAN_RULES = [
   '  angle and next_step. You may refer to usable_context in your own words, never copying it.',
   '  Never mention, name or hint at anything in never_mention.',
   '- Never say where a fact came from, and never quote or list a job title history.',
+  '- If best_service is empty, no single service was chosen: describe what the business does in one thing.',
 ];
 
 /** LinkedIn facts for the planner: at most five short lines, control characters removed. */

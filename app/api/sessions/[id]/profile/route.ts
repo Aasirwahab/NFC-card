@@ -1,7 +1,6 @@
 import { fail, json, withRep } from '@/lib/api';
 import { removeLeadProfile, requeuePitchForProfile } from '@/lib/enrich/person/deps';
 import { isUuid } from '@/lib/domain/ids';
-import { personEnrichOn } from '@/lib/enrich/person/flag';
 import { sameOrigin } from '@/lib/security/origin';
 
 /**
@@ -14,8 +13,9 @@ import { sameOrigin } from '@/lib/security/origin';
 export const DELETE = withRep(
   async (rep, request, context: { params: Promise<{ id: string }> }) => {
     const { id } = await context.params;
-    // Switched off: the feature does not exist (nothing was stored, nothing to remove or re-queue).
-    if (!personEnrichOn() || !isUuid(id)) return fail('not_found', 404);
+    // Not gated by PERSON_ENRICH_ENABLED: with lookups switched off the rep can still erase
+    // facts that were stored earlier. Only the lookup, enqueue and read-for-pitch paths are gated.
+    if (!isUuid(id)) return fail('not_found', 404);
     if (!sameOrigin(request)) return fail('forbidden', 403);
     if (!(await removeLeadProfile(rep.userId, id))) return fail('not_found', 404);
 

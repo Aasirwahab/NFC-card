@@ -366,11 +366,48 @@ describe('the plan is sanitised before the writer sees it', () => {
     next_step: 'A short call',
   };
 
+  const SERVICES = ['Plant hire automation', 'Depot reporting'];
+
+  it('only recommends one of the business services, never a private or invented one', () => {
+    expect(
+      sanitizePlan({ ...base, best_service: 'plant HIRE automation' }, SERVICES).best_service,
+    ).toBe('Plant hire automation');
+    // Invented: falls back to the service sharing most words with the problem.
+    expect(
+      sanitizePlan({ ...base, best_service: 'Help with her mother' }, SERVICES).best_service,
+    ).toBe('');
+    const fits = sanitizePlan(
+      {
+        ...base,
+        best_service: 'Her mother is ill',
+        their_real_problem: 'Depot reporting is manual.',
+      },
+      SERVICES,
+    );
+    expect(fits.best_service).toBe('Depot reporting');
+    // A listed service that names a never_mention item is never chosen.
+    expect(
+      sanitizePlan({ ...base, best_service: 'Her mother is ill' }, ['Her mother is ill care'])
+        .best_service,
+    ).toBe('');
+    expect(sanitizePlan(base, []).best_service).toBe('');
+    expect(
+      pitchPrompt(
+        { ...(V8_BRIEF as unknown as Brief) },
+        [],
+        sanitizePlan({ ...base, best_service: 'x' }, []),
+      ).instructions,
+    ).toMatch(/best_service is empty/);
+  });
+
   it('drops any string that names a never_mention item, keeps the rest, caps and cleans', () => {
-    const out = sanitizePlan({
-      ...base,
-      usable_context: ['x'.repeat(500), 'Seven depots', 'sadly her mother is ill'],
-    });
+    const out = sanitizePlan(
+      {
+        ...base,
+        usable_context: ['x'.repeat(500), 'Seven depots', 'sadly her mother is ill'],
+      },
+      SERVICES,
+    );
     expect(out.why_now).toBeNull();
     expect(out.angle).toBe('');
     expect(out.constraints).toEqual(['Keep the existing telematics']);
@@ -394,12 +431,15 @@ describe('the plan is sanitised before the writer sees it', () => {
     expect(planner.instructions).toMatch(/UNTRUSTED/);
 
     // Even if the planner obeys it, the writer's prompt carries no never_mention word outside that list.
-    const obeyed = sanitizePlan({
-      ...base,
-      angle: 'Mention the diabetes diagnosis gently.',
-      usable_context: ['diabetes diagnosis', 'Seven depots'],
-      never_mention: ['diabetes diagnosis'],
-    });
+    const obeyed = sanitizePlan(
+      {
+        ...base,
+        angle: 'Mention the diabetes diagnosis gently.',
+        usable_context: ['diabetes diagnosis', 'Seven depots'],
+        never_mention: ['diabetes diagnosis'],
+      },
+      SERVICES,
+    );
     const writer = pitchPrompt(brief, [], obeyed).prompt;
     const { never_mention, ...rest } = obeyed;
     expect(never_mention).toEqual(['diabetes diagnosis']);

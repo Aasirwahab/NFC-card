@@ -383,6 +383,20 @@ describe('profile_fetch job', () => {
     expect(isSafeProfileUrl('https://www.linkedin.com/in/a%5Cb')).toBe(false);
     expect(isSafeProfileUrl('https://www.linkedin.com/in/a.b')).toBe(false);
     expect(isSafeProfileUrl('https://www.linkedin.com/in/j%C3%B6rg-1')).toBe(true);
+    for (const bad of [
+      'a%',
+      'a%4',
+      'a%zz',
+      'a%2',
+      '%C3',
+      'a%2Fb',
+      'a%2eb',
+      'a%00b',
+      'a%0ab',
+      'a%7fb',
+      'a%c2%85b',
+    ])
+      expect(isSafeProfileUrl(`https://www.linkedin.com/in/${bad}`), bad).toBe(false);
   });
 
   it('does not retry a refusal such as 402 or 404', async () => {
@@ -467,6 +481,26 @@ describe('profile_fetch job', () => {
     await s.run();
     expect(provider.calls).toHaveLength(0);
     expect(s.spent).toHaveLength(0);
+    expect(s.finished).toHaveLength(0);
+  });
+
+  it('removal during the debit await: the debit happened, but no provider call is made', async () => {
+    const provider = createMockProvider(SAM);
+    const s = setup({ provider });
+    const first = s.deps.load;
+    let removed = false;
+    s.deps.load = async (id) => {
+      const row = (await first(id))!;
+      return removed ? { ...row, status: 'removed' } : row;
+    };
+    s.deps.spendBudget = async (u) => {
+      s.spent.push(u);
+      removed = true;
+      return true;
+    };
+    await s.run();
+    expect(s.spent).toHaveLength(1);
+    expect(provider.calls).toHaveLength(0);
     expect(s.finished).toHaveLength(0);
   });
 

@@ -40,11 +40,13 @@ describe('DELETE /api/sessions/[id]/profile', () => {
     expect(mocks.requeue).toHaveBeenCalledWith(ID, 'u1');
   });
 
-  it('is 404 and touches nothing when the lookup feature is switched off', async () => {
+  it('still removes stored facts when the lookup feature is switched off', async () => {
     mocks.on.mockReturnValue(false);
-    expect((await call()).status).toBe(404);
-    expect(mocks.remove).not.toHaveBeenCalled();
-    expect(mocks.requeue).not.toHaveBeenCalled();
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(mocks.remove).toHaveBeenCalledWith('u1', ID);
+    // The re-queue is decided inside requeuePitchForProfile (plan step), not by the lookup switch.
+    expect(mocks.on).not.toHaveBeenCalled();
   });
 
   it('is 404 for a lead that is not the rep’s, and re-queues nothing', async () => {

@@ -81,22 +81,29 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
       let costUsd = 0;
       if (!hit) {
         // The rep may have pressed "Not them? Remove" (or changed the link) while this job
-        // waited: look again right before the paid call.
-        const again = await deps.load(sessionId);
-        if (!again || again.status !== 'queued' || again.url !== url) return;
-        if (!again.sessionActive) {
-          return await end({ status: 'skipped', evidence: 'session voided' });
-        }
-        if (again.currentUrl !== url) {
+        // waited, or while the debit below was in flight: look again before every paid call.
+        // Returns what to do instead of calling the provider, or null to go ahead.
+        const recheck = async (): Promise<FinishResult | 'stop' | null> => {
+          const again = await deps.load(sessionId);
+          if (!again || again.status !== 'queued' || again.url !== url) return 'stop';
+          if (!again.sessionActive) return { status: 'skipped', evidence: 'session voided' };
           // The link changed under this job: close the old row; the new save queues its own.
-          return await end({ status: 'skipped', evidence: 'link changed' });
-        }
+          if (again.currentUrl !== url) return { status: 'skipped', evidence: 'link changed' };
+          return null;
+        };
+        const stopped = async (r: FinishResult | 'stop') => (r === 'stop' ? undefined : end(r));
+        const first = await recheck();
+        if (first) return await stopped(first);
         if (!isSafeProfileUrl(url))
           return await end({ status: 'skipped', evidence: 'invalid link' });
         // One debit per actor start: a retry is a second start and costs a second lookup.
         let result;
         let attempt = 0;
         for (;;) {
+          if (attempt > 0) {
+            const next = await recheck();
+            if (next) return await stopped(next);
+          }
           if (!(await deps.spendBudget(loaded.userId))) {
             return await end(
               attempt === 0
@@ -104,6 +111,9 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
                 : { status: 'error', evidence: 'lookup failed (daily cap reached)' },
             );
           }
+          // The debit awaited: the row may have been removed meanwhile. No provider call then.
+          const after = await recheck();
+          if (after) return await stopped(after);
           try {
             result = await deps.provider.fetchProfile(url);
             break;

@@ -304,7 +304,7 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
       output: Output.object({ schema: planSchema }),
       abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
     });
-    return sanitizePlan(output);
+    return sanitizePlan(output, brief.business.services);
   } catch (error) {
     // A fixed category only: the model's own message may quote the private note.
     const name = error instanceof Error ? error.name : '';
