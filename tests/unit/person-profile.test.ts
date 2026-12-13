@@ -363,6 +363,21 @@ describe('profile_fetch job', () => {
     expect(moved.finished).toHaveLength(0);
   });
 
+  it('does not call Apify (or spend budget) when the lead was removed after the job started', async () => {
+    const provider = createMockProvider(SAM);
+    const s = setup({ provider });
+    const first = s.deps.load;
+    let calls = 0;
+    s.deps.load = async (id) => {
+      const row = (await first(id))!;
+      return ++calls === 1 ? row : { ...row, status: 'removed' };
+    };
+    await s.run();
+    expect(provider.calls).toHaveLength(0);
+    expect(s.spent).toHaveLength(0);
+    expect(s.finished).toHaveLength(0);
+  });
+
   it('closes the row when the database fails on the last attempt, and rethrows', async () => {
     const s = setup({ attempts: 3 });
     const boom = new Error('db down');

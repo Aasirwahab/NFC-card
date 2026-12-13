@@ -82,6 +82,10 @@ export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {
       let profile: FetchedProfile | null = hit?.profile ?? null;
       let costUsd = 0;
       if (!hit) {
+        // The rep may have pressed "Not them? Remove" (or changed the link) while this job
+        // waited: look again right before the paid call.
+        const again = await deps.load(sessionId);
+        if (!again || again.status !== 'queued' || again.url !== url) return;
         if (!(await deps.spendBudget(loaded.userId))) {
           return await end({ status: 'skipped', evidence: 'daily cap reached' });
         }
