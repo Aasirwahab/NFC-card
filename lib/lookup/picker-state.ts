@@ -61,7 +61,7 @@ export function failureText(kind: LookupFailure): string {
   if (kind === 'daily_limit')
     return 'Daily search limit reached. It resets at midnight UTC. Type it in.';
   if (kind === 'rate_limited') return 'Too many searches. Wait a minute or type it in.';
-  return 'Search is not working right now. Type it in.';
+  return 'No suggestions. Type it in.';
 }
 
 export function emptyText(query: string): string {
