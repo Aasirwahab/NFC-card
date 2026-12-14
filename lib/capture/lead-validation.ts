@@ -5,8 +5,15 @@ export function leadSaveError(input: {
   topic: string;
   problems: string[];
   phone: string;
+  email: string;
+  linkedin: string;
+  website: string;
 }): string | null {
   if (
+    !input.email.trim() &&
+    !input.phone.trim() &&
+    !input.linkedin.trim() &&
+    !input.website.trim() &&
     !input.name.trim() &&
     !input.company.trim() &&
     !input.note.trim() &&

@@ -176,8 +176,12 @@ describe('build gate (scripts/check-env.ts)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'check-env-'));
     try {
       return spawnSync(
-        join(process.cwd(), 'node_modules', '.bin', 'tsx'),
-        [join(process.cwd(), 'scripts', 'check-env.ts')],
+        process.execPath,
+        [
+          '--import',
+          join(process.cwd(), 'node_modules', 'tsx', 'dist', 'loader.mjs'),
+          join(process.cwd(), 'scripts', 'check-env.ts'),
+        ],
         {
           cwd: dir,
           env: { NODE_ENV: 'production', PATH: process.env.PATH, ...valid, ...extra },

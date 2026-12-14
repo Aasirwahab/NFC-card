@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
+vi.mock('@/lib/db/service', () => ({ serviceClient: vi.fn() }));
+vi.mock('@/lib/enrich/person/flag', () => ({ personEnrichOn: () => false }));
 vi.mock('@/app/(app)/sessions/[id]/edit/remove-about-them', () => ({
   RemoveAboutThem: () => <button>Not them</button>,
 }));

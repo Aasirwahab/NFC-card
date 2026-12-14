@@ -79,7 +79,8 @@ it('offers only the rep’s channels, in their order, and never Phone while it i
   // Email is selected when offered, with consent beside the submit button.
   expect(markup).toContain('Email address');
   expect(markup).toContain('I agree Sam may email me about this request.');
-  expect(markup).not.toContain('type="checkbox"');
+  expect(markup).toMatch(/type="checkbox" required/);
+  expect(markup).not.toMatch(/type="checkbox"[^>]*checked/);
 });
 
 it('offers Call only when the rep has Phone on, and never more than 3 channels', () => {

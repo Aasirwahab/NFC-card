@@ -561,6 +561,9 @@ export function DetailsForm({
       topic: customProblems,
       problems,
       phone,
+      email,
+      linkedin,
+      website,
     });
     if (invalid) {
       setError(invalid);
@@ -1271,6 +1274,7 @@ export function DetailsForm({
           {/* Lookups run in the background; their suggestions show here, near what was typed. */}
           {lookupEnabled ? (
             <LookupPicker
+              failureLabel="LinkedIn search"
               busyText="Looking for their LinkedIn…"
               foundText="Is this them?"
               emptyMessage="No match found. Paste their LinkedIn link or scan their QR."
@@ -1302,6 +1306,7 @@ export function DetailsForm({
           ) : null}
           {lookupEnabled ? (
             <LookupPicker
+              failureLabel="Website search"
               busyText="Looking for their website…"
               foundText="Is this their site?"
               filled={website.trim() !== ''}

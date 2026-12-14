@@ -103,3 +103,10 @@ it('shows the sent question for a recorded hand-off, answered by its id', () => 
   });
   expect(html).toContain('Did you send it to');
 });
+
+it('does not offer another hand-off after the lead is closed', () => {
+  const html = render({ closed: 'replied' });
+  expect(html).toContain('Reply recorded.');
+  expect(html).not.toContain('Get Email ready');
+  expect(html).not.toContain('Mark replied');
+});

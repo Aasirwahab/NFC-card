@@ -62,6 +62,7 @@ export function ProspectRequest({
   );
   const kind: RequestKind = channel === 'call' ? 'call' : 'details';
   const [contact, setContact] = useState('');
+  const [consent, setConsent] = useState(false);
   const [bestTime, setBestTime] = useState<BestTime | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -119,6 +120,7 @@ export function ProspectRequest({
           : channels[0]) ?? 'email',
     );
     setContact('');
+    setConsent(false);
     setError('');
     setBestTime(null);
     setOpen(true);
@@ -129,6 +131,10 @@ export function ProspectRequest({
       setError(`Please enter your ${channelField[channel].sent}.`);
       return;
     }
+    if (!consent) {
+      setError('Please agree before sending your request.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -137,7 +143,7 @@ export function ProspectRequest({
         channel,
         contact,
         bestTime,
-        consent: true,
+        consent,
         consentVersion: REQUEST_CONSENT_VERSION,
       });
       setRequest(status.request);
@@ -387,13 +393,19 @@ export function ProspectRequest({
                   {error}
                 </p>
               ) : null}
+              <label className={styles.rqConsent} id="request-consent">
+                <input
+                  type="checkbox"
+                  required
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
+                />{' '}
+                {requestConsent(first, channel)}
+              </label>
               <button type="submit" className={styles.rqSubmit} disabled={busy}>
                 <span className={styles.rqSubmitDot} aria-hidden="true" />
                 {busy ? 'Saving…' : 'Send my request'}
               </button>
-              <p className={styles.rqConsent} id="request-consent">
-                By sending, {requestConsent(first, channel)}
-              </p>
             </form>
           )}
         </div>

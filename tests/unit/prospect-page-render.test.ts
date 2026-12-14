@@ -178,11 +178,11 @@ describe('the full page', () => {
     expect(page).toContain('Connect with Sam on LinkedIn');
   });
 
-  it('shows a factual trust strip without a duplicate details form', () => {
+  it('shows a factual trust strip and the rep-enabled details form', () => {
     expect(page).toContain('Shared with Sam only. Stored securely.');
     expect(page).toContain('href="/privacy"');
     expect(page).toContain('buildrite.co.uk');
-    expect(page).not.toContain('Share your details with Sam');
+    expect(page).toContain('Share your details with Sam');
     for (const invented of ['★', 'rated', 'trusted by', 'ISO ', 'Certified', 'reviews'])
       expect(page.toLowerCase()).not.toContain(invented.toLowerCase());
   });

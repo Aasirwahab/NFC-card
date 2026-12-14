@@ -49,7 +49,9 @@ export function LookupPicker({
   filled = false,
   timeoutMs = LOOKUP_TIMEOUT_MS,
   emptyMessage,
+  failureLabel,
 }: {
+  failureLabel?: string;
   /** Replaces "Nothing found for …" when the search answered with no candidates. */
   emptyMessage?: string;
   /** One muted line while a search runs ("Looking for their LinkedIn…"). */
@@ -182,7 +184,9 @@ export function LookupPicker({
       {/* A background search that found nothing or failed stays quiet: one muted line. */}
       {fresh && !busy && (failure || (shownItems !== null && shownItems.length === 0)) ? (
         <p className="text-ink-3" role="status">
-          {failure ? failureText(failure) : (emptyMessage ?? emptyText(askedFor))}{' '}
+          {failure
+            ? `${failureLabel ? `${failureLabel}: ` : ''}${failureText(failure)}`
+            : (emptyMessage ?? emptyText(askedFor))}{' '}
           <button
             type="button"
             onClick={() => void run()}

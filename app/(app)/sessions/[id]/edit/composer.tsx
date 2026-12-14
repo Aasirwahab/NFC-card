@@ -308,7 +308,7 @@ export function Composer({
 
   return (
     <section aria-label="Follow up" className="my-4 grid min-w-0 gap-3">
-      {pending ? (
+      {pending && !closed ? (
         <div role="status" className="border-ink bg-surface rounded-xl border-2 p-4">
           <p className="text-ink font-semibold">
             Did you send it to <bdi dir="auto">{them}</bdi>?
@@ -337,88 +337,90 @@ export function Composer({
         </div>
       ) : null}
 
-      <div className="border-line bg-surface min-w-0 rounded-xl border p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ink font-semibold">{composerChannelLabels[channel]}</h2>
-          <button
-            type="button"
-            className={quiet}
-            aria-haspopup="dialog"
-            onClick={() => sheet.current?.showModal()}
-          >
-            Change channel
-          </button>
-        </div>
-
-        <div role="radiogroup" aria-label="Who writes it" className="mt-2 grid grid-cols-2 gap-2">
-          {(['ai', 'own'] as const).map((m) => (
+      {!closed ? (
+        <div className="border-line bg-surface min-w-0 rounded-xl border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-ink font-semibold">{composerChannelLabels[channel]}</h2>
             <button
-              key={m}
               type="button"
-              role="radio"
-              aria-checked={mode === m}
-              onClick={() => setMode(m)}
-              className={`${chip} justify-center ${mode === m ? 'border-ink bg-surface-2 font-semibold' : ''}`}
+              className={quiet}
+              aria-haspopup="dialog"
+              onClick={() => sheet.current?.showModal()}
             >
-              {m === 'ai' ? 'Suggested draft' : 'My own words'}
+              Change channel
             </button>
-          ))}
-        </div>
+          </div>
 
-        {channel === 'email' ? (
-          <label className="mt-3 block">
-            <span className="text-ink-2 font-mono text-[11px] tracking-wide uppercase">
-              Subject
-            </span>
+          <div role="radiogroup" aria-label="Who writes it" className="mt-2 grid grid-cols-2 gap-2">
+            {(['ai', 'own'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={mode === m}
+                onClick={() => setMode(m)}
+                className={`${chip} justify-center ${mode === m ? 'border-ink bg-surface-2 font-semibold' : ''}`}
+              >
+                {m === 'ai' ? 'Suggested draft' : 'My own words'}
+              </button>
+            ))}
+          </div>
+
+          {channel === 'email' ? (
+            <label className="mt-3 block">
+              <span className="text-ink-2 font-mono text-[11px] tracking-wide uppercase">
+                Subject
+              </span>
+              {mode === 'own' ? (
+                <input
+                  value={subject}
+                  maxLength={EMAIL_SUBJECT_MAX}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="border-line text-ink mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
+                />
+              ) : (
+                <span className="text-ink mt-1 block text-base wrap-anywhere">
+                  {ai.email.subject}
+                </span>
+              )}
+            </label>
+          ) : null}
+
+          <div className="mt-3">
+            <div className="text-ink-2 flex justify-between gap-2 font-mono text-[11px] tracking-wide uppercase">
+              <label htmlFor="composer-body">Message</label>
+              {counter ? (
+                <span aria-live="polite" className={block && mode === 'own' ? 'text-crit' : ''}>
+                  {counter}
+                </span>
+              ) : null}
+            </div>
             {mode === 'own' ? (
-              <input
-                value={subject}
-                maxLength={EMAIL_SUBJECT_MAX}
-                onChange={(e) => setSubject(e.target.value)}
-                className="border-line text-ink mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
+              <textarea
+                id="composer-body"
+                dir="auto"
+                rows={5}
+                value={own}
+                onChange={(e) => setOwn(e.target.value)}
+                placeholder={`Write to ${them} in your own words`}
+                className="border-line text-ink mt-1 [field-sizing:content] min-h-32 w-full resize-none rounded-lg border bg-transparent p-3 text-base"
               />
             ) : (
-              <span className="text-ink mt-1 block text-base wrap-anywhere">
-                {ai.email.subject}
-              </span>
+              <p
+                id="composer-body"
+                dir="auto"
+                className="text-ink mt-1 text-base wrap-anywhere whitespace-pre-wrap"
+              >
+                {ai[channel].body}
+              </p>
             )}
-          </label>
-        ) : null}
-
-        <div className="mt-3">
-          <div className="text-ink-2 flex justify-between gap-2 font-mono text-[11px] tracking-wide uppercase">
-            <label htmlFor="composer-body">Message</label>
-            {counter ? (
-              <span aria-live="polite" className={block && mode === 'own' ? 'text-crit' : ''}>
-                {counter}
-              </span>
-            ) : null}
           </div>
-          {mode === 'own' ? (
-            <textarea
-              id="composer-body"
-              dir="auto"
-              rows={5}
-              value={own}
-              onChange={(e) => setOwn(e.target.value)}
-              placeholder={`Write to ${them} in your own words`}
-              className="border-line text-ink mt-1 [field-sizing:content] min-h-32 w-full resize-none rounded-lg border bg-transparent p-3 text-base"
-            />
-          ) : (
-            <p
-              id="composer-body"
-              dir="auto"
-              className="text-ink mt-1 text-base wrap-anywhere whitespace-pre-wrap"
-            >
-              {ai[channel].body}
-            </p>
-          )}
-        </div>
 
-        {mode === 'ai' ? (
-          <div className="mt-3 flex flex-wrap gap-2" aria-label="Refine">
-            {(['shorter', 'friendlier', ...(point ? (['mention'] as const) : [])] as Refine[]).map(
-              (kind) => (
+          {mode === 'ai' ? (
+            <div className="mt-3 flex flex-wrap gap-2" aria-label="Refine">
+              {(
+                ['shorter', 'friendlier', ...(point ? (['mention'] as const) : [])] as Refine[]
+              ).map((kind) => (
                 <button
                   key={kind}
                   type="button"
@@ -436,84 +438,84 @@ export function Composer({
                           : `Mention ${point}`}
                   </span>
                 </button>
-              ),
-            )}
-            {previous[channel] ? (
-              <button
-                type="button"
-                className={chip}
-                disabled={busy !== null}
-                onClick={() =>
-                  void run('undo', async () => {
-                    const old = previous[channel]!;
-                    const restored = await apiSend<{ version: string }>(api, 'POST', {
-                      action: 'restore',
-                      versionId: old.versionId,
-                    });
-                    setAi((now) => ({
-                      ...now,
-                      [channel]: { ...old, versionId: restored.version },
-                    }));
-                    setPrevious((now) => ({ ...now, [channel]: undefined }));
-                  })
-                }
+              ))}
+              {previous[channel] ? (
+                <button
+                  type="button"
+                  className={chip}
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run('undo', async () => {
+                      const old = previous[channel]!;
+                      const restored = await apiSend<{ version: string }>(api, 'POST', {
+                        action: 'restore',
+                        versionId: old.versionId,
+                      });
+                      setAi((now) => ({
+                        ...now,
+                        [channel]: { ...old, versionId: restored.version },
+                      }));
+                      setPrevious((now) => ({ ...now, [channel]: undefined }));
+                    })
+                  }
+                >
+                  Undo rewrite
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {block && (mode === 'own' || body) ? (
+            <p className="text-crit mt-3 text-sm">{block}</p>
+          ) : null}
+          {!reachable ? (
+            <p className="text-ink-2 mt-3 text-sm">
+              No {composerChannelLabels[channel]} detail for <bdi dir="auto">{them}</bdi> yet.{' '}
+              <a
+                className="text-ink inline-flex min-h-11 items-center underline"
+                href={`/sessions/${encodeURIComponent(sessionId)}/edit?tab=details#${detailsField[channel]}`}
               >
-                Undo rewrite
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+                Add it in Details
+              </a>
+            </p>
+          ) : null}
 
-        {block && (mode === 'own' || body) ? (
-          <p className="text-crit mt-3 text-sm">{block}</p>
-        ) : null}
-        {!reachable ? (
-          <p className="text-ink-2 mt-3 text-sm">
-            No {composerChannelLabels[channel]} detail for <bdi dir="auto">{them}</bdi> yet.{' '}
-            <a
-              className="text-ink inline-flex min-h-11 items-center underline"
-              href={`/sessions/${encodeURIComponent(sessionId)}/edit?tab=details#${detailsField[channel]}`}
-            >
-              Add it in Details
-            </a>
-          </p>
-        ) : null}
-
-        <button
-          type="button"
-          className={`${signal.primary} mt-3 w-full ${!href ? 'bg-surface-2! text-ink-3! bg-none! shadow-none!' : ''}`}
-          disabled={busy !== null}
-          aria-disabled={!href}
-          onClick={() => {
-            if (!href) {
-              if (!reachable)
-                router.push(
-                  `/sessions/${encodeURIComponent(sessionId)}/edit?tab=details#${detailsField[channel]}`,
-                );
-              else document.getElementById('composer-body')?.focus();
-              return;
-            }
-            if (live) open();
-            else void prepare();
-          }}
-        >
-          {busy === 'prepare'
-            ? 'Checking…'
-            : live
-              ? handoffLabel[channel]
-              : `Get ${composerChannelLabels[channel]} ready`}
-        </button>
-        {live ? (
-          <p role="status" className="text-ink-2 mt-2 text-sm">
-            Ready. Tap to open. Did not open? Tap again.
-          </p>
-        ) : null}
-        {channel === 'sms' ? (
-          <p className="text-ink-2 mt-2 text-sm">
-            Messages opens empty on some phones: paste the copied text.
-          </p>
-        ) : null}
-      </div>
+          <button
+            type="button"
+            className={`${signal.primary} mt-3 w-full ${!href ? 'bg-surface-2! text-ink-3! bg-none! shadow-none!' : ''}`}
+            disabled={busy !== null}
+            aria-disabled={!href}
+            onClick={() => {
+              if (!href) {
+                if (!reachable)
+                  router.push(
+                    `/sessions/${encodeURIComponent(sessionId)}/edit?tab=details#${detailsField[channel]}`,
+                  );
+                else document.getElementById('composer-body')?.focus();
+                return;
+              }
+              if (live) open();
+              else void prepare();
+            }}
+          >
+            {busy === 'prepare'
+              ? 'Checking…'
+              : live
+                ? handoffLabel[channel]
+                : `Get ${composerChannelLabels[channel]} ready`}
+          </button>
+          {live ? (
+            <p role="status" className="text-ink-2 mt-2 text-sm">
+              Ready. Tap to open. Did not open? Tap again.
+            </p>
+          ) : null}
+          {channel === 'sms' ? (
+            <p className="text-ink-2 mt-2 text-sm">
+              Messages opens empty on some phones: paste the copied text.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {message ? (
         <p role="alert" className="text-crit text-sm">
