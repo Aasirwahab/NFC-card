@@ -1,4 +1,5 @@
 import { callFixedApi } from '@/lib/http/fixed-api';
+import { alert } from '@/lib/alert';
 import type { FetchedProfile, FetchResult, PersonProvider, Role } from './types';
 
 /**
@@ -31,6 +32,41 @@ export const COST_PER_PROFILE_USD = 0.004;
 export const APIFY_TIMEOUT_MS = 60_000;
 /** The actor's own run limit, a little under ours so Apify stops first. */
 const RUN_TIMEOUT_S = 55;
+const ALERT_STATUSES = new Set([401, 402, 403, 429]);
+const OUTAGE_STREAK = 3;
+const ALERT_THROTTLE_MS = 3_600_000;
+let outageStreak = 0;
+const lastAlert = new Map<string, number>();
+
+/** Test hook: clear the process-local alert throttle and failure streak. */
+export function resetApifyAlerts(): void {
+  outageStreak = 0;
+  lastAlert.clear();
+}
+
+function alertOnce(reason: string, status: number | null): void {
+  const key = status ? `http_${status}` : reason;
+  const now = Date.now();
+  if (now - (lastAlert.get(key) ?? -Infinity) < ALERT_THROTTLE_MS) return;
+  lastAlert.set(key, now);
+  alert('apify_unavailable', { status, reason: status ? key : reason });
+}
+
+function recordFailure(error: unknown): void {
+  const status = (error as { status?: number }).status ?? null;
+  const reason = (error as { reason?: string }).reason ?? 'unknown';
+  if (status !== null && ALERT_STATUSES.has(status)) {
+    outageStreak = 0;
+    alertOnce(`http_${status}`, status);
+    return;
+  }
+  if (reason === 'timeout' || reason === 'network') {
+    outageStreak += 1;
+    if (outageStreak >= OUTAGE_STREAK) alertOnce(reason, status);
+    return;
+  }
+  outageStreak = 0;
+}
 
 const clean = (value: unknown, max: number): string | null => {
   if (typeof value !== 'string') return null;
@@ -117,13 +153,20 @@ export function createApifyProvider(config: ApifyConfig): PersonProvider {
     async fetchProfile(url): Promise<FetchResult> {
       const started = Date.now();
       // Throws FixedApiError (timeout, network, status). The caller decides about a retry.
-      const items = await callFixedApi({
-        url: `https://api.apify.com/v2/acts/${encodeURIComponent(actor)}/run-sync-get-dataset-items?timeout=${RUN_TIMEOUT_S}`,
-        method: 'POST',
-        headers: { authorization: `Bearer ${config.token}` },
-        body: { urls: [url], profileScraperMode: PROFILE_MODE },
-        timeoutMs: APIFY_TIMEOUT_MS,
-      });
+      let items: unknown;
+      try {
+        items = await callFixedApi({
+          url: `https://api.apify.com/v2/acts/${encodeURIComponent(actor)}/run-sync-get-dataset-items?timeout=${RUN_TIMEOUT_S}`,
+          method: 'POST',
+          headers: { authorization: `Bearer ${config.token}` },
+          body: { urls: [url], profileScraperMode: PROFILE_MODE },
+          timeoutMs: APIFY_TIMEOUT_MS,
+        });
+      } catch (error) {
+        recordFailure(error);
+        throw error;
+      }
+      outageStreak = 0;
       const profile = parseApifyItem(list(items)[0]);
       return {
         profile,

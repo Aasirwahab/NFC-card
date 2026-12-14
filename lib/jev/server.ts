@@ -1,6 +1,7 @@
 import 'server-only';
 import { env } from '@/lib/env';
 import { callFixedApi } from '@/lib/http/fixed-api';
+import { reportAiProviderFailure } from '@/lib/ai/provider-alert';
 import { createJev, type JevClient } from './client';
 
 /**
@@ -47,6 +48,7 @@ export function jevClient(): JevClient | null {
       try {
         return await callFixedApi(request);
       } catch (second) {
+        reportAiProviderFailure(second, env.JEV_MODEL, 'openrouter');
         log(second);
         throw second;
       }
