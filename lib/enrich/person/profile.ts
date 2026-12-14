@@ -58,6 +58,7 @@ const facts = (p: FetchedProfile): PersonFacts => ({
   headline: p.headline,
   roles: p.roles,
   country: p.country,
+  ...(p.photoUrl ? { photoUrl: p.photoUrl } : {}),
 });
 
 export function createProfileFetchHandler(deps: ProfileFetchDeps): JobHandler {

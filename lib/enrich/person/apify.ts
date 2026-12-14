@@ -15,6 +15,8 @@ import type { FetchedProfile, FetchResult, PersonProvider, Role } from './types'
  *   output    firstName, lastName, headline, location.{linkedinText, parsed.country},
  *             currentPosition[].companyName, experience[].{position, companyName,
  *             endDate.text} ("Present" for a current role).
+ *           photo (string https URL, e.g. media.licdn.com/.../profile-displayphoto-...),
+ *           seen in the sample output on the actor page and its /api page (2026-12-14).
  * UNVERIFIED: the exact enum text of `profileScraperMode` (the store page only shows it
  * as an example label), and the output shape beyond the sample on that page. Parsing is
  * tolerant: every field is optional and a missing one is simply left out.
@@ -45,6 +47,20 @@ const obj = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** The actor's field is `photo` (a string URL); the other names are a guess in case it changes. */
+const PHOTO_KEYS = ['photo', 'profilePicture', 'profilePic', 'pictureUrl', 'avatar'];
+
+/** An https URL of at most 2,000 chars, else null. Shown to the rep only. */
+function photoFrom(item: Record<string, unknown>): string | null {
+  for (const key of PHOTO_KEYS) {
+    const v = item[key];
+    if (typeof v !== 'string') continue;
+    const url = v.trim();
+    if (url.length <= 2000 && /^https:\/\/[^\s]+$/.test(url)) return url;
+  }
+  return null;
+}
 
 /** Turns one dataset item into the facts we keep. Null when it has nothing usable. */
 export function parseApifyItem(raw: unknown): FetchedProfile | null {
@@ -87,6 +103,8 @@ export function parseApifyItem(raw: unknown): FetchedProfile | null {
     roles: roles.slice(0, 3).map(({ title, company }) => ({ title, company })),
     country,
   };
+  const photoUrl = photoFrom(item);
+  if (photoUrl) facts.photoUrl = photoUrl;
   return facts.name || facts.title || facts.company || facts.headline ? facts : null;
 }
 

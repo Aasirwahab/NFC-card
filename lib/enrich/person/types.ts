@@ -17,6 +17,12 @@ export const factsSchema = z.object({
   /** One to three recent roles, newest first. May include the current one. */
   roles: z.array(roleSchema).max(3),
   country: z.string().nullable(),
+  /** Rep-only photo to confirm identity. Optional: rows saved before T-088 have none. */
+  photoUrl: z
+    .string()
+    .max(2000)
+    .regex(/^https:\/\//)
+    .nullish(),
 });
 export type PersonFacts = z.infer<typeof factsSchema>;
 

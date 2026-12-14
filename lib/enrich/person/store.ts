@@ -25,9 +25,12 @@ export function canonicalProfileUrl(raw: string | null | undefined): string | nu
  * session belongs to the signed-in rep (or is being read by the server for that rep's own
  * pitch); this reads with the service role.
  */
-export async function loadLeadFacts(
-  sessionId: string,
-): Promise<{ facts: PersonFacts; fetchedAt: string | null; usedForPitch: boolean } | null> {
+export async function loadLeadFacts(sessionId: string): Promise<{
+  facts: PersonFacts;
+  fetchedAt: string | null;
+  usedForPitch: boolean;
+  profileName: string | null;
+} | null> {
   if (!personEnrichOn()) return null;
   const db = serviceClient();
   const [{ data: row, error }, { data: session, error: sError }] = await Promise.all([
@@ -50,7 +53,12 @@ export async function loadLeadFacts(
   if (match === 'different') return null;
   const parsed = factsSchema.safeParse(row.facts);
   return parsed.success
-    ? { facts: parsed.data, fetchedAt: row.fetched_at, usedForPitch: match === 'exact' }
+    ? {
+        facts: parsed.data,
+        fetchedAt: row.fetched_at,
+        usedForPitch: match === 'exact',
+        profileName: row.profile_name,
+      }
     : null;
 }
 

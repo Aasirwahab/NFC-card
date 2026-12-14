@@ -1,4 +1,5 @@
 import { loadLeadFacts } from '@/lib/enrich/person/store';
+import { LeadPhoto } from './lead-photo';
 import { ConfirmAboutThem } from './confirm-about-them';
 import { RemoveAboutThem } from './remove-about-them';
 
@@ -25,7 +26,12 @@ export async function AboutThem({ sessionId }: { sessionId: string }) {
 
   return (
     <section aria-label="About them" className="border-line bg-surface my-4 rounded-xl border p-4">
-      <h2 className="text-ink font-semibold">About them</h2>
+      <div className="flex items-center gap-3">
+        {f.photoUrl && (
+          <LeadPhoto url={f.photoUrl} name={found.profileName?.trim() || 'this person'} />
+        )}
+        <h2 className="text-ink font-semibold">About them</h2>
+      </div>
       {!found.usedForPitch && (
         <p className="text-ink-2 mt-1 text-sm">Not sure this is them. Not used for the pitch.</p>
       )}
