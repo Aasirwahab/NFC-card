@@ -98,7 +98,8 @@ function pickService(chosen: string, problem: string, services: string[], never:
 /**
  * The v13 plan (plan-v4): what to recall from the conversation, one useful, safe thing to give
  * them in the message, and one easy question. A company fact (by id, "F1".."F4") only when it
- * changes the advice; otherwise null and a short reason. Behind PITCH_V13_ENABLED.
+ * changes the advice for their stated problem AND the plan says how; otherwise null (the default)
+ * and a short reason. Behind PITCH_V13_ENABLED.
  */
 export const planV13Schema = z.object({
   conversation_point: z
@@ -115,6 +116,13 @@ export const planV13Schema = z.object({
     .max(200)
     .nullable()
     .describe('When homework_fact_id is null: why no fact was used.'),
+  fact_changes_advice: z
+    .string()
+    .max(300)
+    .nullable()
+    .describe(
+      'When a fact id is given: how that fact changes the advice for the problem they stated. Null when no fact.',
+    ),
   useful_action: z
     .string()
     .max(300)
@@ -131,6 +139,20 @@ export const planV13Schema = z.object({
 });
 
 export type PlanV13 = z.infer<typeof planV13Schema>;
+
+/** Words of four or more letters, lower-cased, for the cheap relevance test below. */
+const longWords = (text: string) => new Set(text.toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+
+/**
+ * A fact is justified only when the plan's own explanation names both the fact and the stated
+ * problem (each shares a word of four or more letters with it). A fact that "shows experience"
+ * for a quoting problem fails: this is the s12 fault. Pure; the default is no fact.
+ */
+export function factJustified(why: string, fact: string, problem: string): boolean {
+  const reason = longWords(why);
+  const shares = (text: string) => [...longWords(text)].some((w) => reason.has(w));
+  return why.trim().length >= 20 && shares(fact) && shares(problem);
+}
 
 /** The id the planner sees for each verified company fact: F1, F2, ... */
 export const factId = (index: number) => `F${index + 1}`;
@@ -151,18 +173,22 @@ export function sanitizePlanV13(plan: PlanV13, facts: string[], services: string
   const index = facts.findIndex((_, i) => factId(i) === wanted);
   const fact = index === -1 ? null : facts[index]!;
   const safeFact = fact !== null && !never.some((item) => mentionsPrivateItem(fact, item));
+  const conversation = keep(plan.conversation_point, 300);
+  const why = keep(plan.fact_changes_advice ?? '', 300);
   const reason = !wanted
     ? keep(plan.homework_omitted_reason ?? '', 200) || 'not_given'
     : index === -1
       ? 'unknown_fact'
-      : safeFact
-        ? null
-        : 'fact_names_private_detail';
-  const conversation = keep(plan.conversation_point, 300);
+      : !safeFact
+        ? 'fact_names_private_detail'
+        : !factJustified(why, fact!, conversation)
+          ? 'fact_not_justified'
+          : null;
   return {
     conversation_point: conversation,
     homework_fact_id: reason === null ? wanted : null,
     homework_omitted_reason: reason,
+    fact_changes_advice: reason === null ? why : null,
     useful_action: keep(plan.useful_action, 300),
     best_service: pickService(plan.best_service, conversation, services, never),
     question: keep(plan.question, 160),

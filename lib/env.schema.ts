@@ -97,6 +97,12 @@ export const serverEnvSchema = z
         .default('false')
         .transform((v) => v === 'true'),
     ),
+    /** v13 spend cap: model calls (plan, draft, rewrite, fallback) per lead. Over it, the v12 path runs. */
+    PITCH_V13_MAX_CALLS_PER_LEAD: blankAsUnset(z.coerce.number().int().min(1).max(100).default(8)),
+    /** v13 spend cap: model calls per account per UTC day. Over it, the v12 path runs. */
+    PITCH_V13_MAX_CALLS_PER_ACCOUNT_DAY: blankAsUnset(
+      z.coerce.number().int().min(1).max(100000).default(300),
+    ),
     /** v0.4 follow-up composer (drafts per channel, outcomes, Remind me). Off = the v0.3 Reach by dock. */
     FOLLOWUP_COMPOSER_ENABLED: blankAsUnset(
       z
