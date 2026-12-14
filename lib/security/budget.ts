@@ -96,11 +96,11 @@ const lastOutageAlert = new Map<BudgetName, number>();
 export async function spendDailyBudget(
   userId: string,
   name: BudgetName,
-  options: { exempt?: boolean; failOpen?: boolean } = {},
+  options: { exempt?: boolean; failOpen?: boolean; limit?: number } = {},
 ): Promise<Response | null> {
   if (options.exempt) return null;
 
-  const { limit } = DAILY_BUDGETS[name];
+  const limit = options.limit ?? DAILY_BUDGETS[name].limit;
   const result = await checkDailyBudget(name, userId, limit);
 
   if (result.degraded) {

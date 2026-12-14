@@ -71,9 +71,20 @@ export function todaySections<T extends TodayLead>(
 }
 
 /** A "Remind me" item from the follow-up composer (in-app only). */
-export type DueReminder = { session_id: string; due_at: string; channel: string };
+export type DueReminder = {
+  session_id: string;
+  due_at: string;
+  channel: string;
+  draft_version_id: string;
+};
 
-export type DueFollowup = { sessionId: string; name: string; channel: string; dueAt: number };
+export type DueFollowup = {
+  sessionId: string;
+  versionId: string;
+  name: string;
+  channel: string;
+  dueAt: number;
+};
 
 /**
  * The composer's reminders that are due now, oldest first, for leads on this rep's board.
@@ -88,7 +99,12 @@ export function dueFollowups(
     leads.map((lead) => [lead.id, lead.prospect_name?.trim() || 'Unnamed lead']),
   );
   return reminders
-    .map((r) => ({ sessionId: r.session_id, channel: r.channel, dueAt: Date.parse(r.due_at) }))
+    .map((r) => ({
+      sessionId: r.session_id,
+      versionId: r.draft_version_id,
+      channel: r.channel,
+      dueAt: Date.parse(r.due_at),
+    }))
     .filter((r) => names.has(r.sessionId) && Number.isFinite(r.dueAt) && r.dueAt <= now)
     .sort((a, b) => a.dueAt - b.dueAt)
     .map((r) => ({ ...r, name: names.get(r.sessionId)! }));

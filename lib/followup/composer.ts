@@ -41,18 +41,18 @@ export function toComposerChannel(channel: RequestChannel | null): ComposerChann
 
 /**
  * Contacts, validated. The contact the prospect gave for the channel they asked for wins.
- * LinkedIn is the confirmed profile URL on the lead only: never a search for their name, which
- * can land on a namesake.
+ * LinkedIn is the lead's CONFIRMED person profile only (`confirmedLinkedin`): never a stored URL
+ * nobody confirmed, one from a request, or a search for their name, which can land on a namesake.
  */
 export function composerContacts(
   session: {
-    linkedin_url: string | null;
     prospect_email: string | null;
     prospect_phone: string | null;
     prospect_submitted_email: string | null;
     prospect_submitted_phone: string | null;
   },
   asked: { channel: RequestChannel; contact: string } | null,
+  confirmedLinkedin: string | null,
 ): ComposerContacts {
   const given = (channel: RequestChannel) => (asked?.channel === channel ? asked.contact : null);
   const phone =
@@ -67,7 +67,7 @@ export function composerContacts(
     email: mail ? mail.slice('mailto:'.length) : null,
     whatsapp: wa ? wa.slice('https://wa.me/'.length) : null,
     sms: sms ? sms.slice('tel:'.length) : null,
-    linkedin: linkedinProfileHref(given('linkedin') ?? session.linkedin_url),
+    linkedin: linkedinProfileHref(confirmedLinkedin),
   };
 }
 

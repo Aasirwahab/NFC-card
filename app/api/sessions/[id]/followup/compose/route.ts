@@ -11,16 +11,24 @@ import {
   handoffBlock,
   LINKEDIN_NOTE_MAX,
 } from '@/lib/followup/composer';
-import { aiDraft, approvedPoint, followupDraftInput, privateContext } from '@/lib/followup/context';
+import {
+  aiDraft,
+  approvedPoint,
+  confirmedLinkedin,
+  followupDraftInput,
+  modelDraft,
+  privateContext,
+} from '@/lib/followup/context';
 import { mockRevision, refineDraft, refineKinds } from '@/lib/followup/refine';
+import { spendRefine } from '@/lib/followup/spend';
 import {
   cancelReminder,
+  handoffOpen,
   readVersion,
   recordEvent,
   saveVersion,
   setReminder,
 } from '@/lib/followup/store';
-import { spendDailyBudget } from '@/lib/security/budget';
 import { sameOrigin } from '@/lib/security/origin';
 
 /**
@@ -29,7 +37,9 @@ import { sameOrigin } from '@/lib/security/origin';
  *   ai       { channel }                         store the app's draft for the channel → { version }
  *   own      { channel, body, subject? }         store the rep's own words            → { version }
  *   refine   { versionId, kind }                 rewrite an AI version, checked       → { version } | 422
- *   event    { kind, versionId? }                handed_off / not_sent / marked_*     → { ok }
+ *   handoff  { versionId }                       recheck before opening an app, no log → { linkedin } | 409 | 422
+ *   event    { kind, versionId?, handoffId? }    handed_off (versionId; rechecks), not_sent /
+ *                                                marked_sent (handoffId; once per hand-off), marked_* → { ok, id }
  *   remind   { versionId, dueAt, timezone }      set the lead's one reminder          → { ok }
  *   unremind {}                                  cancel it                            → { ok }
  *
@@ -64,8 +74,10 @@ const bodySchema = z.discriminatedUnion('action', [
       action: z.literal('event'),
       kind: z.enum(['handed_off', 'not_sent', 'marked_sent', 'marked_replied', 'marked_booked']),
       versionId: uuid.nullish(),
+      handoffId: uuid.nullish(),
     })
     .strict(),
+  z.object({ action: z.literal('handoff'), versionId: uuid }).strict(),
   z
     .object({
       action: z.literal('remind'),
@@ -76,6 +88,22 @@ const bodySchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('unremind') }).strict(),
 ]);
+
+/**
+ * Right before any hand-off: the lead is still the rep's, live, not opted out, replied or booked
+ * (the database says so), and a LinkedIn hand-off goes only to the lead's confirmed profile,
+ * returned here so the browser opens exactly that URL.
+ */
+async function recheckHandoff(sessionId: string, userId: string, versionId: string) {
+  const version = await readVersion(sessionId, versionId);
+  if (!version) return fail('version_not_found', 404);
+  const open = await handoffOpen(sessionId, userId);
+  if (open === null) return fail('session_not_found', 404);
+  if (open === 'closed') return fail('followup_closed', 409);
+  if (version.channel !== 'linkedin') return { linkedin: null };
+  const linkedin = await confirmedLinkedin(sessionId);
+  return linkedin ? { linkedin } : fail('linkedin_unconfirmed', 422);
+}
 
 export const POST = withRep(async (rep, request, context: { params: Promise<{ id: string }> }) => {
   if (!env.FOLLOWUP_COMPOSER_ENABLED) return fail('not_found', 404);
@@ -122,9 +150,9 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
       if (base.origin !== 'ai') return fail('own_words', 422);
       const baseChannel = channel.safeParse(base.channel);
       if (!baseChannel.success) return fail('version_not_found', 404);
-      const point = approvedPoint(session);
+      const point = approvedPoint();
       if (input.kind === 'mention' && !point) return fail('no_point', 422);
-      const limited = await spendDailyBudget(rep.userId, 'followupRefine');
+      const limited = await spendRefine(rep.userId);
       if (limited) return limited;
 
       const draftInput = await followupDraftInput(rep.userId, session);
@@ -133,7 +161,8 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         {
           kind: input.kind,
           channel: baseChannel.data,
-          draft: base.body,
+          // Fixed fields only: the rep's problem text never goes to the model through the draft.
+          draft: modelDraft(baseChannel.data, base.body, draftInput),
           prospectFirst: first(draftInput.prospectName),
           repFirst: first(draftInput.repFullName) ?? draftInput.repFullName,
           point,
@@ -174,16 +203,27 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         ? json({ version, body: result.text, subject: base.subject })
         : fail('session_not_found', 404);
     }
+    case 'handoff': {
+      const checked = await recheckHandoff(id, rep.userId, input.versionId);
+      return checked instanceof Response ? checked : json({ ok: true, ...checked });
+    }
     case 'event': {
-      const needsVersion = ['handed_off', 'not_sent', 'marked_sent'].includes(input.kind);
-      if (needsVersion && !input.versionId) return fail('invalid_request', 400);
+      const answers = input.kind === 'not_sent' || input.kind === 'marked_sent';
+      if (input.kind === 'handed_off' ? !input.versionId : answers && !input.handoffId)
+        return fail('invalid_request', 400);
+      if (input.kind === 'handed_off') {
+        const checked = await recheckHandoff(id, rep.userId, input.versionId!);
+        if (checked instanceof Response) return checked;
+      }
       const event = await recordEvent(
         id,
         rep.userId,
         input.kind,
-        needsVersion ? (input.versionId ?? null) : null,
+        input.kind === 'handed_off' ? (input.versionId ?? null) : null,
+        answers ? (input.handoffId ?? null) : null,
       );
-      return event ? json({ ok: true }) : fail('session_not_found', 404);
+      if (event === 'closed') return fail('followup_closed', 409);
+      return event ? json({ ok: true, id: event }) : fail('session_not_found', 404);
     }
     case 'remind': {
       const due = Date.parse(input.dueAt);

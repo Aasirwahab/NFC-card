@@ -34,17 +34,20 @@ function first(name: string | null): string | null {
   return name?.trim().split(/\s+/)[0] || null;
 }
 
+/** The problem as it reads mid-sentence in the note; it is recorded about them, the note speaks to them. */
+export const problemTopic = (problem: string | null): string | null =>
+  problem
+    ?.trim()
+    .replace(/[.!?]+$/, '')
+    .replace(/\btheir\b/gi, 'your')
+    .toLowerCase() ?? null;
+
 export function composeFollowupDraft(input: FollowupInput): string {
   const them = first(input.prospectName);
   const me = first(input.repFullName) ?? input.repFullName;
   const hello = them ? `Hi ${them},` : 'Hi,';
   const where = input.eventName ? ` at ${input.eventName.trim()}` : '';
-  const topic =
-    input.problem
-      ?.trim()
-      .replace(/[.!?]+$/, '')
-      .replace(/\btheir\b/gi, 'your') // the problem is recorded about them; the note speaks to them
-      .toLowerCase() ?? null;
+  const topic = problemTopic(input.problem);
 
   if (input.channel === 'linkedin') {
     // Short enough for a connection note.

@@ -200,6 +200,30 @@ describe('Today sections', () => {
     expect(html).toContain('lucide-user');
   });
 
+  it('opens a due reminder on the exact version it pinned, not the general composer', () => {
+    const html = renderToStaticMarkup(
+      <Today
+        sessions={[]}
+        events={[]}
+        timezone="UTC"
+        reviewBeforeLive={false}
+        now={now}
+        due={[
+          {
+            sessionId: 's1',
+            versionId: '22222222-2222-4222-8222-222222222222',
+            name: 'Sam Lee',
+            channel: 'whatsapp',
+            dueAt: now.getTime(),
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain(
+      'href="/sessions/s1/edit?tab=follow&amp;reminder=22222222-2222-4222-8222-222222222222"',
+    );
+  });
+
   it('puts the + in the header only when it is passed in', () => {
     const html = renderToStaticMarkup(
       <Today

@@ -610,6 +610,7 @@ export type Database = {
           draft_version_id: string | null;
           channel: string | null;
           backfilled: boolean;
+          handoff_id: string | null;
           created_at: string;
         };
         Insert: {
@@ -619,6 +620,7 @@ export type Database = {
           draft_version_id?: string | null;
           channel?: string | null;
           backfilled?: boolean;
+          handoff_id?: string | null;
           created_at?: string;
         };
         Update: {
@@ -628,6 +630,7 @@ export type Database = {
           draft_version_id?: string | null;
           channel?: string | null;
           backfilled?: boolean;
+          handoff_id?: string | null;
           created_at?: string;
         };
         Relationships: [
@@ -636,6 +639,13 @@ export type Database = {
             columns: ['draft_version_id'];
             isOneToOne: false;
             referencedRelation: 'followup_draft_versions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'followup_events_handoff_id_fkey';
+            columns: ['handoff_id'];
+            isOneToOne: false;
+            referencedRelation: 'followup_events';
             referencedColumns: ['id'];
           },
           {
@@ -1668,7 +1678,12 @@ export type Database = {
           p_user_id: string;
           p_kind: string;
           p_version_id: string | null;
+          p_handoff_id?: string | null;
         };
+        Returns: string | null;
+      };
+      followup_handoff_open: {
+        Args: { p_session_id: string; p_user_id: string };
         Returns: string | null;
       };
       followup_set_reminder: {

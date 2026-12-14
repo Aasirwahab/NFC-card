@@ -19,7 +19,6 @@ import { pendingHandoff } from '@/lib/followup/store';
 import { dueFollowups } from '@/lib/rep/today';
 
 const session = {
-  linkedin_url: null as string | null,
   prospect_email: 'sam@example.com',
   prospect_phone: '+44 7700 900123',
   prospect_submitted_email: null,
@@ -27,32 +26,41 @@ const session = {
 };
 
 describe('composer contacts', () => {
-  it('never builds a LinkedIn name search: no confirmed profile means no LinkedIn link', () => {
-    const contacts = composerContacts({ ...session, linkedin_url: null }, null);
-    expect(contacts.linkedin).toBeNull();
-    expect(handoffHref('linkedin', contacts, 'Hi', null)).toBeNull();
-    const withProfile = composerContacts(
-      { ...session, linkedin_url: 'https://www.linkedin.com/in/sam-lee' },
+  it('offers LinkedIn only for the confirmed profile: never a name search, a stored URL or a requested one', () => {
+    const none = composerContacts(session, null, null);
+    expect(none.linkedin).toBeNull();
+    expect(handoffHref('linkedin', none, 'Hi', null)).toBeNull();
+    // A LinkedIn address the prospect gave in a request is not a confirmed profile either.
+    const asked = composerContacts(
+      session,
+      { channel: 'linkedin', contact: 'https://www.linkedin.com/in/namesake' },
       null,
     );
-    expect(withProfile.linkedin).toMatch(/^https:\/\/www\.linkedin\.com\/in\/sam-lee/);
-    expect(handoffHref('linkedin', withProfile, 'Hi Sam', null)).toBe(withProfile.linkedin);
+    expect(asked.linkedin).toBeNull();
+    const confirmed = composerContacts(session, null, 'https://www.linkedin.com/in/sam-lee');
+    expect(confirmed.linkedin).toMatch(/^https:\/\/www\.linkedin\.com\/in\/sam-lee/);
+    expect(handoffHref('linkedin', confirmed, 'Hi Sam', null)).toBe(confirmed.linkedin);
   });
 
   it('rejects addresses with mail-field characters and picks a reachable channel', () => {
     const contacts = composerContacts(
       { ...session, prospect_email: 'sam@example.com?cc=boss@evil.test', prospect_phone: null },
       null,
+      null,
     );
     expect(contacts.email).toBeNull();
     expect(bestChannel(contacts, 'email')).toBe('email');
-    const reachable = composerContacts(session, null);
+    const reachable = composerContacts(session, null, null);
     expect(bestChannel(reachable, 'linkedin')).toBe('email');
     expect(bestChannel(reachable, 'whatsapp')).toBe('whatsapp');
   });
 
   it('uses the contact the prospect gave for the channel they asked for', () => {
-    const contacts = composerContacts(session, { channel: 'whatsapp', contact: '+1 415 555 0100' });
+    const contacts = composerContacts(
+      session,
+      { channel: 'whatsapp', contact: '+1 415 555 0100' },
+      null,
+    );
     expect(contacts.whatsapp).toBe('14155550100');
   });
 });
@@ -161,27 +169,41 @@ describe('refine', () => {
 });
 
 describe('outcomes and reminders', () => {
-  it('"Did you send it?" stays until answered, bound to the version and channel', () => {
+  it('"Did you send it?" stays until answered, bound to the hand-off, version and channel', () => {
     const at = '2026-12-14T10:00:00Z';
-    const handed = { kind: 'handed_off', draft_version_id: 'v2', channel: 'sms', created_at: at };
-    expect(pendingHandoff([handed])).toEqual({ versionId: 'v2', channel: 'sms', at });
-    expect(pendingHandoff([{ ...handed, kind: 'not_sent' }, handed])).toBeNull();
+    const handed = {
+      id: 'h1',
+      kind: 'handed_off',
+      draft_version_id: 'v2',
+      channel: 'sms',
+      created_at: at,
+    };
+    const want = { handoffId: 'h1', versionId: 'v2', channel: 'sms', at };
+    expect(pendingHandoff([handed])).toEqual(want);
+    expect(pendingHandoff([{ ...handed, id: 'a', kind: 'not_sent' }, handed])).toBeNull();
+    expect(pendingHandoff([{ ...handed, id: 'a', kind: 'marked_sent' }, handed])).toBeNull();
     expect(
       pendingHandoff([
-        { kind: 'marked_replied', draft_version_id: null, channel: null, created_at: at },
+        { id: 'r', kind: 'marked_replied', draft_version_id: null, channel: null, created_at: at },
         handed,
       ]),
-    ).toEqual({ versionId: 'v2', channel: 'sms', at });
+    ).toEqual(want);
   });
 
-  it('shows due reminders on Today, oldest first, only for leads on the board', () => {
+  it('shows due reminders on Today, oldest first, only for leads on the board, each with its pinned version', () => {
     const now = Date.parse('2026-12-14T12:00:00Z');
+    const r = (session_id: string, due_at: string, channel: string, draft_version_id: string) => ({
+      session_id,
+      due_at,
+      channel,
+      draft_version_id,
+    });
     const items = dueFollowups(
       [
-        { session_id: 'b', due_at: '2026-12-14T11:00:00Z', channel: 'email' },
-        { session_id: 'a', due_at: '2026-12-14T09:00:00Z', channel: 'sms' },
-        { session_id: 'c', due_at: '2026-12-15T09:00:00Z', channel: 'sms' },
-        { session_id: 'gone', due_at: '2026-12-14T09:00:00Z', channel: 'sms' },
+        r('b', '2026-12-14T11:00:00Z', 'email', 'vb'),
+        r('a', '2026-12-14T09:00:00Z', 'sms', 'va'),
+        r('c', '2026-12-15T09:00:00Z', 'sms', 'vc'),
+        r('gone', '2026-12-14T09:00:00Z', 'sms', 'vg'),
       ],
       [
         { id: 'a', prospect_name: 'Sam Lee' },
@@ -190,9 +212,9 @@ describe('outcomes and reminders', () => {
       ],
       now,
     );
-    expect(items.map((i) => [i.sessionId, i.name])).toEqual([
-      ['a', 'Sam Lee'],
-      ['b', 'Unnamed lead'],
+    expect(items.map((i) => [i.sessionId, i.name, i.versionId, i.channel])).toEqual([
+      ['a', 'Sam Lee', 'va', 'sms'],
+      ['b', 'Unnamed lead', 'vb', 'email'],
     ]);
   });
 });

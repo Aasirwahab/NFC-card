@@ -5,7 +5,9 @@
 -- drop function if exists public.followup_cancel_reminders_on_close();
 -- drop function if exists public.followup_cancel_reminder(uuid, uuid);
 -- drop function if exists public.followup_set_reminder(uuid, uuid, uuid, timestamptz, text);
--- drop function if exists public.followup_record(uuid, uuid, text, uuid);
+-- drop function if exists public.followup_record(uuid, uuid, text, uuid, uuid);
+-- drop function if exists public.followup_handoff_open(uuid, uuid);
+-- drop function if exists public.followup_lead_closed(uuid);
 -- drop function if exists public.followup_save_version(uuid, uuid, text, text, text, text, text);
 -- drop function if exists public.followup_end_reminders(uuid, text, text);
 -- drop function if exists public.followup_own_session(uuid, uuid);
@@ -114,7 +116,13 @@ create table public.followup_events (
   channel          text check (channel in ('linkedin', 'email', 'whatsapp', 'sms', 'none')),
   -- Rows written by this migration from the old single sent/replied markers.
   backfilled       boolean not null default false,
+  -- The hand-off a not_sent / marked_sent answers: one answer per hand-off, so a double tap or a
+  -- retry can never record the same send twice.
+  handoff_id       uuid references public.followup_events(id) on delete cascade,
   created_at       timestamptz not null default now(),
+  constraint followup_events_answers_handoff check (
+    backfilled or kind not in ('not_sent', 'marked_sent') or handoff_id is not null
+  ),
   constraint followup_events_bound check (
     backfilled
     or kind in ('marked_replied', 'marked_booked')
@@ -123,6 +131,8 @@ create table public.followup_events (
 );
 create index followup_events_session on public.followup_events(session_id, created_at desc);
 create index followup_events_version on public.followup_events(draft_version_id);
+-- Unique allows many NULLs (every other event); it also indexes the foreign key.
+create unique index followup_events_one_answer on public.followup_events(handoff_id);
 
 -- ------------------------------------------------------------------ reminders
 
@@ -236,6 +246,34 @@ $fn$;
 revoke execute on function public.followup_end_reminders(uuid, text, text)
   from public, anon, authenticated;
 
+-- True when a follow-up could never be useful: the lead replied, opted out ('dropped') or booked.
+create function public.followup_lead_closed(p_session_id uuid)
+returns boolean
+language sql
+stable
+set search_path = public, pg_temp
+as $fn$
+  select exists (select 1 from public.sessions
+                  where id = p_session_id and followup_outcome in ('replied', 'dropped'))
+      or exists (select 1 from public.bookings
+                  where session_id = p_session_id and status in ('confirmed', 'rescheduled'));
+$fn$;
+revoke execute on function public.followup_lead_closed(uuid) from public, anon, authenticated;
+
+-- The server-side recheck right before a hand-off: 'open', 'closed', or null when the lead is
+-- not the rep's, not active or pending removal.
+create function public.followup_handoff_open(p_session_id uuid, p_user_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $fn$
+begin
+  perform public.lock_session_tree(p_session_id);
+  if public.followup_own_session(p_session_id, p_user_id) is null then return null; end if;
+  return case when public.followup_lead_closed(p_session_id) then 'closed' else 'open' end;
+end $fn$;
+
 -- ------------------------------------------------------------------ save a version
 
 create function public.followup_save_version(
@@ -275,15 +313,19 @@ end $fn$;
 
 -- ------------------------------------------------------------------ record an outcome
 
--- handed_off / not_sent / marked_sent need a version of THIS lead (its channel is recorded).
+-- handed_off needs a version of THIS lead (its channel is recorded) and raises 'followup_closed'
+-- when the lead replied, opted out or booked. not_sent / marked_sent answer ONE hand-off
+-- (p_handoff_id): the version and channel come from it, a second answer returns the first one's
+-- id and records nothing, and marked_sent ends only the reminder pinned to that version.
 -- marked_replied closes the follow-up as replied; marked_booked books it by hand (or keeps the
 -- booking there is). Both end the live reminder. Returns the event id, or null when the lead is
--- not the rep's (or the version is not this lead's).
+-- not the rep's (or the version / hand-off is not this lead's).
 create function public.followup_record(
   p_session_id uuid,
   p_user_id    uuid,
   p_kind       text,
-  p_version_id uuid
+  p_version_id uuid,
+  p_handoff_id uuid default null
 ) returns uuid
 language plpgsql
 security definer
@@ -292,16 +334,26 @@ as $fn$
 declare
   v_session public.sessions;
   v_channel text;
+  v_version uuid := p_version_id;
   v_event uuid;
 begin
   perform public.lock_session_tree(p_session_id); -- advisory locks before any row lock
   v_session := public.followup_own_session(p_session_id, p_user_id);
   if v_session.id is null then return null; end if;
 
-  if p_kind in ('handed_off', 'not_sent', 'marked_sent') then
+  if p_kind = 'handed_off' then
     select channel into v_channel from public.followup_draft_versions
      where id = p_version_id and session_id = p_session_id;
     if not found then return null; end if;
+    if public.followup_lead_closed(p_session_id) then
+      raise exception 'followup_closed' using errcode = 'P0001';
+    end if;
+  elsif p_kind in ('not_sent', 'marked_sent') then
+    select draft_version_id, channel into v_version, v_channel from public.followup_events
+     where id = p_handoff_id and session_id = p_session_id and kind = 'handed_off';
+    if not found then return null; end if;
+    select id into v_event from public.followup_events where handoff_id = p_handoff_id;
+    if found then return v_event; end if;
   elsif p_kind not in ('marked_replied', 'marked_booked') then
     raise exception 'invalid_kind' using errcode = '22023';
   end if;
@@ -314,11 +366,11 @@ begin
     end if;
     update public.followup_drafts d set sent_at = coalesce(d.sent_at, now())
       from public.followup_draft_versions v
-     where v.id = p_version_id and d.id = v.draft_id;
-    -- The reminder was to send this; it is done.
+     where v.id = v_version and d.id = v.draft_id;
+    -- Only the reminder that pinned this version was to send it; any other stays.
     update public.followup_reminders
        set status = 'done', ended_reason = 'sent', ended_at = now()
-     where session_id = p_session_id and status = 'pending';
+     where session_id = p_session_id and status = 'pending' and draft_version_id = v_version;
   elsif p_kind = 'marked_replied' then
     update public.sessions set followup_outcome = 'replied'
      where id = p_session_id and (followup_outcome is null or followup_outcome = 'met_in_person');
@@ -331,9 +383,10 @@ begin
     perform public.followup_end_reminders(p_session_id, 'cancelled', 'booked');
   end if;
 
-  insert into public.followup_events (session_id, kind, draft_version_id, channel)
+  insert into public.followup_events (session_id, kind, draft_version_id, channel, handoff_id)
   values (p_session_id, p_kind,
-          case when v_channel is null then null else p_version_id end, v_channel)
+          case when v_channel is null then null else v_version end, v_channel,
+          case when p_kind in ('not_sent', 'marked_sent') then p_handoff_id end)
   returning id into v_event;
   return v_event;
 end $fn$;
@@ -365,9 +418,7 @@ begin
    where id = p_version_id and session_id = p_session_id;
   if not found then return null; end if;
 
-  if v_session.followup_outcome in ('replied', 'dropped')
-     or exists (select 1 from public.bookings
-                 where session_id = p_session_id and status in ('confirmed', 'rescheduled')) then
+  if public.followup_lead_closed(p_session_id) then
     raise exception 'followup_closed' using errcode = 'P0001';
   end if;
 
@@ -440,7 +491,8 @@ create trigger bookings_cancel_followup_reminders
 
 revoke execute on function
   public.followup_save_version(uuid, uuid, text, text, text, text, text),
-  public.followup_record(uuid, uuid, text, uuid),
+  public.followup_record(uuid, uuid, text, uuid, uuid),
+  public.followup_handoff_open(uuid, uuid),
   public.followup_set_reminder(uuid, uuid, uuid, timestamptz, text),
   public.followup_cancel_reminder(uuid, uuid),
   public.followup_cancel_reminders_on_close(),
@@ -448,7 +500,8 @@ revoke execute on function
   from public, anon, authenticated;
 grant execute on function
   public.followup_save_version(uuid, uuid, text, text, text, text, text),
-  public.followup_record(uuid, uuid, text, uuid),
+  public.followup_record(uuid, uuid, text, uuid, uuid),
+  public.followup_handoff_open(uuid, uuid),
   public.followup_set_reminder(uuid, uuid, uuid, timestamptz, text),
   public.followup_cancel_reminder(uuid, uuid)
   to service_role;
