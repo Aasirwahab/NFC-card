@@ -1,4 +1,5 @@
 import { loadLeadFacts } from '@/lib/enrich/person/store';
+import { ConfirmAboutThem } from './confirm-about-them';
 import { RemoveAboutThem } from './remove-about-them';
 
 /**
@@ -41,7 +42,10 @@ export async function AboutThem({ sessionId }: { sessionId: string }) {
           From LinkedIn
           {found.fetchedAt ? ` · ${new Date(found.fetchedAt).toLocaleDateString('en-GB')}` : ''}
         </p>
-        <RemoveAboutThem sessionId={sessionId} />
+        <div className="flex flex-wrap items-center gap-2">
+          {!found.usedForPitch && <ConfirmAboutThem sessionId={sessionId} />}
+          <RemoveAboutThem sessionId={sessionId} />
+        </div>
       </div>
     </section>
   );

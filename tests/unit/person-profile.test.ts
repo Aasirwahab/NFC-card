@@ -7,6 +7,9 @@ vi.mock('@/lib/alert', () => ({ alert: vi.fn() }));
 vi.mock('@/app/(app)/sessions/[id]/edit/remove-about-them', () => ({
   RemoveAboutThem: () => null,
 }));
+vi.mock('@/app/(app)/sessions/[id]/edit/confirm-about-them', () => ({
+  ConfirmAboutThem: () => 'CONFIRM_BUTTON',
+}));
 
 import { createApifyProvider, parseApifyItem, PROFILE_MODE } from '@/lib/enrich/person/apify';
 import { createMockProvider } from '@/lib/enrich/person/mock';
@@ -620,6 +623,7 @@ describe('identity confidence for About them and the pitch', () => {
         const html = renderToStaticMarkup(panel);
         expect(html).toContain('Head of Operations at Acme Plant');
         expect(html.includes('Not sure this is them')).toBe(uncertain);
+        expect(html.includes('CONFIRM_BUTTON')).toBe(uncertain);
       } else {
         expect(stored.status).toBe('not_matched');
         expect(panel).toBeNull();

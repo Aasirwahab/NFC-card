@@ -6,6 +6,7 @@ import { spendDailyBudget } from '@/lib/security/budget';
 import { createApifyProvider } from './apify';
 import { CACHE_DAYS, type ProfileFetchDeps } from './profile';
 import { canonicalProfileUrl } from './store';
+import { profileNameMatch } from './match';
 import { factsSchema } from './types';
 import { enrichmentDisabled } from '@/lib/ai/models';
 import { hasConversation } from '@/lib/domain/pitch';
@@ -134,6 +135,43 @@ export async function removeLeadProfile(userId: string, sessionId: string): Prom
   });
   if (error) throw new Error(`profile remove failed: ${error.code}`);
   return data === true;
+}
+
+/**
+ * "Yes, that's them": for a CLOSE name match only, sets the lead's name to the profile's own
+ * spelling (read from the stored row, never from the client) so the facts become usable.
+ * Owner only. False when there is no matched profile, or the names are not a close match.
+ */
+export async function confirmLeadProfileName(userId: string, sessionId: string): Promise<boolean> {
+  const db = serviceClient();
+  const [{ data: row, error }, { data: session, error: sError }] = await Promise.all([
+    db
+      .from('lead_profile')
+      .select('profile_name, status, url')
+      .eq('session_id', sessionId)
+      .eq('user_id', userId)
+      .maybeSingle(),
+    db
+      .from('sessions')
+      .select('prospect_name, linkedin_url')
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .maybeSingle(),
+  ]);
+  if (error || sError) throw new Error(`profile confirm failed: ${(error ?? sError)?.code}`);
+  const name = row?.profile_name?.trim();
+  if (!row || !session || row.status !== 'done' || !name || name.length > 120) return false;
+  if (canonicalProfileUrl(session.linkedin_url) !== row.url) return false;
+  if (profileNameMatch(session.prospect_name, name) !== 'close') return false;
+  const { error: uError } = await db
+    .from('sessions')
+    .update({ prospect_name: name })
+    .eq('id', sessionId)
+    .eq('user_id', userId);
+  if (uError) throw new Error(`profile confirm failed: ${uError.code}`);
+  return true;
 }
 
 /**

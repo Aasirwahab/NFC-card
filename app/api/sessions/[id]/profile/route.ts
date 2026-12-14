@@ -1,7 +1,26 @@
 import { fail, json, withRep } from '@/lib/api';
-import { removeLeadProfile, requeuePitchForProfile } from '@/lib/enrich/person/deps';
+import {
+  confirmLeadProfileName,
+  removeLeadProfile,
+  requeuePitchForProfile,
+} from '@/lib/enrich/person/deps';
+import { personEnrichOn } from '@/lib/enrich/person/flag';
 import { isUuid } from '@/lib/domain/ids';
 import { sameOrigin } from '@/lib/security/origin';
+
+/**
+ * POST /api/sessions/[id]/profile — "Yes, that's them" for a close LinkedIn name match (T-083).
+ * Takes the profile's own spelling of the name from the stored row (never from the client) and
+ * re-queues the pitch so it is rewritten with the profile. Owner only; 404 when lookups are off.
+ */
+export const POST = withRep(async (rep, request, context: { params: Promise<{ id: string }> }) => {
+  const { id } = await context.params;
+  if (!personEnrichOn() || !isUuid(id)) return fail('not_found', 404);
+  if (!sameOrigin(request)) return fail('forbidden', 403);
+  if (!(await confirmLeadProfileName(rep.userId, id))) return fail('not_found', 404);
+  const requeued = await requeuePitchForProfile(id, rep.userId);
+  return json({ ok: true, requeued });
+});
 
 /**
  * DELETE /api/sessions/[id]/profile — "Not them? Remove" (T-068). Drops the LinkedIn facts for
