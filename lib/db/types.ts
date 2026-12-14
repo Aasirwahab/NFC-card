@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 28 tables by scripts/gen-types.ts.
+ * Generated from 31 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -516,6 +516,57 @@ export type Database = {
           },
         ];
       };
+      followup_draft_versions: {
+        Row: {
+          id: string;
+          draft_id: string;
+          session_id: string;
+          channel: string;
+          origin: string;
+          body: string;
+          subject: string | null;
+          gate_status: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          draft_id: string;
+          session_id: string;
+          channel: string;
+          origin: string;
+          body: string;
+          subject?: string | null;
+          gate_status: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          draft_id?: string;
+          session_id?: string;
+          channel?: string;
+          origin?: string;
+          body?: string;
+          subject?: string | null;
+          gate_status?: string;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'followup_draft_versions_draft_id_fkey';
+            columns: ['draft_id'];
+            isOneToOne: false;
+            referencedRelation: 'followup_drafts';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'followup_draft_versions_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: false;
+            referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       followup_drafts: {
         Row: {
           id: string;
@@ -545,8 +596,117 @@ export type Database = {
           {
             foreignKeyName: 'followup_drafts_session_id_fkey';
             columns: ['session_id'];
-            isOneToOne: true;
+            isOneToOne: false;
             referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      followup_events: {
+        Row: {
+          id: string;
+          session_id: string;
+          kind: string;
+          draft_version_id: string | null;
+          channel: string | null;
+          backfilled: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          session_id: string;
+          kind: string;
+          draft_version_id?: string | null;
+          channel?: string | null;
+          backfilled?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          session_id?: string;
+          kind?: string;
+          draft_version_id?: string | null;
+          channel?: string | null;
+          backfilled?: boolean;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'followup_events_draft_version_id_fkey';
+            columns: ['draft_version_id'];
+            isOneToOne: false;
+            referencedRelation: 'followup_draft_versions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'followup_events_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: false;
+            referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      followup_reminders: {
+        Row: {
+          id: string;
+          session_id: string;
+          user_id: string;
+          draft_version_id: string;
+          channel: string;
+          due_at: string;
+          timezone: string;
+          status: string;
+          ended_reason: string | null;
+          created_at: string;
+          ended_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          session_id: string;
+          user_id: string;
+          draft_version_id: string;
+          channel: string;
+          due_at: string;
+          timezone: string;
+          status?: string;
+          ended_reason?: string | null;
+          created_at?: string;
+          ended_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          session_id?: string;
+          user_id?: string;
+          draft_version_id?: string;
+          channel?: string;
+          due_at?: string;
+          timezone?: string;
+          status?: string;
+          ended_reason?: string | null;
+          created_at?: string;
+          ended_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'followup_reminders_draft_version_id_fkey';
+            columns: ['draft_version_id'];
+            isOneToOne: false;
+            referencedRelation: 'followup_draft_versions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'followup_reminders_session_id_fkey';
+            columns: ['session_id'];
+            isOneToOne: false;
+            referencedRelation: 'sessions';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'followup_reminders_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'users';
             referencedColumns: ['id'];
           },
         ];
