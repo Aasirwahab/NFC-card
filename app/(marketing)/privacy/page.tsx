@@ -103,7 +103,13 @@ export default function PrivacyPage() {
           <li>
             <strong>A public web search.</strong> They may have searched the web for your name and
             company to find your public LinkedIn link and company website, and chose which result
-            was you. We do not open or copy your LinkedIn page.
+            was you.
+          </li>
+          <li>
+            <strong>Your public LinkedIn profile.</strong> If the person you met adds your LinkedIn
+            link, a data provider reads your public profile (name, role, employer, earlier roles,
+            location and photo) so they can confirm it is you. It is shown only to them, never on
+            your page, and it is removed if they say it is not you.
           </li>
           <li>
             <strong>Your company&rsquo;s own website</strong>, for facts about what it does.
@@ -129,6 +135,7 @@ export default function PrivacyPage() {
           <li>Hosting and application delivery</li>
           <li>Database and authentication</li>
           <li>A language model provider, which generates the message text</li>
+          <li>A data provider that reads public LinkedIn profiles, only if your link was added</li>
           <li>Transactional email, only when you ask us to send you something</li>
           <li>Calendar booking, only if you book a meeting</li>
         </ul>
