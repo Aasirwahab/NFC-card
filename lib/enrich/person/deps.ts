@@ -145,7 +145,7 @@ export function cleanProfileName(raw: string | null | undefined): string {
     .trim();
 }
 
-export type ConfirmOutcome = 'confirmed' | 'not_found' | 'changed';
+export type ConfirmOutcome = { confirmed: string } | 'not_found' | 'changed';
 
 /**
  * "Yes, that's them": for a CLOSE name match only, sets the lead's name to the profile's own
@@ -192,7 +192,7 @@ export async function confirmLeadProfileName(
     .is('erasure_requested_at', null)
     .select('id');
   if (uError) throw new Error(`profile confirm failed: ${uError.code}`);
-  return updated?.length === 1 ? 'confirmed' : 'changed';
+  return updated?.length === 1 ? { confirmed: name } : 'changed';
 }
 
 /**

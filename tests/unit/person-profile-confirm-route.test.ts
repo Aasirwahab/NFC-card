@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.rep.mockResolvedValue({ userId: 'u1', email: 'a@b.co' });
   mocks.on.mockReturnValue(true);
-  mocks.confirm.mockResolvedValue('confirmed');
+  mocks.confirm.mockResolvedValue({ confirmed: 'Zaidh Zameer' });
   mocks.requeue.mockResolvedValue(true);
 });
 
@@ -42,7 +42,7 @@ describe('POST /api/sessions/[id]/profile', () => {
   it('confirms the name for the signed-in rep and re-queues the pitch', async () => {
     const res = await call();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, requeued: true });
+    expect(await res.json()).toEqual({ ok: true, requeued: true, name: 'Zaidh Zameer' });
     expect(mocks.confirm).toHaveBeenCalledWith('u1', ID);
     expect(mocks.requeue).toHaveBeenCalledWith(ID, 'u1');
   });
@@ -68,7 +68,9 @@ describe('POST /api/sessions/[id]/profile', () => {
   });
 
   it('two concurrent confirms re-queue once: only the one that changed the row', async () => {
-    mocks.confirm.mockResolvedValueOnce('confirmed').mockResolvedValueOnce('changed');
+    mocks.confirm
+      .mockResolvedValueOnce({ confirmed: 'Zaidh Zameer' })
+      .mockResolvedValueOnce('changed');
     const [a, b] = await Promise.all([call(), call()]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     expect(mocks.requeue).toHaveBeenCalledTimes(1);
@@ -82,6 +84,6 @@ describe('POST /api/sessions/[id]/profile', () => {
 
   it('still confirms when the pitch cannot be re-queued', async () => {
     mocks.requeue.mockResolvedValue(false);
-    expect(await (await call()).json()).toEqual({ ok: true, requeued: false });
+    expect(await (await call()).json()).toMatchObject({ ok: true, requeued: false });
   });
 });

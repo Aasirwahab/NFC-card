@@ -93,7 +93,7 @@ export function PitchTools({
         setError('A newer version has been written. Read it before deciding.');
         router.refresh();
       } else {
-        setError('Could not keep the safe note. Try again.');
+        setError('Could not keep the standard note. Try again.');
       }
     } finally {
       setBusy(false);
@@ -200,7 +200,7 @@ export function PitchTools({
           {safeNoteLive ? (
             <div className={signal.reviewActions}>
               <Button disabled={busy} onClick={keepSafeNote}>
-                {busy ? 'Saving…' : 'Keep safe note'}
+                {busy ? 'Saving…' : 'Keep standard note'}
               </Button>
               {editButtons}
             </div>

@@ -23,7 +23,7 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
     return fail('lead_changed', 409, { message: 'This lead changed, refresh and try again' });
   }
   const requeued = await requeuePitchForProfile(id, rep.userId);
-  return json({ ok: true, requeued });
+  return json({ ok: true, requeued, name: outcome.confirmed });
 });
 
 /**

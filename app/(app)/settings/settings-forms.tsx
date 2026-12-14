@@ -286,8 +286,8 @@ export function PitchVoiceForm({
     <form action={action}>
       <Panel title="When a page goes live">
         <p>
-          Your AI note goes live automatically, but if the AI can’t verify a claim, your safe note
-          goes live and the lead shows as “To check” on the board.
+          Your AI note goes live automatically, but if the AI can’t verify a claim, your standard
+          note goes live and the lead shows as “To check” on the board.
         </p>
         <label className="flex min-h-12 items-start gap-3">
           <input

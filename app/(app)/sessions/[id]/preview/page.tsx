@@ -13,6 +13,8 @@ import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
 import { heldForReview } from '@/lib/domain/render-state';
 import { ApprovePitch } from './approve-pitch';
 import { PitchTools } from './pitch-tools';
+import { PitchWaiting } from './pitch-waiting';
+import { isPitchWriting } from '../edit/pitch-refresh';
 import { WebsiteCheck } from './website-check';
 import { prospectFonts } from '@/app/c/[code]/fonts';
 import { isUuid } from '@/lib/domain/ids';
@@ -73,20 +75,24 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         {header}
         <ConnectCard id={id} title={title} label="Connect a card to share" />
         {hasConversation(stored) ? (
-          <>
-            <h2 className="mt-5 text-lg font-semibold">Draft pitch</h2>
-            {pitch ? <p className="mt-2 wrap-anywhere whitespace-pre-wrap">{pitch}</p> : null}
-            <PitchTools
-              sessionId={id}
-              shownPitch={pitch}
-              edited={Boolean(stored.rep_pitch)}
-              safeNoteLive={false}
-              unapprovedSafeNoteRevision={null}
-              canRate={Boolean(stored.generated_pitch)}
-              rating={rating}
-              draft
-            />
-          </>
+          pitch || !isPitchWriting(stored.enrichment_status) ? (
+            <>
+              <h2 className="mt-5 text-lg font-semibold">Draft pitch</h2>
+              {pitch ? <p className="mt-2 wrap-anywhere whitespace-pre-wrap">{pitch}</p> : null}
+              <PitchTools
+                sessionId={id}
+                shownPitch={pitch}
+                edited={Boolean(stored.rep_pitch)}
+                safeNoteLive={false}
+                unapprovedSafeNoteRevision={null}
+                canRate={Boolean(stored.generated_pitch)}
+                rating={rating}
+                draft
+              />
+            </>
+          ) : (
+            <PitchWaiting status={stored.enrichment_status} />
+          )
         ) : (
           <p className="mt-2">{CONVERSATION_REQUIRED}</p>
         )}
@@ -132,15 +138,13 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         <>
           <section className={signal.reviewCard} aria-labelledby="safe-note-heading">
             <h2 id="safe-note-heading" className="text-xl font-semibold">
-              We sent your safe note
+              Their page uses your standard note
             </h2>
-            <p className="text-ink-2 mt-1">
-              Their page uses your standard note. You can keep it live or send an edit.
-            </p>
+            <p className="text-ink-2 mt-1">You can keep it live or send an edit.</p>
           </section>
           <section className={`${signal.tile} mt-2`} aria-labelledby="live-note-heading">
             <h2 id="live-note-heading" className={signal.label}>
-              Live now · Safe note
+              Live now · Standard note
             </h2>
             <p className="mt-2 wrap-anywhere whitespace-pre-wrap">{pitchOnPage}</p>
           </section>

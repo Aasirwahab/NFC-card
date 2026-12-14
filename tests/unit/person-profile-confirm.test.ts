@@ -51,7 +51,7 @@ beforeEach(() => {
 
 describe('confirmLeadProfileName', () => {
   it('sets the lead name to the profile spelling for a close match', async () => {
-    expect(await confirmLeadProfileName('u1', 's1')).toBe('confirmed');
+    expect(await confirmLeadProfileName('u1', 's1')).toEqual({ confirmed: 'Zaidh Zameer' });
     expect(state.update).toHaveBeenCalledWith({ prospect_name: 'Zaidh Zameer' });
   });
 
@@ -85,7 +85,7 @@ describe('confirmLeadProfileName', () => {
       status: 'done',
       url: URL_A,
     };
-    expect(await confirmLeadProfileName('u1', 's1')).toBe('confirmed');
+    expect(await confirmLeadProfileName('u1', 's1')).toEqual({ confirmed: 'Zaidh Zameer' });
     expect(state.update).toHaveBeenCalledWith({ prospect_name: 'Zaidh Zameer' });
   });
 

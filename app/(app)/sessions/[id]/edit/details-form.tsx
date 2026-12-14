@@ -1403,7 +1403,7 @@ function EnrichmentStatus({
       ? 'Draft pitch ready.'
       : status === 'failed'
         ? 'The draft could not be written.'
-        : 'Writing a draft pitch.'
+        : 'Writing a draft pitch. About 30 seconds.'
     : status === 'completed'
       ? 'Page ready'
       : status === 'failed'

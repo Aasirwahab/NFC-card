@@ -1,6 +1,8 @@
 /** Statuses that mean the pitch is still being written: the screen must re-read until it lands. */
 const WRITING = new Set(['queued', 'processing']);
 
+export const isPitchWriting = (status: string) => WRITING.has(status);
+
 export const PITCH_REFRESH_EVERY_MS = 4_000;
 /** A job restarted by an edit can run a few minutes; past this the rep can reload by hand. */
 export const PITCH_REFRESH_FOR_MS = 5 * 60_000;

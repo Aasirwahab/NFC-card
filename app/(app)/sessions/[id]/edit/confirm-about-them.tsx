@@ -5,18 +5,19 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
 
-export const CONFIRMED_NOTE = 'Confirmed. Their page will be rewritten with this profile.';
+export const confirmedNote = (name: string) =>
+  `Confirmed. Name set to ${name}. Their page will be rewritten.`;
 
 /** "Yes, that's them": for a close name match, the server takes the profile's spelling. */
 export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
 
   // The refresh swaps this section, so it waits long enough for the note to be read.
   useEffect(() => {
-    if (!done) return;
+    if (done === null) return;
     const t = setTimeout(() => router.refresh(), 4000);
     return () => clearTimeout(t);
   }, [done, router]);
@@ -25,18 +26,21 @@ export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
     setBusy(true);
     setError('');
     try {
-      await apiSend(`/api/sessions/${encodeURIComponent(sessionId)}/profile`, 'POST');
-      setDone(true);
+      const res = await apiSend<{ name: string }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/profile`,
+        'POST',
+      );
+      setDone(res.name);
     } catch {
       setError('Could not confirm. It may have been removed.');
       setBusy(false);
     }
   }
 
-  if (done) {
+  if (done !== null) {
     return (
       <p role="status" className="bg-ok-bg text-ok rounded-lg px-3 py-2 text-sm font-medium">
-        {CONFIRMED_NOTE}
+        {confirmedNote(done)}
       </p>
     );
   }
