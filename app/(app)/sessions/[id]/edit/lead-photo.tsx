@@ -5,7 +5,15 @@ import { useState } from 'react';
 /** T-088: the LinkedIn photo, rep only. LinkedIn image links expire, so a failed load hides it. */
 export function LeadPhoto({ url, name }: { url: string; name: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return null;
+  // Re-check at render: only an https image link may reach <img>.
+  const safe = (() => {
+    try {
+      return new URL(url).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  })();
+  if (failed || !safe) return null;
   return (
     // eslint-disable-next-line @next/next/no-img-element -- remote, expiring URL; next/image would proxy and cache it
     <img
