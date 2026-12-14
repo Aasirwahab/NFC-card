@@ -1584,12 +1584,8 @@ function CardScan({
           'Reading photo…'
         ) : scanEnabled ? (
           <>
-            <span className="min-[360px]:hidden">
-              Scan card or QR
-            </span>
-            <span className="hidden min-[360px]:inline">
-              Scan card, badge or LinkedIn QR
-            </span>
+            <span className="min-[360px]:hidden">Scan card or QR</span>
+            <span className="hidden min-[360px]:inline">Scan card, badge or LinkedIn QR</span>
           </>
         ) : (
           'Scan LinkedIn or contact QR'
