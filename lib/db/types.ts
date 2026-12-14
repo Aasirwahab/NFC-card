@@ -4,7 +4,7 @@
  * Run `npm run db:types` after changing anything in supabase/migrations/.
  * CI fails if this file is out of date with the migrations.
  *
- * Generated from 31 tables by scripts/gen-types.ts.
+ * Generated from 32 tables by scripts/gen-types.ts.
  */
 
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[];
@@ -644,7 +644,7 @@ export type Database = {
           {
             foreignKeyName: 'followup_events_handoff_id_fkey';
             columns: ['handoff_id'];
-            isOneToOne: false;
+            isOneToOne: true;
             referencedRelation: 'followup_events';
             referencedColumns: ['id'];
           },

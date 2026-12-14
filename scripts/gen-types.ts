@@ -162,7 +162,17 @@ const FUNCTIONS = `    {
         Returns: string | null;
       };
       followup_record: {
-        Args: { p_session_id: string; p_user_id: string; p_kind: string; p_version_id: string | null };
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_kind: string;
+          p_version_id: string | null;
+          p_handoff_id?: string | null;
+        };
+        Returns: string | null;
+      };
+      followup_handoff_open: {
+        Args: { p_session_id: string; p_user_id: string };
         Returns: string | null;
       };
       followup_set_reminder: {
