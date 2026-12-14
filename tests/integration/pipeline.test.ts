@@ -1076,3 +1076,141 @@ describe('the plan step (pitch-v9)', () => {
     expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v12');
   });
 });
+
+describe('pitch-v13 behind PITCH_V13_ENABLED (v0.4)', () => {
+  const NOTE = 'Zorblaxian quintessa 4471 at Vexmoor, going through a divorce';
+
+  const WITH_FACT = `You mentioned that idle machines sit unnoticed until someone walks the yard. With seven depots spread across the Midlands, one useful step is to pick a single depot and log every machine that has not moved for five working days, then compare that list with the hire sheet each Friday. It shows quickly where the gaps are. Plant hire automation can take that weekly check off someone's desk later. Which depot would you start with?
+— Zaid`;
+
+  const GENERIC = `You mentioned that idle machines sit unnoticed until someone walks the yard. One useful step is to pick a single depot and log every machine that has not moved for five working days, then compare that list with the hire sheet each Friday. It shows quickly where the gaps are, and who should own them. Plant hire automation can take that weekly check off someone's desk later. Which depot would you start with?
+— Zaid`;
+
+  /** A v13 planner that picks the "seven depots" fact when it is offered, else none. */
+  function planV13Model() {
+    return new MockLanguageModelV4({
+      modelId: 'scripted-plan-v13',
+      doGenerate: async (options: LanguageModelV4CallOptions) => {
+        const seen = JSON.stringify(options.prompt);
+        const at = seen.indexOf('seven depots');
+        const id = at === -1 ? null : (seen.slice(0, at).match(/F\d/g)?.pop() ?? null);
+        const plan = {
+          conversation_point: 'Idle machines sit unnoticed until someone walks the yard.',
+          homework_fact_id: id,
+          homework_omitted_reason: id ? null : 'No company facts',
+          useful_action: 'Log machines idle for five days at one depot, weekly.',
+          best_service: 'Plant hire automation',
+          question: 'Which depot would you start with?',
+          never_mention: [],
+        };
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify(plan) }],
+          finishReason: { unified: 'stop' as const, raw: undefined },
+          usage: {
+            inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 0, text: 0, reasoning: undefined },
+          },
+          warnings: [],
+        };
+      },
+    });
+  }
+
+  const site = { 'https://buildrite.co.uk/': BUILDRITE_HOME };
+  const withSite = { prospect_email: 'tom@buildrite.co.uk', memorable_info: NOTE };
+
+  it('uses the fact the plan chose, commits pitch-v13, and no model ever sees the note', async () => {
+    const plan = planV13Model();
+    const pitch = scriptedPitchModel([WITH_FACT]);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: plan },
+      pitchModel: { id: 'p', model: pitch },
+    });
+    const { sessionId } = await prospect(withSite);
+    await drain(runner(web), 5);
+
+    const saved = await session(sessionId);
+    expect(saved.enrichment_status).toBe('completed');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v13');
+    expect(saved.generated_pitch).toBe(WITH_FACT);
+    const stored = saved.research as unknown as Record<string, { homework_fact_id: string }>;
+    expect(stored).not.toHaveProperty('plan');
+    expect(stored.plan_v13!.homework_fact_id).toMatch(/^F\d$/);
+    const writerSaw = JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt));
+    expect(writerSaw).toContain('homework_fact');
+    expect(writerSaw).toContain('seven depots');
+
+    const allSaw = JSON.stringify([
+      ...plan.doGenerateCalls.map((c) => c.prompt),
+      ...pitch.doGenerateCalls.map((c) => c.prompt),
+      ...web.researchModelMock.doGenerateCalls.map((c) => c.prompt),
+    ]);
+    for (const token of ['Zorblax', 'quintessa', '4471', 'Vexmoor', 'divorce']) {
+      expect(allSaw).not.toContain(token);
+    }
+  });
+
+  it('after one rewrite, falls back to the conversation-only note (gated too)', async () => {
+    // GENERIC ignores the chosen fact: rejected twice, then passes as the honest fallback.
+    const pitch = scriptedPitchModel([GENERIC]);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: pitch },
+    });
+    const { sessionId } = await prospect(withSite);
+    await drain(runner(web), 5);
+
+    const saved = await session(sessionId);
+    expect(saved.enrichment_status).toBe('completed');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v13-conversation');
+    expect(pitch.doGenerateCalls).toHaveLength(3);
+    expect(JSON.stringify(pitch.doGenerateCalls[1]!.prompt)).toContain(
+      'company fact the plan chose',
+    );
+    expect(JSON.stringify(pitch.doGenerateCalls[2]!.prompt)).not.toContain('homework_fact');
+    expect(web.logs.map((l) => l.event)).toContain('pitch_v13_fallback');
+  });
+
+  it('rejects to the template when the fallback fails the gate as well', async () => {
+    const pitch = scriptedPitchModel(['Good to meet you. — Zaid']);
+    const web = deps(
+      {},
+      {
+        pitchV13: true,
+        planModel: { id: 'plan', model: planV13Model() },
+        pitchModel: { id: 'p', model: pitch },
+      },
+    );
+    const { sessionId } = await prospect({});
+    await drain(runner(web), 5);
+    expect((await session(sessionId)).enrichment_status).toBe('failed');
+    expect(pitch.doGenerateCalls).toHaveLength(3);
+  });
+
+  it('switch off: plan-v3 and pitch-v12 exactly as before, no v13 plan', async () => {
+    const plan = planV13Model();
+    const web = deps(
+      {},
+      {
+        pitchV13: false,
+        planModel: { id: 'plan', model: plan },
+        pitchModel: { id: 'm', model: scriptedPitchModel(['mock']) },
+      },
+    );
+    const { sessionId } = await prospect({});
+    await drain(runner(web), 5);
+    expect((await session(sessionId)).research).not.toHaveProperty('plan_v13');
+    const planSaw = JSON.stringify(plan.doGenerateCalls[0]!.prompt);
+    expect(planSaw).toContain('their real business problem');
+    expect(planSaw).not.toContain('useful_action');
+  });
+
+  it('switch on without a plan model: pitch-v8, as with the plan switch off', async () => {
+    const web = deps({}, { pitchV13: true, planModel: undefined });
+    const { sessionId } = await prospect({});
+    await drain(runner(web), 5);
+    expect((await session(sessionId)).generated_pitch_prompt).toBe('pitch-v8');
+  });
+});

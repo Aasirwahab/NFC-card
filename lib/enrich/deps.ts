@@ -56,6 +56,7 @@ export function productionEnrichDeps(): EnrichDeps {
     researchModel: modelFor('research'),
     pitchModel: modelFor('pitch'),
     planModel: env.PLAN_PITCH_ENABLED ? modelFor('chat') : undefined,
+    pitchV13: env.PITCH_V13_ENABLED,
     personFacts: personFactsFor,
     log: (event, details) => console.log(JSON.stringify({ event, ...details })),
   };

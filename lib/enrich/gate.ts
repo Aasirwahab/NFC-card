@@ -1,6 +1,6 @@
 import { greeting } from '@/lib/domain/pitch';
 import { briefText, type Brief } from './brief';
-import type { Plan } from './plan';
+import type { Plan, PlanV13 } from './plan';
 
 /**
  * Step 6: the quality gate (spec §14.2). PURE and DETERMINISTIC.
@@ -37,7 +37,10 @@ export type GateCheck =
   | 'promises_booking'
   | 'wrong_name'
   | 'invented_statement'
-  | 'avoided_phrase';
+  | 'avoided_phrase'
+  | 'fact_unused'
+  | 'quotes_source'
+  | 'tracking_hint';
 
 export type GateFailure = { check: GateCheck; detail: string };
 
@@ -587,4 +590,119 @@ export function qualityGate(
   );
 
   return { pass: unique.length === 0, failures: unique, words: count };
+}
+
+// --------------------------------------------------------------- pitch-v13
+
+export const MIN_WORDS_V13 = 60;
+export const MAX_WORDS_V13 = 90;
+
+/**
+ * Wording that shows we watched them online. Broader than REVEALS_RESEARCH, and v13 only, so the
+ * v12 gate is unchanged while the switch is off.
+ */
+const TRACKING_HINT = new RegExp(
+  [
+    String.raw`\b(?:i|we)\s+(?:saw|noticed|spotted|read|came across|found)\b`,
+    String.raw`\b(?:i|we)(?:['’]ve| have)\s+(?:seen|noticed|spotted|read|been (?:following|reading|watching))\b`,
+    String.raw`\bon your (?:site|blog|page|profile|feed|channel|careers page)\b`,
+    String.raw`\byour (?:recent |latest )?(?:post|posts|blog|article|press release|announcement|job (?:ad|advert|posting)s?)\b`,
+    String.raw`\baccording to\b`,
+  ].join('|'),
+  'i',
+);
+
+/** A quoted span of four or more words: a source being quoted, not a note being written. */
+const QUOTED_SPAN = /["“”][^"“”\n]*?\S+\s+\S+\s+\S+\s+\S+[^"“”\n]*["“”]/;
+
+/** Words a fact uses that say nothing specific about the company. */
+const FACT_FILLER = stems(
+  'across around through within based include including operate operates offer offers provide provides company business',
+);
+
+/**
+ * A fact's key terms: its content words and numbers, minus filler and minus every word the note
+ * could use without the fact (names, the services, the problem, the event). Using those proves
+ * nothing about the fact.
+ */
+function factTerms(fact: string, brief: Brief): string[] {
+  const without = stems(
+    [
+      brief.prospect.company,
+      brief.business.name,
+      brief.business.tagline,
+      ...brief.business.services,
+      ...brief.problems,
+      brief.customProblem,
+      brief.eventName,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+  const numbers = fact.match(/\b\d[\d,.]*\b/g)?.map((n) => n.replace(/[,.]+$/, '')) ?? [];
+  const words = [...stems(fact)].filter((s) => !without.has(s) && !FACT_FILLER.has(s));
+  return [...new Set([...words, ...numbers])];
+}
+
+/**
+ * True when some sentence of `body` depends on `fact`: it carries at least two of the fact's key
+ * terms (one, when the fact has only one). Deterministic, and not a verbatim check: the writer
+ * is told to put the fact in its own words.
+ */
+export function usesFact(body: string, fact: string, brief: Brief): boolean {
+  const key = factTerms(fact, brief);
+  if (key.length === 0) return false;
+  const need = Math.min(2, key.length);
+  return body.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const s = stems(sentence);
+    const nums = new Set(sentence.match(/\b\d[\d,.]*\b/g)?.map((n) => n.replace(/[,.]+$/, '')));
+    return key.filter((k) => s.has(k) || nums.has(k)).length >= need;
+  });
+}
+
+/**
+ * The v13 gate: every v12 check (privacy, claims, names, tells, closing question), with v13's
+ * length (60–90 words) and no call-to-action wording required (the page has the buttons; the
+ * note ends on a question). Plus: when the plan names a fact, a sentence must depend on it; the
+ * fact is never quoted; no quoted spans; no hint that we tracked them online. Pure.
+ *
+ * Every failure detail is fixed text: it goes into the retry's instructions, and must never
+ * carry website text (untrusted) or anything from the note.
+ */
+export function qualityGateV13(
+  body: string,
+  brief: Brief,
+  plan: Pick<PlanV13, 'never_mention'>,
+  fact: string | null,
+): GateResult {
+  const base = qualityGate(body, brief, plan);
+  if (!body.trim()) return base;
+  const failures = base.failures.filter(
+    (f) => f.check !== 'length' && f.check !== 'no_call_to_action',
+  );
+  const fail = (check: GateCheck, detail: string) => failures.push({ check, detail });
+  const trimmed = body.trim();
+
+  if (base.words < MIN_WORDS_V13 || base.words > MAX_WORDS_V13) {
+    fail('length', `${base.words} words; must be ${MIN_WORDS_V13}-${MAX_WORDS_V13}`);
+  }
+  if (TRACKING_HINT.test(trimmed)) {
+    fail('tracking_hint', 'hints that we looked them up or watched them online');
+  }
+  if (QUOTED_SPAN.test(trimmed)) {
+    fail('quotes_source', 'quotes something in quotation marks: say it in your own words');
+  }
+  if (fact) {
+    if (echoesVerbatim(trimmed, fact, { run: 6 })) {
+      fail('quotes_source', 'copies the company fact word for word: say it in your own words');
+    }
+    if (!usesFact(trimmed, fact, brief)) {
+      fail('fact_unused', 'the advice must use the company fact the plan chose, in your own words');
+    }
+  }
+
+  const unique = failures.filter(
+    (f, i) => failures.findIndex((g) => g.check === f.check && g.detail === f.detail) === i,
+  );
+  return { pass: unique.length === 0, failures: unique, words: base.words };
 }

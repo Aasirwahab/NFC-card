@@ -93,6 +93,89 @@ function pickService(chosen: string, problem: string, services: string[], never:
   return clip(best, 200);
 }
 
+// ------------------------------------------------------------- pitch-v13
+
+/**
+ * The v13 plan (plan-v4): what to recall from the conversation, one useful, safe thing to give
+ * them in the message, and one easy question. A company fact (by id, "F1".."F4") only when it
+ * changes the advice; otherwise null and a short reason. Behind PITCH_V13_ENABLED.
+ */
+export const planV13Schema = z.object({
+  conversation_point: z
+    .string()
+    .max(300)
+    .describe('What they said that the note should recall, in one sentence, rephrased.'),
+  homework_fact_id: z
+    .string()
+    .max(4)
+    .nullable()
+    .describe('The id of ONE company fact that changes the advice, or null.'),
+  homework_omitted_reason: z
+    .string()
+    .max(200)
+    .nullable()
+    .describe('When homework_fact_id is null: why no fact was used.'),
+  useful_action: z
+    .string()
+    .max(300)
+    .describe('One concrete, safe thing they can do, useful even if they never buy.'),
+  best_service: z
+    .string()
+    .max(200)
+    .describe('Exactly one service from the business list that fits best, or "".'),
+  question: z.string().max(160).describe('One short question they can answer in a line.'),
+  never_mention: z
+    .array(z.string().max(200))
+    .max(10)
+    .describe('Anything personal or sensitive about the person.'),
+});
+
+export type PlanV13 = z.infer<typeof planV13Schema>;
+
+/** The id the planner sees for each verified company fact: F1, F2, ... */
+export const factId = (index: number) => `F${index + 1}`;
+
+/**
+ * Run before the writer sees a v13 plan. Same idea as sanitizePlan: every field capped and
+ * cleaned, any string naming a never_mention item dropped. The fact id must name one of the
+ * brief's own verified facts, and one that does not itself name a private item; otherwise it is
+ * cleared with a fixed reason. A fact id with no reason becomes 'not_given'. Pure.
+ */
+export function sanitizePlanV13(plan: PlanV13, facts: string[], services: string[]): PlanV13 {
+  const never = plan.never_mention.map((n) => clip(n, 200)).filter(Boolean);
+  const keep = (text: string, max: number) => {
+    const t = clip(text, max);
+    return never.some((item) => mentionsPrivateItem(t, item)) ? '' : t;
+  };
+  const wanted = (plan.homework_fact_id ?? '').trim().toUpperCase();
+  const index = facts.findIndex((_, i) => factId(i) === wanted);
+  const fact = index === -1 ? null : facts[index]!;
+  const safeFact = fact !== null && !never.some((item) => mentionsPrivateItem(fact, item));
+  const reason = !wanted
+    ? keep(plan.homework_omitted_reason ?? '', 200) || 'not_given'
+    : index === -1
+      ? 'unknown_fact'
+      : safeFact
+        ? null
+        : 'fact_names_private_detail';
+  const conversation = keep(plan.conversation_point, 300);
+  return {
+    conversation_point: conversation,
+    homework_fact_id: reason === null ? wanted : null,
+    homework_omitted_reason: reason,
+    useful_action: keep(plan.useful_action, 300),
+    best_service: pickService(plan.best_service, conversation, services, never),
+    question: keep(plan.question, 160),
+    never_mention: never,
+  };
+}
+
+/** The fact a sanitised v13 plan names, or null. */
+export function homeworkFact(plan: Pick<PlanV13, 'homework_fact_id'>, facts: string[]) {
+  const i = facts.findIndex((_, n) => factId(n) === plan.homework_fact_id);
+  return i === -1 ? null : facts[i]!;
+}
+
 /**
  * Run before the writer sees the plan. The planner reads untrusted LinkedIn and website text,
  * so it could copy a sensitive detail into a field the writer is allowed to use. Any such

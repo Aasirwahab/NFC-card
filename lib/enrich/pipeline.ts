@@ -14,17 +14,31 @@ import {
   domainFromWebsite,
   pageNamesCompany,
 } from './domain';
-import { qualityGate, type GateFailure } from './gate';
+import { qualityGate, qualityGateV13, type GateFailure, type GateResult } from './gate';
 import { htmlToText } from './html';
-import { planSchema, sanitizePlan, type Plan } from './plan';
+import {
+  homeworkFact,
+  planSchema,
+  planV13Schema,
+  sanitizePlan,
+  sanitizePlanV13,
+  type Plan,
+  type PlanV13,
+} from './plan';
 import {
   PITCH_PROMPT_VERSION,
   PITCH_PROMPT_VERSION_NO_PLAN,
+  PITCH_PROMPT_VERSION_V13,
+  PITCH_PROMPT_VERSION_V13_CONVERSATION,
   PLAN_PROMPT_VERSION,
+  PLAN_PROMPT_VERSION_V13,
   pitchPrompt,
+  pitchPromptV13,
   planPrompt,
+  planPromptV13,
   researchPrompt,
 } from './prompts';
+import type { z } from 'zod';
 import {
   EMPTY_RESEARCH,
   researchOutputSchema,
@@ -98,6 +112,8 @@ export type EnrichDeps = {
   pitchModel: ModelHandle;
   /** Reads the conversation into a plan before the pitch. Absent: no plan step, pitch-v8 as before. */
   planModel?: ModelHandle;
+  /** PITCH_V13_ENABLED: plan-v4 + pitch-v13 instead of plan-v3 + pitch-v12. Needs planModel. */
+  pitchV13?: boolean;
   /** LinkedIn profile facts for the lead (only the plan step reads them). Absent or failing: none. */
   personFacts?(sessionId: string): Promise<string[]>;
   personFactsTimeoutMs?: number;
@@ -322,9 +338,31 @@ async function research(
  * pitch is written exactly as before (pitch-v8). Checkpointed, so a retry does not re-plan.
  */
 async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promise<Plan | null> {
+  return planWith(planPrompt(brief), planSchema, deps, ctx, (output) =>
+    sanitizePlan(output, brief.business.services),
+  );
+}
+
+/** The v13 plan (plan-v4): same rules as makePlan — optional, never blocks, never waits. */
+async function makePlanV13(
+  brief: Brief,
+  deps: EnrichDeps,
+  ctx: JobContext,
+): Promise<PlanV13 | null> {
+  return planWith(planPromptV13(brief), planV13Schema, deps, ctx, (output) =>
+    sanitizePlanV13(output, brief.facts, brief.business.services),
+  );
+}
+
+async function planWith<S extends z.ZodType, P>(
+  { instructions, prompt }: { instructions: string; prompt: string },
+  schema: S,
+  deps: EnrichDeps,
+  ctx: JobContext,
+  sanitize: (output: z.infer<S>) => P,
+): Promise<P | null> {
   const model = deps.planModel;
   if (!model) return null;
-  const { instructions, prompt } = planPrompt(brief);
   let release: (() => Promise<void>) | null = null;
   try {
     // Never waits for a slot: a busy model means no plan, not a delayed pitch.
@@ -334,10 +372,10 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
       model: model.model,
       instructions,
       prompt,
-      output: Output.object({ schema: planSchema }),
+      output: Output.object({ schema }),
       abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
     });
-    return sanitizePlan(output, brief.business.services);
+    return sanitize(output as z.infer<S>);
   } catch (error) {
     // A fixed category only: the model's own message may quote untrusted input.
     const name = error instanceof Error ? error.name : '';
@@ -360,7 +398,14 @@ async function writePitch(
   deps: EnrichDeps,
   ctx: JobContext,
 ): Promise<string> {
-  const { instructions, prompt } = pitchPrompt(brief, failures, plan);
+  return writeWith(pitchPrompt(brief, failures, plan), deps, ctx);
+}
+
+async function writeWith(
+  { instructions, prompt }: { instructions: string; prompt: string },
+  deps: EnrichDeps,
+  ctx: JobContext,
+): Promise<string> {
   const { text } = await withModelSlot(deps, ctx, () =>
     generateText({
       model: deps.pitchModel.model,
@@ -432,33 +477,79 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.
     // No plan model wired: no plan step at all (no 35 s budget, no checkpoint).
-    const plan = deps.planModel
-      ? ((await step(
-          `plan@${PLAN_PROMPT_VERSION}`,
-          STEP_MS.plan,
-          async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
-        )) as unknown as Plan | null)
-      : null;
-    const promptVersion = plan ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN;
+    const planV13 =
+      deps.pitchV13 && deps.planModel
+        ? ((await step(
+            `plan@${PLAN_PROMPT_VERSION_V13}`,
+            STEP_MS.plan,
+            async () => (await makePlanV13(brief, deps, ctx)) as unknown as Json,
+          )) as unknown as PlanV13 | null)
+        : null;
+    const plan =
+      deps.planModel && !deps.pitchV13
+        ? ((await step(
+            `plan@${PLAN_PROMPT_VERSION}`,
+            STEP_MS.plan,
+            async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
+          )) as unknown as Plan | null)
+        : null;
+
+    /** One draft, its gate verdict and, on failure, one stricter retry naming the faults (§14.2). */
+    const draft = async (
+      version: string,
+      write: (failures: GateFailure[]) => Promise<string>,
+      gate: (text: string) => GateResult,
+    ) => {
+      let text = await step(`pitch@${version}`, STEP_MS.pitch, () => write([]));
+      let result = gate(text);
+      const first = result.failures;
+      if (!result.pass) {
+        deps.log('quality_gate_retry', { sessionId, failures: first.map((f) => f.check) });
+        text = await step(`pitch_strict@${version}`, STEP_MS.pitch, () => write(first));
+        result = gate(text);
+      }
+      return { pitch: text, verdict: result, firstFailures: first, promptVersion: version };
+    };
+
+    let drafted: Awaited<ReturnType<typeof draft>>;
     // Stored with the research so the rep can read it; the prospect's page never does.
-    const stored: Research & { plan?: Plan } = plan ? { ...found, plan } : found;
+    let stored: Research & { plan?: Plan; plan_v13?: PlanV13 } = found;
 
-    const pitchKey = `pitch@${promptVersion}`;
-    let pitch = await step(pitchKey, STEP_MS.pitch, () => writePitch(brief, [], plan, deps, ctx));
-    let verdict = qualityGate(pitch, brief, plan);
-    const firstFailures = verdict.failures;
-
-    if (!verdict.pass) {
-      // §14.2: re-run step 5 only, once, with a stricter prompt naming the faults.
-      deps.log('quality_gate_retry', {
-        sessionId,
-        failures: verdict.failures.map((f) => f.check),
-      });
-      pitch = await step(`pitch_strict@${promptVersion}`, STEP_MS.pitch, () =>
-        writePitch(brief, verdict.failures, plan, deps, ctx),
+    if (planV13) {
+      stored = { ...found, plan_v13: planV13 };
+      const fact = homeworkFact(planV13, brief.facts);
+      drafted = await draft(
+        PITCH_PROMPT_VERSION_V13,
+        (failures) => writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx),
+        (text) => qualityGateV13(text, brief, planV13, fact),
       );
-      verdict = qualityGate(pitch, brief, plan);
+      if (!drafted.verdict.pass) {
+        // The honest fallback: the same note from the conversation alone, no company fact,
+        // gated by the same rules. One draft; if it fails too, the template.
+        deps.log('pitch_v13_fallback', {
+          sessionId,
+          failures: drafted.verdict.failures.map((f) => f.check),
+        });
+        const version = PITCH_PROMPT_VERSION_V13_CONVERSATION;
+        const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
+          writeWith(pitchPromptV13(brief, planV13, null), deps, ctx),
+        );
+        drafted = {
+          pitch: text,
+          verdict: qualityGateV13(text, brief, planV13, null),
+          firstFailures: drafted.firstFailures,
+          promptVersion: version,
+        };
+      }
+    } else {
+      if (plan) stored = { ...found, plan };
+      drafted = await draft(
+        plan ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN,
+        (failures) => writePitch(brief, failures, plan, deps, ctx),
+        (text) => qualityGate(text, brief, plan),
+      );
     }
+    const { pitch, verdict, firstFailures, promptVersion } = drafted;
 
     const outcome = verdict.pass
       ? await deps.commit({

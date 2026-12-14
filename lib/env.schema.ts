@@ -87,6 +87,16 @@ export const serverEnvSchema = z
         .default('false')
         .transform((v) => v === 'true'),
     ),
+    /**
+     * Pitch v13 (plan-v4 + pitch-v13: recall, one useful action, one question, a fact only when it
+     * changes the advice). Needs PLAN_PITCH_ENABLED too. Off = pitch-v12 exactly as before.
+     */
+    PITCH_V13_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
     /** Pinned, because an alias like ~typesafe/jev-latest can change behaviour under us. */
     JEV_MODEL: blankAsUnset(z.string().default('typesafe/jev-1.13')),
 

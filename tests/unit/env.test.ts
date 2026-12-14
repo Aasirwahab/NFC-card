@@ -35,6 +35,16 @@ describe('server environment (§22.3)', () => {
     );
   });
 
+  it('keeps pitch v13 off unless asked (kill switch)', () => {
+    expect(serverEnvSchema.parse(valid).PITCH_V13_ENABLED).toBe(false);
+    expect(serverEnvSchema.parse({ ...valid, PITCH_V13_ENABLED: '' }).PITCH_V13_ENABLED).toBe(
+      false,
+    );
+    expect(serverEnvSchema.parse({ ...valid, PITCH_V13_ENABLED: 'true' }).PITCH_V13_ENABLED).toBe(
+      true,
+    );
+  });
+
   it('rejects a missing required secret (Phase 0 done-when)', () => {
     for (const key of Object.keys(valid) as (keyof typeof valid)[]) {
       const without: Partial<typeof valid> = { ...valid };
