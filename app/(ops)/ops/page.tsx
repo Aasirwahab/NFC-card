@@ -43,7 +43,11 @@ export default async function OpsHome({ searchParams }: PageProps<'/ops'>) {
 
       {error ? (
         <p className="text-crit mt-3 text-[13px]" role="alert">
-          {error === 'user_not_found' ? 'That user does not exist.' : 'Check the batch details.'}
+          {error === 'user_not_found'
+            ? 'That user does not exist.'
+            : error === 'alert_resolve_failed'
+              ? 'Could not resolve that alert. Try again.'
+              : 'Check the batch details.'}
         </p>
       ) : null}
 

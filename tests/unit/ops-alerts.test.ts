@@ -5,6 +5,7 @@ const m = vi.hoisted(() => ({
   audit: vi.fn(),
   updated: [] as unknown[],
   rows: [{ id: 7 }] as { id: number }[],
+  error: null as { code: string } | null,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -28,7 +29,11 @@ vi.mock('@/lib/db/service', () => ({
     from: () => ({
       update: (v: unknown) => {
         m.updated.push(v);
-        const chain = { eq: () => chain, is: () => chain, select: async () => ({ data: m.rows }) };
+        const chain = {
+          eq: () => chain,
+          is: () => chain,
+          select: async () => ({ data: m.rows, error: m.error }),
+        };
         return chain;
       },
     }),
@@ -48,6 +53,7 @@ const form = (id: string) => {
 beforeEach(() => {
   m.isStaff = true;
   m.updated = [];
+  m.error = null;
   m.audit.mockReset();
 });
 
@@ -68,5 +74,14 @@ describe('resolveAlertAction', () => {
   it('ignores a bad id', async () => {
     await resolveAlertAction(form('abc'));
     expect(m.updated).toHaveLength(0);
+  });
+
+  it('surfaces a database failure instead of treating it as a no-op', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.error = { code: 'XX000' };
+    await expect(resolveAlertAction(form('7'))).rejects.toThrow(
+      'REDIRECT:/ops?error=alert_resolve_failed',
+    );
+    expect(m.audit).not.toHaveBeenCalled();
   });
 });

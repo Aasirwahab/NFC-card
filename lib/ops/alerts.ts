@@ -23,14 +23,20 @@ export async function listOpenAlerts(): Promise<StaffAlert[]> {
   return error ? [] : (data ?? []);
 }
 
-export async function resolveAlert(id: number, by: string): Promise<boolean> {
-  const { data } = await serviceClient()
+export type ResolveResult = 'resolved' | 'already' | 'failed';
+
+export async function resolveAlert(id: number, by: string): Promise<ResolveResult> {
+  const { data, error } = await serviceClient()
     .from('staff_alerts')
     .update({ resolved_at: new Date().toISOString(), resolved_by: by })
     .eq('id', id)
     .is('resolved_at', null)
     .select('id');
-  return Boolean(data?.length);
+  if (error) {
+    console.error(JSON.stringify({ event: 'alert_resolve_failed', alertId: id, code: error.code }));
+    return 'failed';
+  }
+  return data?.length ? 'resolved' : 'already';
 }
 
 const DESCRIPTIONS: Record<string, string> = {

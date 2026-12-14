@@ -235,7 +235,9 @@ export async function resolveAlertAction(formData: FormData): Promise<void> {
   const staff = await requireStaff();
   const parsed = z.coerce.number().int().positive().safeParse(formData.get('id'));
   if (!parsed.success) return;
-  if (await resolveAlert(parsed.data, staff.email)) {
+  const result = await resolveAlert(parsed.data, staff.email);
+  if (result === 'failed') redirect('/ops?error=alert_resolve_failed');
+  if (result === 'resolved') {
     await audit({
       actor: staff.email,
       action: 'resolve_alert',

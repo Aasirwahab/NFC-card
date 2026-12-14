@@ -28,13 +28,28 @@ export function alert(event: string, details: Record<string, unknown>): void {
   }
 }
 
-const SECRETISH = /key|token|secret|password|passwd|cookie|authorization|email|phone|name/i;
+const SECRETISH =
+  /key|token|secret|password|passwd|cookie|authorization|email|phone|name|auth|bearer|dsn|url|ip|address|message|error|header|body/i;
+
+const VALUE_PATTERNS: RegExp[] = [
+  /bearer\s+\S+/gi,
+  /[a-z][a-z0-9+.-]*:\/\/\S+/gi, // URLs (credentials, query strings)
+  /[^\s@]+@[^\s@]+\.[^\s@]+/g, // emails
+  /\+?\d[\d\s().-]{7,}\d/g, // phone numbers
+  /\b[A-Fa-f0-9]{24,}\b/g, // long hex
+  /\b[A-Za-z0-9_+/=-]{32,}\b/g, // long base64 / token-like
+];
+
+/** Replace anything in a string value that looks like a secret or personal detail. */
+export function scrubValue(value: string): string {
+  return VALUE_PATTERNS.reduce((v, re) => v.replace(re, '[redacted]'), value);
+}
 
 /** The reason that tells two alerts of one event apart (e.g. which limit failed). */
 export function reasonKey(details: Record<string, unknown>): string {
   for (const k of ['reason', 'limit', 'budget', 'type', 'source']) {
     const v = details[k];
-    if (typeof v === 'string' || typeof v === 'number') return String(v).slice(0, 120);
+    if (typeof v === 'string' || typeof v === 'number') return scrubValue(String(v)).slice(0, 120);
   }
   return '';
 }
@@ -46,7 +61,7 @@ export function safeDetails(
   const out: Record<string, string | number | boolean> = {};
   for (const [k, v] of Object.entries(details).slice(0, 20)) {
     if (SECRETISH.test(k)) continue;
-    if (typeof v === 'string') out[k] = v.slice(0, 200);
+    if (typeof v === 'string') out[k] = scrubValue(v).slice(0, 200);
     else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
   }
   return out;

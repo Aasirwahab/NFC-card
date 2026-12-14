@@ -52,4 +52,25 @@ describe('alert', () => {
     expect(m.notify).toHaveBeenCalledWith('job_dead', { jobId: 'j1' });
     expect(console.error).toHaveBeenCalled();
   });
+
+  it('scrubs secret-looking values and reason keys, and drops risky keys', async () => {
+    alert('job_dead', {
+      reason: 'failed for bob@example.com',
+      note: 'Bearer abc.def.ghi at https://u:p@host/x?token=1 call +44 7700 900123',
+      blob: 'a'.repeat(40),
+      hex: 'deadbeef'.repeat(4),
+      errorText: 'x',
+      ok: 'plain',
+    });
+    await m.after.mock.calls[0]![0];
+    const args = m.rpc.mock.calls[0]![1];
+    expect(args.p_key).toBe('failed for [redacted]');
+    expect(args.p_details).toEqual({
+      reason: 'failed for [redacted]',
+      note: '[redacted] at [redacted] call [redacted]',
+      blob: '[redacted]',
+      hex: '[redacted]',
+      ok: 'plain',
+    });
+  });
 });
