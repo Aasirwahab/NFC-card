@@ -75,7 +75,15 @@ export function revisionFailures(text: string, input: RefineInput, priv: Private
   const context = `${input.draft}\n${input.point ?? ''}`;
   for (const failure of claimFailures(body, context, null)) out.push(failure.check);
   if (URL_OR_CONTACT.test(body) && !URL_OR_CONTACT.test(input.draft)) out.push('adds_contact');
-  if (priv.privateNote && echoesVerbatim(body, priv.privateNote, { run: NOTE_RUN }))
+  // The draft never carries the note, so a run of even 3 note words that the draft does not
+  // already have is a leak (the pitch's 5-word run misses a short note).
+  const noteRun = { run: 3, wholeIfShort: true, minWords: 1 };
+  if (
+    priv.privateNote &&
+    (echoesVerbatim(body, priv.privateNote, { run: NOTE_RUN }) ||
+      (echoesVerbatim(body, priv.privateNote, noteRun) &&
+        !echoesVerbatim(input.draft, priv.privateNote, noteRun)))
+  )
     out.push('echoes_note');
   if (priv.neverMention.some((item) => mentionsPrivateItem(body, item))) out.push('private_item');
   // The names stay: a rewrite must still greet the right person and sign as the rep.

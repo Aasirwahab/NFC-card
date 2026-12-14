@@ -256,6 +256,7 @@ declare
   v_draft uuid;
   v_version uuid;
 begin
+  perform public.lock_session_tree(p_session_id); -- advisory locks before any row lock
   v_session := public.followup_own_session(p_session_id, p_user_id);
   if v_session.id is null then return null; end if;
 
@@ -293,6 +294,7 @@ declare
   v_channel text;
   v_event uuid;
 begin
+  perform public.lock_session_tree(p_session_id); -- advisory locks before any row lock
   v_session := public.followup_own_session(p_session_id, p_user_id);
   if v_session.id is null then return null; end if;
 
@@ -356,6 +358,7 @@ declare
   v_channel text;
   v_id uuid;
 begin
+  perform public.lock_session_tree(p_session_id); -- advisory locks before any row lock
   v_session := public.followup_own_session(p_session_id, p_user_id);
   if v_session.id is null then return null; end if;
   select channel into v_channel from public.followup_draft_versions
@@ -385,6 +388,7 @@ as $fn$
 declare
   v_session public.sessions;
 begin
+  perform public.lock_session_tree(p_session_id); -- advisory locks before any row lock
   v_session := public.followup_own_session(p_session_id, p_user_id);
   if v_session.id is null then return false; end if;
   perform public.followup_end_reminders(p_session_id, 'cancelled', 'rep');

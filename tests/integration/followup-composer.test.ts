@@ -57,7 +57,7 @@ const remind = (db: TestDb, sessionId: string, userId: string, version: string) 
 const reminders = (db: TestDb, sessionId: string) =>
   db
     .query<{ status: string; ended_reason: string | null }>(
-      'select status, ended_reason from public.followup_reminders where session_id = $1 order by created_at, id',
+      'select status, ended_reason from public.followup_reminders where session_id = $1 order by ended_reason, created_at',
       [sessionId],
     )
     .then((r) => r.rows);

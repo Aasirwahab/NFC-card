@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
  * 2026-12-11); everything after it is pending. Move LAST_APPLIED forward after each release.
  */
 const LAST_APPLIED = '20261207120000';
-const RUNBOOKS = ['docs/RELEASE-v0.3.0.md', 'docs/RELEASE-team-plan.md'];
+const RUNBOOKS = ['docs/RELEASE-v0.3.0.md', 'docs/RELEASE-team-plan.md', 'docs/RELEASE-v0.4.0.md'];
 
 describe('release runbooks cover every pending migration', () => {
   const pending = readdirSync('supabase/migrations')

@@ -141,6 +141,29 @@ const SEEDS: Seed[] = [
     childOfSession: true,
   },
   {
+    table: 'followup_draft_versions',
+    sql: (x) =>
+      `insert into public.followup_draft_versions (draft_id, session_id, channel, origin, body, gate_status)
+       values ((select id from public.followup_drafts where session_id = ${q(x.s)} limit 1),
+               ${q(x.s)}, 'email', 'own', 'v${x.n}', 'unchecked')`,
+    childOfSession: true,
+  },
+  {
+    table: 'followup_events',
+    sql: (x) =>
+      `insert into public.followup_events (session_id, kind) values (${q(x.s)}, 'marked_replied')`,
+    childOfSession: true,
+  },
+  {
+    table: 'followup_reminders',
+    sql: (x) =>
+      `insert into public.followup_reminders (session_id, user_id, draft_version_id, channel, due_at, timezone, status, ended_reason, ended_at)
+       values (${q(x.s)}, ${q(x.u)},
+               (select id from public.followup_draft_versions where session_id = ${q(x.s)} limit 1),
+               'email', now(), 'UTC', 'done', 'sent', now())`,
+    childOfSession: true,
+  },
+  {
     table: 'prospect_requests',
     sql: (x) =>
       `insert into public.prospect_requests (session_id, kind, channel, contact_value, consent_version, requester_token_hash)
