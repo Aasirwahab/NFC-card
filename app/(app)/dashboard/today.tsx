@@ -5,7 +5,9 @@ import { Avatar, buildLead } from '../lead-card';
 import { RequestRefresh } from './request-refresh';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import { boardDateContext, boardTimestamp, peopleHref } from '@/lib/rep/board';
-import { todayMode, todaySections } from '@/lib/rep/today';
+import { todayMode, todaySections, type DueFollowup } from '@/lib/rep/today';
+import { tabHref } from '@/lib/domain/lead-tabs';
+import { composerChannelLabels, type ComposerChannel } from '@/lib/followup/composer';
 import styles from '../signal.module.css';
 
 type Lead = ReturnType<typeof buildLead>;
@@ -18,7 +20,10 @@ export function Today({
   phoneOff = false,
   now,
   action,
+  due = [],
 }: {
+  /** Composer reminders that are due (v0.4; empty when the composer is off). */
+  due?: DueFollowup[];
   sessions: BoardSession[];
   events: EventSummary[];
   timezone: string;
@@ -121,7 +126,32 @@ export function Today({
         </section>
       ) : null}
 
-      {sections.allClear ? (
+      {due.length ? (
+        <section id="follow-up-due" className={styles.leadGroup} aria-labelledby="today-due">
+          <SectionHead
+            id="today-due"
+            title={`Follow up due · ${due.length}`}
+            note="You asked to be reminded"
+          />
+          {due.map((item) => (
+            <Link
+              key={item.sessionId}
+              href={tabHref(item.sessionId, 'follow')}
+              className={`${styles.tile} flex min-h-11 items-center justify-between gap-2`}
+            >
+              <bdi dir="auto" className="min-w-0 truncate">
+                {item.name}
+              </bdi>
+              <span className={`${styles.label} shrink-0`}>
+                {composerChannelLabels[item.channel as ComposerChannel] ?? item.channel} ·{' '}
+                {context.formatTimestamp(item.dueAt)}
+              </span>
+            </Link>
+          ))}
+        </section>
+      ) : null}
+
+      {sections.allClear && !due.length ? (
         <p className={`${styles.tile} ${styles.allClear}`}>
           <span className={styles.stripDotLive} aria-hidden="true" />
           Nobody is waiting on you.

@@ -69,3 +69,27 @@ export function todaySections<T extends TodayLead>(
     allClear: !replyNow.length && !needsYou.length,
   };
 }
+
+/** A "Remind me" item from the follow-up composer (in-app only). */
+export type DueReminder = { session_id: string; due_at: string; channel: string };
+
+export type DueFollowup = { sessionId: string; name: string; channel: string; dueAt: number };
+
+/**
+ * The composer's reminders that are due now, oldest first, for leads on this rep's board.
+ * A reminder for a lead not on the board (removed, voided) is not shown.
+ */
+export function dueFollowups(
+  reminders: DueReminder[],
+  leads: { id: string; prospect_name: string | null }[],
+  now: number,
+): DueFollowup[] {
+  const names = new Map(
+    leads.map((lead) => [lead.id, lead.prospect_name?.trim() || 'Unnamed lead']),
+  );
+  return reminders
+    .map((r) => ({ sessionId: r.session_id, channel: r.channel, dueAt: Date.parse(r.due_at) }))
+    .filter((r) => names.has(r.sessionId) && Number.isFinite(r.dueAt) && r.dueAt <= now)
+    .sort((a, b) => a.dueAt - b.dueAt)
+    .map((r) => ({ ...r, name: names.get(r.sessionId)! }));
+}

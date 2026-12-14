@@ -590,6 +590,10 @@ describe('write guards', () => {
       'queue_weekly_digests',
       'queue_no_tap_followups',
       'queue_request_alerts', // enqueue jobs only
+      // Triggers that end follow-up reminders: they fire inside the session or booking write,
+      // whose caller already holds the locks.
+      'followup_cancel_reminders_on_close',
+      'followup_cancel_reminders_on_booking',
     ]);
     const { rows } = await db.query<{ proname: string; def: string }>(
       `select p.proname, pg_get_functiondef(p.oid) as def

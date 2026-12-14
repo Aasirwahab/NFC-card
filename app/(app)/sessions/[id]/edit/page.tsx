@@ -42,6 +42,16 @@ import { LeadSummary } from './lead-summary';
 import { PlanSection } from './plan-section';
 import { readPlan } from '@/lib/enrich/plan';
 import { AboutThem } from './about-them';
+import { Composer } from './composer';
+import { loadComposerState } from '@/lib/followup/store';
+import { aiDraft, approvedPoint } from '@/lib/followup/context';
+import {
+  bestChannel,
+  composerChannels,
+  composerContacts,
+  toComposerChannel,
+  type ComposerChannel,
+} from '@/lib/followup/composer';
 
 export const metadata = { title: 'Add details' };
 export const dynamic = 'force-dynamic';
@@ -170,26 +180,65 @@ export default async function EditSessionPage({
     },
     reviewBeforeLive,
   );
-  const reach = session.details_completed_at ? (
-    <ReachBy
-      sessionId={id}
-      first={first}
-      initial={channel}
-      request={
-        ask ? { id: ask.id, channel: ask.channel as RequestChannel, contact: ask.contact } : null
-      }
-      options={reachOptions(prefs, ask?.channel ?? null, first)}
-      targets={reachTargets(
-        session,
-        ask ? { channel: ask.channel, contact: ask.contact } : null,
-        draftInput,
-      )}
-      metInPerson={session.followup_outcome === 'met_in_person'}
-      movesToWaiting={sentMovesToWaiting(leadState, { cardFree: !session.card_id })}
-      chips={session.problems.map((p) => p.trim()).filter(Boolean)}
-      shareText={draftForChannel('whatsapp', draftInput)?.text ?? ''}
-    />
-  ) : null;
+  // v0.4 composer behind its kill switch; off = the v0.3 Reach by dock, unchanged.
+  const composerState =
+    env.FOLLOWUP_COMPOSER_ENABLED && session.details_completed_at
+      ? await loadComposerState(id)
+      : null;
+  const composerContactsFor = composerState
+    ? composerContacts(session, ask ? { channel: ask.channel, contact: ask.contact } : null)
+    : null;
+  const reach =
+    composerState && composerContactsFor ? (
+      <Composer
+        sessionId={id}
+        first={first}
+        contacts={composerContactsFor}
+        initialChannel={bestChannel(composerContactsFor, toComposerChannel(channel))}
+        ai={
+          Object.fromEntries(
+            composerChannels.map((c) => {
+              const stored = composerState.latest[c];
+              return [
+                c,
+                stored?.origin === 'ai'
+                  ? { body: stored.body, subject: stored.subject, versionId: stored.id }
+                  : { ...aiDraft(c, draftInput), versionId: null },
+              ];
+            }),
+          ) as Record<
+            ComposerChannel,
+            { body: string; subject: string | null; versionId: string | null }
+          >
+        }
+        point={approvedPoint(session)}
+        state={composerState}
+        closed={
+          session.followup_outcome === 'replied' ? 'replied' : activeBooking ? 'booked' : null
+        }
+        request={ask ? { id: ask.id } : null}
+        timeZone={timezone}
+      />
+    ) : session.details_completed_at ? (
+      <ReachBy
+        sessionId={id}
+        first={first}
+        initial={channel}
+        request={
+          ask ? { id: ask.id, channel: ask.channel as RequestChannel, contact: ask.contact } : null
+        }
+        options={reachOptions(prefs, ask?.channel ?? null, first)}
+        targets={reachTargets(
+          session,
+          ask ? { channel: ask.channel, contact: ask.contact } : null,
+          draftInput,
+        )}
+        metInPerson={session.followup_outcome === 'met_in_person'}
+        movesToWaiting={sentMovesToWaiting(leadState, { cardFree: !session.card_id })}
+        chips={session.problems.map((p) => p.trim()).filter(Boolean)}
+        shareText={draftForChannel('whatsapp', draftInput)?.text ?? ''}
+      />
+    ) : null;
   // Follow up opens when there is a page or an ask to act on: the saved conversation (which is
   // also what puts the dock here) or an open ask. Otherwise Details.
   const initialTab = resolveTab(
