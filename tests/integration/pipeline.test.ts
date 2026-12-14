@@ -123,6 +123,11 @@ function deps(
     cache: {
       get: async <T>(key: string) => (cacheStore.get(key) as T | undefined) ?? null,
       set: async (key, value) => void cacheStore.set(key, value),
+      incr: async (key) => {
+        const n = ((cacheStore.get(key) as number | undefined) ?? 0) + 1;
+        cacheStore.set(key, n);
+        return n;
+      },
     },
     semaphore: { tryAcquire: async () => async () => {} },
     researchModel: { id: 'mock', model: researchModelMock },
@@ -1280,6 +1285,50 @@ describe('pitch-v13 behind PITCH_V13_ENABLED (v0.4)', () => {
     await drain(runner(web), 5);
     expect((await session(sessionId)).generated_pitch_prompt).not.toMatch(/v13/);
     expect(web.logs.map((l) => l.event)).toContain('pitch_v13_cap_reached');
+  });
+
+  it('a counter-store outage fails closed to the v12 path and alerts', async () => {
+    const alerts: Record<string, unknown>[] = [];
+    const base = deps(site, {});
+    const web = deps(site, {
+      pitchV13: true,
+      cache: {
+        ...base.cache,
+        incr: async () => {
+          throw new Error('redis down');
+        },
+      },
+      alert: (_event, details) => void alerts.push(details),
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: scriptedPitchModel(['mock']) },
+    });
+    const { sessionId } = await prospect(withSite);
+    await drain(runner(web), 5);
+    expect((await session(sessionId)).generated_pitch_prompt).not.toMatch(/v13/);
+    expect(alerts).toEqual([{ scope: 'unavailable' }]);
+  });
+
+  it('counts atomically, and charges only for a real model call', async () => {
+    // No free model slot: no plan call happens, so nothing is charged.
+    const idle = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      semaphore: { tryAcquire: async () => null },
+      pitchModel: { id: 'p', model: scriptedPitchModel(['mock']) },
+    });
+    await prospect(withSite);
+    await drain(runner(idle), 5);
+    expect([...idle.cacheStore.keys()].filter((k) => k.startsWith('v13cap'))).toEqual([]);
+
+    // A normal run charges the plan and the draft: two calls on the lead.
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: scriptedPitchModel([WITH_FACT]) },
+    });
+    const { sessionId } = await prospect(withSite);
+    await drain(runner(web), 5);
+    expect(web.cacheStore.get(`v13cap:lead:${sessionId}`)).toBe(2);
   });
 
   it('switch off: plan-v3 and pitch-v12 exactly as before, no v13 plan', async () => {

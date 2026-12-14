@@ -343,4 +343,21 @@ describe('v13 fact relevance and invented details', () => {
   it('allows details from the verified fact the plan chose', () => {
     expect(qualityGateV13(WITH_FACT, brief, plan, FACT).failures).toEqual([]);
   });
+
+  it('rejects an unchosen fact even when another fact was chosen', () => {
+    const other = 'BuildRite employs forty engineers in Leeds.';
+    const b = { ...brief, facts: [FACT, other] };
+    const note = WITH_FACT.replace('It shows', 'Forty engineers in Leeds helps. It shows');
+    const verdict = qualityGateV13(note, b, plan, FACT);
+    expect(verdict.failures.map((f) => f.check)).toContain('unjustified_fact');
+    expect(qualityGateV13(WITH_FACT, b, plan, FACT).failures).toEqual([]);
+  });
+
+  it('treats a month as invented only when used as a date', () => {
+    const check = (text: string) =>
+      qualityGateV13(text, brief, plan, null).failures.map((f) => f.check);
+    expect(check(GENERIC.replace('It shows', 'It may show'))).not.toContain('invented_detail');
+    expect(check(GENERIC.replace('each Friday', 'in March'))).toContain('invented_detail');
+    expect(check(GENERIC.replace('each Friday', 'by May'))).toContain('invented_detail');
+  });
 });

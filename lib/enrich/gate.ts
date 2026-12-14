@@ -663,8 +663,13 @@ export function usesFact(body: string, fact: string, brief: Brief): boolean {
 }
 
 const WEEKDAYS = 'monday tuesday wednesday thursday friday saturday sunday uk us eu ai'.split(' ');
-const MONTHS =
-  /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi;
+const MONTH =
+  'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?';
+/** A capitalised month used as a date: "in March", "on May", "March 3", "3rd of March". */
+const DATE_LIKE = new RegExp(
+  String.raw`\b(?:(?:[Ii]n|[Oo]n|[Bb]y|[Bb]efore|[Uu]ntil|[Ss]ince|[Ff]rom)\s+(${MONTH})\b|(${MONTH})\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})\b)`,
+  'g',
+);
 
 /**
  * Named specifics in the note that appear nowhere it may draw on: digits, a month name, or a
@@ -681,7 +686,10 @@ export function inventedDetails(body: string, brief: Brief, fact: string | null)
   for (const n of body.match(/\d[\d,.]*/g) ?? []) {
     if (!seenNumbers.has(n.replace(/[,.]+$/, ''))) out.push(n);
   }
-  for (const m of body.match(MONTHS) ?? []) if (!seenWords.has(m.toLowerCase())) out.push(m);
+  for (const m of body.matchAll(DATE_LIKE)) {
+    const month = m[1] ?? m[2] ?? m[3]!;
+    if (!seenWords.has(month.toLowerCase())) out.push(month);
+  }
   for (const sentence of body.split(/(?<=[.!?])\s+|\n+/)) {
     (sentence.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).slice(1).forEach((w) => {
       const lower = w.toLowerCase();
@@ -728,7 +736,7 @@ export function qualityGateV13(
   if (inventedDetails(trimmed, brief, fact).length > 0) {
     fail('invented_detail', 'names a number, date, product or person that was not given');
   }
-  if (!fact && brief.facts.some((f) => usesFact(trimmed, f, brief))) {
+  if (brief.facts.some((f) => f !== fact && usesFact(trimmed, f, brief))) {
     fail('unjustified_fact', 'uses a company fact the plan did not choose');
   }
   if (fact) {

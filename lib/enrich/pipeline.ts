@@ -77,6 +77,8 @@ import { snapshotSchema, type Snapshot } from './snapshot';
 export interface ResearchCache {
   get<T>(key: string): Promise<T | null>;
   set(key: string, value: unknown, ttlSeconds: number): Promise<void>;
+  /** Atomic increment with expiry; the new count. Unlike get/set it THROWS when the store errors. */
+  incr(key: string, ttlSeconds: number): Promise<number>;
 }
 
 export interface Semaphore {
@@ -381,9 +383,15 @@ async function makePlanV13(
   brief: Brief,
   deps: EnrichDeps,
   ctx: JobContext,
+  beforeCall: () => Promise<void>,
 ): Promise<PlanV13 | null> {
-  return planWith(planPromptV13(brief), planV13Schema, deps, ctx, (output) =>
-    sanitizePlanV13(output, brief.facts, brief.business.services),
+  return planWith(
+    planPromptV13(brief),
+    planV13Schema,
+    deps,
+    ctx,
+    (output) => sanitizePlanV13(output, brief.facts, brief.business.services),
+    beforeCall,
   );
 }
 
@@ -393,6 +401,7 @@ async function planWith<S extends z.ZodType, P>(
   deps: EnrichDeps,
   ctx: JobContext,
   sanitize: (output: z.infer<S>) => P,
+  beforeCall?: () => Promise<void>,
 ): Promise<P | null> {
   const model = deps.planModel;
   if (!model) return null;
@@ -401,6 +410,7 @@ async function planWith<S extends z.ZodType, P>(
     // Never waits for a slot: a busy model means no plan, not a delayed pitch.
     release = await deps.semaphore.tryAcquire();
     if (!release) return null;
+    await beforeCall?.(); // charged only now: a model call really happens next
     const { output } = await generateText({
       model: model.model,
       instructions,
@@ -410,6 +420,7 @@ async function planWith<S extends z.ZodType, P>(
     });
     return sanitize(output as z.infer<S>);
   } catch (error) {
+    if (error instanceof CapReached) throw error;
     // A fixed category only: the model's own message may quote untrusted input.
     const name = error instanceof Error ? error.name : '';
     const reason = /timeout|abort/i.test(name)
@@ -440,27 +451,25 @@ const V13_CAP_DEFAULT = { perLead: 8, perAccountDay: 300 };
 class CapReached extends Error {}
 
 /**
- * Counts one v13 model call against the lead and against the account's UTC day; false (nothing
- * counted) when either is full. Counts live in the cache, which fails open.
- * shortcut: read-then-write, so two parallel jobs of one account may overshoot by a call or two;
- * upgrade to an atomic INCR if the cap becomes a billing limit rather than a guard.
+ * Counts one v13 model call against the lead and against the account's UTC day, atomically.
+ * 'unavailable' when the counter store errors: the caller fails closed to the v12 path.
  */
 async function takeV13Call(
   deps: EnrichDeps,
   snapshot: Snapshot,
-): Promise<'ok' | 'lead' | 'account'> {
+): Promise<'ok' | 'lead' | 'account' | 'unavailable'> {
   const cap = deps.v13Cap ?? V13_CAP_DEFAULT;
   const { id, user_id } = snapshot.session;
-  const lead = `v13cap:lead:${id}`;
-  const acct = `v13cap:acct:${user_id}:${new Date().toISOString().slice(0, 10)}`;
-  const [l, a] = await Promise.all([deps.cache.get<number>(lead), deps.cache.get<number>(acct)]);
-  if ((l ?? 0) >= cap.perLead) return 'lead';
-  if ((a ?? 0) >= cap.perAccountDay) return 'account';
-  await Promise.all([
-    deps.cache.set(lead, (l ?? 0) + 1, DAY),
-    deps.cache.set(acct, (a ?? 0) + 1, 2 * DAY),
-  ]);
-  return 'ok';
+  try {
+    if ((await deps.cache.incr(`v13cap:lead:${id}`, DAY)) > cap.perLead) return 'lead';
+    const day = new Date().toISOString().slice(0, 10);
+    if ((await deps.cache.incr(`v13cap:acct:${user_id}:${day}`, 2 * DAY)) > cap.perAccountDay) {
+      return 'account';
+    }
+    return 'ok';
+  } catch {
+    return 'unavailable';
+  }
 }
 
 /** A pitch-model error or timeout (v13): handled by the fallback, never by job retry. */
@@ -471,9 +480,11 @@ async function writeWith(
   deps: EnrichDeps,
   ctx: JobContext,
   softFail = false,
+  beforeCall?: () => Promise<void>,
 ): Promise<string> {
-  const { text } = await withModelSlot(deps, ctx, () =>
-    generateText({
+  const { text } = await withModelSlot(deps, ctx, async () => {
+    await beforeCall?.(); // charged once a slot is held: a model call really happens next
+    return generateText({
       model: deps.pitchModel.model,
       instructions,
       prompt,
@@ -483,8 +494,8 @@ async function writeWith(
       // A fixed category only: the provider's message may quote untrusted input.
       const name = String((error as Error | undefined)?.name);
       throw new ProviderFailure(/timeout|abort/i.test(name) ? 'timeout' : 'provider_error');
-    }),
-  );
+    });
+  });
   return text.trim();
 }
 
@@ -552,37 +563,27 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.
     // No plan model wired: no plan step at all (no 35 s budget, no checkpoint).
-    // v13 spends model calls (plan, draft, rewrite, fallback), so each is counted; over the cap
-    // the lead runs the v12 path. Decided once and checkpointed.
+    // v13 spends model calls (plan, draft, rewrite, fallback), each counted just before it is
+    // made; over a cap, or if the counter store is down, the lead runs the v12 path.
     let capFallback = false;
-    const capHit = async (scope: 'lead' | 'account') => {
-      capFallback = true;
-      deps.log('pitch_v13_cap_reached', { sessionId, scope });
-      deps.alert?.('pitch_v13_cap_reached', { scope });
-    };
     const spend = async () => {
       const taken = await takeV13Call(deps, snapshot);
-      if (taken !== 'ok') {
-        await capHit(taken);
-        throw new CapReached();
-      }
+      if (taken === 'ok') return;
+      capFallback = true;
+      deps.log('pitch_v13_cap_reached', { sessionId, scope: taken });
+      deps.alert?.('pitch_v13_cap_reached', { scope: taken });
+      throw new CapReached();
     };
-    const capped =
-      deps.pitchV13 && deps.planModel
-        ? await step('v13cap', STEP_MS.snapshot, async () => {
-            const taken = await takeV13Call(deps, snapshot);
-            if (taken !== 'ok') await capHit(taken);
-            return taken !== 'ok';
-          })
-        : false;
-    capFallback = capped;
     const planV13 =
-      deps.pitchV13 && deps.planModel && !capped
+      deps.pitchV13 && deps.planModel
         ? ((await step(
             `plan@${PLAN_PROMPT_VERSION_V13}`,
             STEP_MS.plan,
-            async () => (await makePlanV13(brief, deps, ctx)) as unknown as Json,
-          )) as unknown as PlanV13 | null)
+            async () => (await makePlanV13(brief, deps, ctx, spend)) as unknown as Json,
+          ).catch((error: unknown) => {
+            if (error instanceof CapReached) return null;
+            throw error;
+          })) as unknown as PlanV13 | null)
         : null;
     // v12 plan: when v13 is off, or when its cap was hit (here or mid-run, see below).
     const planV12 = async () =>
@@ -600,16 +601,13 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
       version: string,
       write: (failures: GateFailure[]) => Promise<string>,
       gate: (text: string) => GateResult,
-      allow: () => Promise<void> = async () => {},
     ) => {
-      await allow();
       let text = await step(`pitch@${version}`, STEP_MS.pitch, () => write([]));
       let result = gate(text);
       const first = result.failures;
       // v13: a fact the note does not clearly use is left out, not forced in by a retry.
       if (!result.pass && !first.some((f) => f.check === 'fact_unused')) {
         deps.log('quality_gate_retry', { sessionId, failures: first.map((f) => f.check) });
-        await allow();
         text = await step(`pitch_strict@${version}`, STEP_MS.pitch, () => write(first));
         result = gate(text);
       }
@@ -630,9 +628,8 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
           first = await draft(
             PITCH_PROMPT_VERSION_V13,
             (failures) =>
-              writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx, true),
+              writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx, true, spend),
             (text) => qualityGateV13(text, brief, planV13, fact),
-            spend,
           );
         } catch (error) {
           if (!(error instanceof ProviderFailure)) throw error;
@@ -662,9 +659,8 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
           };
           const firstFailures = first?.firstFailures ?? [];
           try {
-            await spend();
             const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
-              writeWith(pitchPromptV13(bare, barePlan, null), deps, ctx, true),
+              writeWith(pitchPromptV13(bare, barePlan, null), deps, ctx, true, spend),
             );
             drafted = {
               pitch: text,
