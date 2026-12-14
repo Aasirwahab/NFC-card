@@ -144,3 +144,33 @@ export const copiesFirst = (channel: ComposerChannel) =>
   channel === 'sms' || channel === 'linkedin';
 
 export const REMINDER_COPY = 'Reminders stop when a reply is recorded or a booking is confirmed.';
+
+/** Open only after the server has recorded and rechecked the hand-off. */
+export async function handoffAfterCheck<T>(
+  check: () => Promise<T>,
+  open: (result: T) => void,
+): Promise<T> {
+  const result = await check();
+  open(result);
+  return result;
+}
+
+export function pinnedOwnKey(
+  pinned: {
+    channel: ComposerChannel;
+    body: string;
+    subject: string | null;
+    versionId: string;
+  } | null,
+) {
+  return pinned
+    ? {
+        key: JSON.stringify([
+          pinned.channel,
+          pinned.body,
+          pinned.channel === 'email' ? (pinned.subject ?? '') : null,
+        ]),
+        id: pinned.versionId,
+      }
+    : null;
+}

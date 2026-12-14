@@ -3,10 +3,13 @@ import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { chatUsesMock, modelFor } from '@/lib/ai/models';
 import { getSessionForRep } from '@/lib/db/rep';
+import { listProspectRequests } from '@/lib/db/requests';
 import { isUuid } from '@/lib/domain/ids';
 import { env } from '@/lib/env';
 import {
   composerChannels,
+  composerContacts,
+  handoffHref,
   EMAIL_SUBJECT_MAX,
   handoffBlock,
   LINKEDIN_NOTE_MAX,
@@ -101,9 +104,24 @@ async function recheckHandoff(sessionId: string, userId: string, versionId: stri
   const open = await handoffOpen(sessionId, userId);
   if (open === null) return fail('session_not_found', 404);
   if (open === 'closed') return fail('followup_closed', 409);
-  if (version.channel !== 'linkedin') return { linkedin: null };
-  const linkedin = await confirmedLinkedin(sessionId);
-  return linkedin ? { linkedin } : fail('linkedin_unconfirmed', 422);
+  const session = await getSessionForRep(userId, sessionId);
+  if (!session || session.status !== 'active') return fail('session_not_found', 404);
+  const requests = await listProspectRequests(userId, sessionId);
+  const ask = requests[0] ?? null;
+  const linkedin = version.channel === 'linkedin' ? await confirmedLinkedin(sessionId) : null;
+  if (version.channel === 'linkedin' && !linkedin) return fail('linkedin_unconfirmed', 422);
+  const contacts = composerContacts(
+    session,
+    ask ? { channel: ask.channel, contact: ask.contact } : null,
+    linkedin,
+  );
+  const parsedChannel = channel.safeParse(version.channel);
+  if (
+    !parsedChannel.success ||
+    !handoffHref(parsedChannel.data, contacts, version.body, version.subject)
+  )
+    return fail('contact_unavailable', 422);
+  return { contacts };
 }
 
 export const POST = withRep(async (rep, request, context: { params: Promise<{ id: string }> }) => {
@@ -178,7 +196,7 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
           kind: input.kind,
           channel: baseChannel.data,
           // Fixed fields only: the rep's problem text never goes to the model through the draft.
-          draft: modelDraft(baseChannel.data, base.body, draftInput),
+          draft: modelDraft(baseChannel.data, draftInput),
           prospectFirst: first(draftInput.prospectName),
           repFirst: first(draftInput.repFullName) ?? draftInput.repFullName,
           point,
@@ -227,10 +245,9 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
       const answers = input.kind === 'not_sent' || input.kind === 'marked_sent';
       if (input.kind === 'handed_off' ? !input.versionId : answers && !input.handoffId)
         return fail('invalid_request', 400);
-      if (input.kind === 'handed_off') {
-        const checked = await recheckHandoff(id, rep.userId, input.versionId!);
-        if (checked instanceof Response) return checked;
-      }
+      const checked =
+        input.kind === 'handed_off' ? await recheckHandoff(id, rep.userId, input.versionId!) : null;
+      if (checked instanceof Response) return checked;
       const event = await recordEvent(
         id,
         rep.userId,
@@ -239,7 +256,7 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         answers ? (input.handoffId ?? null) : null,
       );
       if (event === 'closed') return fail('followup_closed', 409);
-      return event ? json({ ok: true, id: event }) : fail('session_not_found', 404);
+      return event ? json({ ok: true, id: event, ...checked }) : fail('session_not_found', 404);
     }
     case 'remind': {
       const due = Date.parse(input.dueAt);

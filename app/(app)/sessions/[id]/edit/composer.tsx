@@ -14,6 +14,8 @@ import {
   EMAIL_BODY_MAX_WORDS,
   EMAIL_SUBJECT_MAX,
   handoffBlock,
+  handoffAfterCheck,
+  pinnedOwnKey,
   handoffHref,
   handoffLabel,
   LINKEDIN_NOTE_MAX,
@@ -76,7 +78,7 @@ export function Composer({
   /** The approved point Mention may add; null = no Mention button. */
   point: string | null;
   state: ComposerState;
-  closed: 'replied' | 'booked' | null;
+  closed: 'replied' | 'booked' | 'dropped' | null;
   /** The prospect's open ask: marking sent also completes it. */
   request: { id: string } | null;
   timeZone: string;
@@ -108,8 +110,12 @@ export function Composer({
       ? pinned
       : Object.values(state.latest).find((v) => v?.origin === 'own');
   const [own, setOwn] = useState(ownStart?.body ?? '');
-  const [subject, setSubject] = useState(ownStart?.subject ?? initialAi.email.subject ?? '');
-  const ownSaved = useRef<{ key: string; id: string } | null>(null);
+  const [subject, setSubject] = useState(
+    ownStart ? (ownStart.subject ?? '') : (initialAi.email.subject ?? ''),
+  );
+  const ownSaved = useRef<{ key: string; id: string } | null>(
+    pinnedOwnKey(pinned?.origin === 'own' ? pinned : null),
+  );
   const [previous, setPrevious] = useState<Partial<Record<ComposerChannel, Ai>>>({});
   const [pending, setPending] = useState(state.pending);
   const [busy, setBusy] = useState<string | null>(null);
@@ -134,14 +140,21 @@ export function Composer({
       return await work();
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : 0;
+      if (status === 409) setReady(null);
       setMessage(
         status === 409
-          ? 'This follow-up is already closed. Nothing was opened.'
+          ? caught instanceof ApiError && caught.message !== 'followup_closed'
+            ? caught.message
+            : 'This follow-up is closed: the lead replied, opted out, or booked.'
           : status === 429 && caught instanceof ApiError
             ? caught.message
             : status === 422 && caught instanceof ApiError && channel === 'linkedin'
               ? 'LinkedIn needs a confirmed profile. Confirm it in Details first.'
-              : 'Could not save. Try again.',
+              : status === 422 &&
+                  caught instanceof ApiError &&
+                  caught.message === 'contact_unavailable'
+                ? 'The contact detail is no longer available. Update it in Details.'
+                : 'Could not save. Try again.',
       );
       return null;
     } finally {
@@ -182,40 +195,47 @@ export function Composer({
     if (!href) return;
     await run('prepare', async () => {
       const id = await version();
-      const checked = await apiSend<{ linkedin: string | null }>(api, 'POST', {
+      const checked = await apiSend<{ contacts: ComposerContacts }>(api, 'POST', {
         action: 'handoff',
         versionId: id,
       });
       // LinkedIn opens the profile the server confirmed just now, not the one on this page.
-      const link = handoffHref(channel, { ...contacts, linkedin: checked.linkedin }, body, subj);
+      const link = handoffHref(channel, checked.contacts, body, subj);
       if (link) setReady({ key, versionId: id, href: link });
     });
   }
 
-  /**
-   * Tap 2: copy and open in the tap itself (browsers block both after an await), then log
-   * "opened". If the phone still blocks it, the button stays and the rep taps again.
-   */
+  /** Record the hand-off and recheck the recipient before opening an external app. */
   function open() {
     if (!live) return;
-    if (copiesFirst(channel))
-      navigator.clipboard
-        ?.writeText(body)
-        .catch(() => setMessage('Could not copy. Select the text and copy it yourself.'));
-    if (channel === 'linkedin') window.open(live.href, '_blank', 'noopener,noreferrer');
-    else window.location.href = live.href;
     void run('handoff', async () => {
-      const logged = await apiSend<{ id: string }>(api, 'POST', {
-        action: 'event',
-        kind: 'handed_off',
-        versionId: live.versionId,
-      });
-      setPending({
-        handoffId: logged.id,
-        versionId: live.versionId,
-        channel,
-        at: new Date().toISOString(),
-      });
+      await handoffAfterCheck(
+        () =>
+          apiSend<{ id: string; contacts: ComposerContacts }>(api, 'POST', {
+            action: 'event',
+            kind: 'handed_off',
+            versionId: live.versionId,
+          }),
+        (logged) => {
+          const link = handoffHref(channel, logged.contacts, body, subj);
+          if (!link) {
+            setReady(null);
+            setMessage('The contact detail is no longer available. Update it in Details.');
+            return;
+          }
+          setPending({
+            handoffId: logged.id,
+            versionId: live.versionId,
+            channel,
+            at: new Date().toISOString(),
+          });
+          if (copiesFirst(channel))
+            navigator.clipboard
+              ?.writeText(body)
+              .catch(() => setMessage('Could not copy. Select the text and copy it yourself.'));
+          window.location.href = link;
+        },
+      );
     });
   }
 
@@ -525,8 +545,12 @@ export function Composer({
 
       {closed ? (
         <p role="status" className="text-ink text-sm">
-          {closed === 'replied' ? 'Reply recorded.' : 'Booking confirmed.'} No more reminders for
-          this lead.
+          {closed === 'replied'
+            ? 'Reply recorded.'
+            : closed === 'dropped'
+              ? 'This lead opted out.'
+              : 'Booking confirmed.'}{' '}
+          No more reminders for this lead.
         </p>
       ) : (
         <div className="border-line bg-surface min-w-0 rounded-xl border p-4">

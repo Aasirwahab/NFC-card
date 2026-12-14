@@ -235,7 +235,13 @@ export default async function EditSessionPage({
         point={approvedPoint()}
         state={composerState}
         closed={
-          session.followup_outcome === 'replied' ? 'replied' : activeBooking ? 'booked' : null
+          session.followup_outcome === 'replied'
+            ? 'replied'
+            : session.followup_outcome === 'dropped'
+              ? 'dropped'
+              : activeBooking
+                ? 'booked'
+                : null
         }
         request={ask ? { id: ask.id } : null}
         timeZone={timezone}
