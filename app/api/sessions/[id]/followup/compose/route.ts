@@ -174,6 +174,7 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         origin: 'ai',
         body: base.body,
         subject: base.subject,
+        modelSafe: base.gate_status === 'model_safe',
       });
       return version ? json({ version }) : fail('session_not_found', 404);
     }
@@ -195,8 +196,11 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         {
           kind: input.kind,
           channel: baseChannel.data,
-          // Fixed fields only: the rep's problem text never goes to the model through the draft.
-          draft: modelDraft(baseChannel.data, draftInput),
+          // Only revisions produced from safe model input have trusted provenance.
+          draft:
+            base.gate_status === 'model_safe'
+              ? base.body
+              : modelDraft(baseChannel.data, draftInput),
           prospectFirst: first(draftInput.prospectName),
           repFirst: first(draftInput.repFullName) ?? draftInput.repFullName,
           point,
@@ -232,6 +236,7 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         origin: 'ai',
         body: result.text,
         subject: base.subject,
+        modelSafe: true,
       });
       return version
         ? json({ version, body: result.text, subject: base.subject })

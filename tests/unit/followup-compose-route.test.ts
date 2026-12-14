@@ -302,6 +302,26 @@ describe('refine safety and spend', () => {
     expect(JSON.stringify(m.generateText.mock.calls).toLowerCase()).not.toContain('zebra');
   });
 
+  it('chains a trusted revision using its current body', async () => {
+    const body = 'Hi Sam, lovely speaking with you at Plant Expo. Would next week work? Zaid';
+    m.readVersion.mockResolvedValue({
+      id: version,
+      channel: 'email',
+      origin: 'ai',
+      body,
+      subject: 'Hi',
+      gate_status: 'model_safe',
+    });
+    m.generateText.mockResolvedValue({
+      text: 'Hi Sam, lovely speaking with you at Plant Expo. Would next week work? Zaid',
+    });
+    expect((await call({ action: 'refine', versionId: version, kind: 'friendlier' })).status).toBe(
+      200,
+    );
+    expect(m.generateText.mock.calls[0]![0].prompt).toContain(body);
+    expect(m.saveVersion).toHaveBeenCalledWith(expect.objectContaining({ modelSafe: true }));
+  });
+
   it('keeps Mention off even when the plan holds usable context', async () => {
     m.session.mockResolvedValue({
       ...lead,

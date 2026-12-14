@@ -108,13 +108,19 @@ export function Composer({
   const ownStart =
     pinned?.origin === 'own'
       ? pinned
-      : Object.values(state.latest).find((v) => v?.origin === 'own');
+      : Object.values(state.latest)
+          .filter((v) => v?.origin === 'own')
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const [own, setOwn] = useState(ownStart?.body ?? '');
   const [subject, setSubject] = useState(
     ownStart ? (ownStart.subject ?? '') : (initialAi.email.subject ?? ''),
   );
   const ownSaved = useRef<{ key: string; id: string } | null>(
-    pinnedOwnKey(pinned?.origin === 'own' ? pinned : null),
+    pinnedOwnKey(
+      ownStart
+        ? { ...ownStart, versionId: 'versionId' in ownStart ? ownStart.versionId : ownStart.id }
+        : null,
+    ),
   );
   const [previous, setPrevious] = useState<Partial<Record<ComposerChannel, Ai>>>({});
   const [pending, setPending] = useState(state.pending);
@@ -140,12 +146,10 @@ export function Composer({
       return await work();
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : 0;
-      if (status === 409) setReady(null);
+      setReady(null);
       setMessage(
         status === 409
-          ? caught instanceof ApiError && caught.message !== 'followup_closed'
-            ? caught.message
-            : 'This follow-up is closed: the lead replied, opted out, or booked.'
+          ? 'This follow-up could not be updated. It may be closed; refresh and try again.'
           : status === 429 && caught instanceof ApiError
             ? caught.message
             : status === 422 && caught instanceof ApiError && channel === 'linkedin'
@@ -207,7 +211,16 @@ export function Composer({
 
   /** Record the hand-off and recheck the recipient before opening an external app. */
   function open() {
-    if (!live) return;
+    if (!live || busy) return;
+    if (copiesFirst(channel)) {
+      if (!navigator.clipboard) {
+        setMessage('Could not copy. Select the text and copy it yourself.');
+        return;
+      }
+      void navigator.clipboard
+        .writeText(body)
+        .catch(() => setMessage('Could not copy. Select the text and copy it yourself.'));
+    }
     void run('handoff', async () => {
       await handoffAfterCheck(
         () =>
@@ -229,11 +242,8 @@ export function Composer({
             channel,
             at: new Date().toISOString(),
           });
-          if (copiesFirst(channel))
-            navigator.clipboard
-              ?.writeText(body)
-              .catch(() => setMessage('Could not copy. Select the text and copy it yourself.'));
-          window.location.href = link;
+          if (channel === 'linkedin') window.open(link, '_blank', 'noopener');
+          else window.location.href = link;
         },
       );
     });
@@ -285,6 +295,7 @@ export function Composer({
         }));
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 422) {
+          setReady(null);
           setMessage('Could not rewrite that safely. Kept the last version.');
           return;
         }

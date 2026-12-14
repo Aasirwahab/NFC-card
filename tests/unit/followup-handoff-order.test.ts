@@ -30,3 +30,11 @@ it('reuses the pinned own-words reminder version, including an empty email subje
     },
   );
 });
+
+it('reuses a direct visit own-words version with its channel and subject', () => {
+  const latest = { id: 'v2', channel: 'sms' as const, body: 'My words', subject: null };
+  expect(pinnedOwnKey({ ...latest, versionId: latest.id })).toEqual({
+    id: 'v2',
+    key: JSON.stringify(['sms', 'My words', null]),
+  });
+});
