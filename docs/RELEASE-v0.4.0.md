@@ -1,5 +1,7 @@
 # Release v0.4.0 runbook (draft, slice 1)
 
+> Applied to production on 2026-12-14: all 36 pending migrations (v0.3.0 steps 1-33 and slice-1 steps 1-3) recorded, 82 in total, last `20261214130000`; released with #56. Feature switches: `PLAN_PITCH_ENABLED` and `PERSON_ENRICH_ENABLED` on; `FOLLOWUP_COMPOSER_ENABLED` and `PITCH_V13_ENABLED` off.
+
 Applies after every v0.3.0 step (`docs/RELEASE-v0.3.0.md`) is live.
 
 ## 1. Migrations
