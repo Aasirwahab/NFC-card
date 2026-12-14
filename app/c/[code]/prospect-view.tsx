@@ -32,11 +32,11 @@ import { EmailMe } from './email-me';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { offeredChannels } from '@/lib/domain/followup-prefs';
 import { LinkedInConnect } from './linkedin-connect';
+import { LeaveDetails } from './leave-details';
 import { RemoveDetails } from './remove-details';
 import { VisitMark } from './visit-mark';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
-import { LeaveDetails } from './leave-details';
 import { SaveContact } from './save-contact';
 import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
@@ -121,7 +121,7 @@ export function ProspectView({
     Boolean(linkedin) ||
     directContact.length > 0 ||
     (emailConfigured() && !preview) ||
-    (!preview && rep.contactForm.enabled);
+    (!preview && rep.contactForm.enabled && offeredChannels(rep.followupPrefs).length === 0);
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
   // claim about when it will be ready. Removing details and the privacy links stay.
@@ -172,7 +172,7 @@ export function ProspectView({
   const footer = (
     <Footer removeCode={preview ? undefined : code} privacy={false}>
       {!resolved.screenQr ? (
-        <p className="basis-full">Unlisted link · anyone with this link can view it</p>
+        <p className="basis-full">Anyone with this link can view this page</p>
       ) : null}
     </Footer>
   );
@@ -292,7 +292,9 @@ export function ProspectView({
               </div>
               <ContactRow links={directContact} />
               {emailConfigured() && !preview ? <EmailMe code={code} repFirstName={first} /> : null}
-              {!preview && rep.contactForm.enabled ? (
+              {!preview &&
+              rep.contactForm.enabled &&
+              offeredChannels(rep.followupPrefs).length === 0 ? (
                 <LeaveDetails
                   code={code}
                   first={first}

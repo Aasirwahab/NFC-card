@@ -726,7 +726,11 @@ export async function previewForRep(
       .maybeSingle<ProspectSession & { card_id: string | null }>(),
   );
 
-  if (!session?.card_id) return null;
+  if (!session) return null;
+  if (!session.card_id) {
+    const resolved = await prospectView('', session, true);
+    return resolved.audience === 'prospect' ? resolved : null;
+  }
 
   const card = readOne(
     'preview card read',

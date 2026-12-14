@@ -6,6 +6,7 @@ import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Flame, Lock } from 'lu
 import { useRouter } from 'next/navigation';
 import { startPitchRefresh } from './pitch-refresh';
 import { onConfirmedName, openNote } from './lead-form-bridge';
+import { leadSaveError } from '@/lib/capture/lead-validation';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
@@ -553,6 +554,18 @@ export function DetailsForm({
   }
 
   async function save(destination?: 'dashboard' | 'preview') {
+    const invalid = leadSaveError({
+      name,
+      company,
+      note: memorable,
+      topic: customProblems,
+      problems,
+      phone,
+    });
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     const selectedProblems = keepVisible(problems, quickSelect).slice(0, MAX_TICKED_PROBLEMS);
     if (
       session.card_id &&
@@ -603,7 +616,11 @@ export function DetailsForm({
       setSavedJson(sent);
       if (destination)
         router.push(destination === 'dashboard' ? '/dashboard' : `/sessions/${session.id}/preview`);
-      else router.refresh();
+      else {
+        router.refresh();
+        if (linkedin.trim() && linkedin !== session.linkedin_url)
+          setTimeout(() => router.refresh(), 2000);
+      }
     } catch (caught) {
       // A lost connection keeps the draft: nothing was cleared, and autosave carries on.
       if (caught instanceof NetworkError) {
@@ -725,7 +742,12 @@ export function DetailsForm({
   return (
     <div
       data-reach-host
-      style={tab === 'follow' ? { paddingBottom: 'var(--reach-bar-height, 0px)' } : undefined}
+      style={{
+        paddingBottom:
+          tab === 'follow'
+            ? 'var(--reach-bar-height, 0px)'
+            : 'calc(var(--save-bar-height, 90px) + 1rem)',
+      }}
       className={`${signal.capture} [&_input]:scroll-mb-64 [&_select]:scroll-mb-64 [&_textarea]:scroll-mb-64`}
       // The keyboard goes away when the rep scrolls past it, taps a chip, or presses Enter
       // in a one-line field, so the form is never stuck half-covered.
@@ -840,7 +862,7 @@ export function DetailsForm({
         ) : null}
 
         {restored ? (
-          <p className="bg-warn-bg text-warn mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
+          <p className="bg-surface-2 text-ink-2 mt-4 rounded-lg px-3 py-2.5 text-sm font-medium">
             Restored your unsaved draft.
           </p>
         ) : null}
@@ -1288,14 +1310,16 @@ export function DetailsForm({
               path="/api/lookup/company"
               body={() => ({ name: company.trim() })}
               toItems={(response: SiteLookup) =>
-                response.candidates.map((c) => ({
-                  key: c.url,
-                  primary: c.domain,
-                  secondary: c.title,
-                  badge: c.url === response.likelyUrl ? 'Best match' : undefined,
-                  likely: c.url === response.likelyUrl,
-                  value: c.domain,
-                }))
+                response.candidates
+                  .filter((c) => c.url === response.likelyUrl)
+                  .map((c) => ({
+                    key: c.url,
+                    primary: c.domain,
+                    secondary: c.title,
+                    badge: c.url === response.likelyUrl ? 'Best match' : undefined,
+                    likely: c.url === response.likelyUrl,
+                    value: c.domain,
+                  }))
               }
               onPick={setWebsite}
               onReady={setSiteApi}
@@ -1394,12 +1418,10 @@ export function DetailsForm({
             <button
               type="button"
               className={signal.primary}
-              onClick={() =>
-                status.canMoveOn && !error ? router.push('/dashboard') : void save('dashboard')
-              }
+              onClick={() => void save('dashboard')}
               disabled={saving}
             >
-              {saving ? 'Saving…' : 'Save & next'}
+              {saving ? 'Saving…' : 'Save & done'}
             </button>
           </div>
         </div>

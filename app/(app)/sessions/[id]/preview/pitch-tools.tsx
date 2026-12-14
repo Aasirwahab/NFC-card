@@ -128,17 +128,6 @@ export function PitchTools({
       >
         {safeNoteLive ? 'Edit and send' : 'Edit'}
       </Button>
-      <Button
-        variant="secondary"
-        className={`min-h-11 px-3 ${signal.buttonCaps}`}
-        onClick={() => {
-          // Their own words from a blank page. Optional, and it replaces the AI's version.
-          setText('');
-          setEditing(true);
-        }}
-      >
-        Write my own
-      </Button>
     </>
   );
 
@@ -168,15 +157,14 @@ export function PitchTools({
             The pitch
           </label>
           <p className="text-ink-3 -mt-1 text-[13px]">
-            The greeting (&ldquo;Hi Tom,&rdquo;) is added for you. Leave a blank line between
-            paragraphs.
+            The greeting is added for you. Leave a blank line between paragraphs.
           </p>
           <Textarea
             id="pitch"
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={10}
-            className="text-[15px] leading-relaxed"
+            className="text-base leading-relaxed"
           />
           <div className="flex gap-2">
             <Button onClick={save} disabled={busy || !text.trim()}>
@@ -301,7 +289,7 @@ function RatePitch({ sessionId, initial }: { sessionId: string; initial: Rating 
             onChange={(e) => setReason(e.target.value)}
             maxLength={500}
             placeholder="What was wrong? (optional)"
-            className="h-11 text-[15px]"
+            className="h-11 text-base"
           />
           <Button
             variant="secondary"

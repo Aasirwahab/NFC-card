@@ -110,6 +110,7 @@ export function Composer({
   const [own, setOwn] = useState(ownStart?.body ?? '');
   const [subject, setSubject] = useState(ownStart?.subject ?? initialAi.email.subject ?? '');
   const ownSaved = useRef<{ key: string; id: string } | null>(null);
+  const [previous, setPrevious] = useState<Partial<Record<ComposerChannel, Ai>>>({});
   const [pending, setPending] = useState(state.pending);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -236,6 +237,12 @@ export function Composer({
   }
 
   async function outcome(kind: 'marked_replied' | 'marked_booked') {
+    if (
+      !window.confirm(
+        kind === 'marked_replied' ? 'Mark this lead as replied?' : 'Mark this lead as booked?',
+      )
+    )
+      return;
     await run(kind, async () => {
       await apiSend(api, 'POST', { action: 'event', kind });
       router.refresh();
@@ -251,6 +258,7 @@ export function Composer({
           'POST',
           { action: 'refine', versionId: id, kind },
         );
+        setPrevious((now) => ({ ...now, [channel]: { ...ai[channel], versionId: id } }));
         setAi((now) => ({
           ...now,
           [channel]: { body: next.body, subject: next.subject, versionId: next.version },
@@ -430,6 +438,29 @@ export function Composer({
                 </button>
               ),
             )}
+            {previous[channel] ? (
+              <button
+                type="button"
+                className={chip}
+                disabled={busy !== null}
+                onClick={() =>
+                  void run('undo', async () => {
+                    const old = previous[channel]!;
+                    const restored = await apiSend<{ version: string }>(api, 'POST', {
+                      action: 'restore',
+                      versionId: old.versionId,
+                    });
+                    setAi((now) => ({
+                      ...now,
+                      [channel]: { ...old, versionId: restored.version },
+                    }));
+                    setPrevious((now) => ({ ...now, [channel]: undefined }));
+                  })
+                }
+              >
+                Undo rewrite
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -450,9 +481,21 @@ export function Composer({
 
         <button
           type="button"
-          className={`${signal.primary} mt-3 w-full`}
-          disabled={!href || busy !== null}
-          onClick={() => (live ? open() : void prepare())}
+          className={`${signal.primary} mt-3 w-full ${!href ? 'bg-surface-2! text-ink-3! bg-none! shadow-none!' : ''}`}
+          disabled={busy !== null}
+          aria-disabled={!href}
+          onClick={() => {
+            if (!href) {
+              if (!reachable)
+                router.push(
+                  `/sessions/${encodeURIComponent(sessionId)}/edit?tab=details#${detailsField[channel]}`,
+                );
+              else document.getElementById('composer-body')?.focus();
+              return;
+            }
+            if (live) open();
+            else void prepare();
+          }}
         >
           {busy === 'prepare'
             ? 'Checking…'
@@ -484,7 +527,7 @@ export function Composer({
           this lead.
         </p>
       ) : (
-        <div className="border-line bg-surface rounded-xl border p-4">
+        <div className="border-line bg-surface min-w-0 rounded-xl border p-4">
           <h2 className="text-ink font-semibold">Remind me</h2>
           {state.reminder ? (
             <div className="mt-1">
@@ -532,26 +575,19 @@ export function Composer({
           <p className="text-ink-2 mt-2 text-sm">
             In the app only. Pins this {composerChannelLabels[channel]} message. {REMINDER_COPY}
           </p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              className={`${chip} justify-center`}
-              disabled={busy !== null}
-              onClick={() => void outcome('marked_replied')}
-            >
-              Mark replied
-            </button>
-            <button
-              type="button"
-              className={`${chip} justify-center`}
-              disabled={busy !== null}
-              onClick={() => void outcome('marked_booked')}
-            >
-              Mark booked
-            </button>
-          </div>
         </div>
       )}
+
+      {!closed ? (
+        <button
+          type="button"
+          className={quiet}
+          disabled={busy !== null}
+          onClick={() => void outcome('marked_replied')}
+        >
+          Mark replied
+        </button>
+      ) : null}
 
       {state.history.length ? (
         <section aria-label="History">

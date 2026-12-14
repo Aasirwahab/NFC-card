@@ -1,3 +1,6 @@
+import { serviceClient } from '@/lib/db/service';
+import { personEnrichOn } from '@/lib/enrich/person/flag';
+import { ProfilePending } from './profile-pending';
 import { loadLeadFacts } from '@/lib/enrich/person/store';
 import { isSafeProfileUrl } from '@/lib/enrich/person/match';
 import { LeadPhoto } from './lead-photo';
@@ -11,7 +14,16 @@ import { RemoveAboutThem } from './remove-about-them';
  */
 export async function AboutThem({ sessionId }: { sessionId: string }) {
   const found = await loadLeadFacts(sessionId);
-  if (!found) return null;
+  if (!found) {
+    if (!personEnrichOn()) return null;
+    const { data, error } = await serviceClient()
+      .from('lead_profile')
+      .select('status')
+      .eq('session_id', sessionId)
+      .maybeSingle();
+    if (error) throw new Error(`lead profile status read failed: ${error.code}`);
+    return data?.status === 'queued' ? <ProfilePending /> : null;
+  }
   const { facts: f } = found;
   const role = (r: { title: string | null; company: string | null }) =>
     r.title && r.company ? `${r.title} at ${r.company}` : (r.title ?? r.company);

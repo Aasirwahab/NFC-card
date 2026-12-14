@@ -2458,3 +2458,8 @@
     animation: none;
   }
 }
+
+/* Keep the final controls reachable above the docked action. */
+.prospectPage:has(.stickyAction[data-docked='true']) {
+  padding-bottom: var(--book-bar-height, 90px);
+}

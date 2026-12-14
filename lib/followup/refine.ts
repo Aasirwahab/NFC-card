@@ -70,6 +70,7 @@ export function revisionFailures(text: string, input: RefineInput, priv: Private
   if (!body) return ['empty'];
   if (input.channel === 'linkedin' && body.length > LINKEDIN_NOTE_MAX) out.push('too_long');
   if (input.channel === 'email' && wordCount(body) > EMAIL_BODY_MAX_WORDS) out.push('too_long');
+  if (input.kind === 'shorter' && wordCount(body) < 8) out.push('too_short');
   if (input.kind === 'shorter' && body.length >= input.draft.trim().length) out.push('not_shorter');
   // Supported context: the draft itself and the approved point. Nothing else may be claimed.
   const context = `${input.draft}\n${input.point ?? ''}`;

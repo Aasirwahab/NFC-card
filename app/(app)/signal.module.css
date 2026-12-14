@@ -742,6 +742,8 @@
 }
 
 .capture {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 8px;
   padding-bottom: var(--save-bar-height, calc(73px + env(safe-area-inset-bottom, 0px)));
@@ -752,6 +754,7 @@
 }
 
 .captureHeader {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;

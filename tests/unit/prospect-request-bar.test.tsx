@@ -76,11 +76,10 @@ it('offers only the rep’s channels, in their order, and never Phone while it i
   expect(markup).not.toContain('>Call<');
   expect(markup).not.toContain('Text<');
   expect(markup).not.toContain('to call me');
-  // The first channel is selected, with its own field, hint and unticked consent.
-  expect(markup).toContain('Your LinkedIn profile URL');
-  expect(markup).toContain('Share profile → Copy link.');
-  expect(markup).toContain('I agree Sam may message me on LinkedIn about this request.');
-  expect(markup).not.toMatch(/type="checkbox"[^>]*checked/);
+  // Email is selected when offered, with consent beside the submit button.
+  expect(markup).toContain('Email address');
+  expect(markup).toContain('I agree Sam may email me about this request.');
+  expect(markup).not.toContain('type="checkbox"');
 });
 
 it('offers Call only when the rep has Phone on, and never more than 3 channels', () => {

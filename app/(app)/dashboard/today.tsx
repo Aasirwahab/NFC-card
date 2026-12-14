@@ -137,9 +137,9 @@ export function Today({
             <Link
               key={item.sessionId}
               href={`${tabHref(item.sessionId, 'follow')}&reminder=${item.versionId}`}
-              className={`${styles.tile} flex min-h-11 items-center justify-between gap-2`}
+              className={`${styles.tile} flex min-h-11 flex-col items-start justify-center gap-1`}
             >
-              <bdi dir="auto" className="min-w-0 truncate">
+              <bdi dir="auto" className="min-w-0 wrap-anywhere">
                 {item.name}
               </bdi>
               <span className={`${styles.label} shrink-0`}>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
@@ -16,13 +16,6 @@ export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState<string | null>(null);
 
-  // The refresh swaps this section, so it waits long enough for the note to be read.
-  useEffect(() => {
-    if (done === null) return;
-    const t = setTimeout(() => router.refresh(), 4000);
-    return () => clearTimeout(t);
-  }, [done, router]);
-
   async function confirm() {
     setBusy(true);
     setError('');
@@ -34,6 +27,7 @@ export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
       );
       announceConfirmedName(sessionId, res.name, startedAt);
       setDone(res.name);
+      router.refresh();
     } catch {
       setError('Could not confirm. It may have been removed.');
       setBusy(false);

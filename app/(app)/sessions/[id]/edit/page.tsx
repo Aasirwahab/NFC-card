@@ -181,10 +181,7 @@ export default async function EditSessionPage({
     reviewBeforeLive,
   );
   // v0.4 composer behind its kill switch; off = the v0.3 Reach by dock, unchanged.
-  const composerState =
-    env.FOLLOWUP_COMPOSER_ENABLED && session.details_completed_at
-      ? await loadComposerState(id)
-      : null;
+  const composerState = env.FOLLOWUP_COMPOSER_ENABLED ? await loadComposerState(id) : null;
   const composerContactsFor = composerState
     ? composerContacts(
         session,
@@ -317,7 +314,11 @@ export default async function EditSessionPage({
           booking={showBooking ? <MarkBooked sessionId={id} booked={booked} /> : null}
           hot={hot}
           initialTab={initialTab}
-          hasFollowUp={Boolean(session.details_completed_at) || Boolean(ask)}
+          hasFollowUp={
+            Boolean(env.FOLLOWUP_COMPOSER_ENABLED) ||
+            Boolean(session.details_completed_at) ||
+            Boolean(ask)
+          }
           reach={reach}
           session={session}
           niches={event?.niches ?? []}

@@ -68,6 +68,7 @@ const bodySchema = z.discriminatedUnion('action', [
       subject: z.string().trim().max(EMAIL_SUBJECT_MAX).nullish(),
     })
     .strict(),
+  z.object({ action: z.literal('restore'), versionId: uuid }).strict(),
   z.object({ action: z.literal('refine'), versionId: uuid, kind: z.enum(refineKinds) }).strict(),
   z
     .object({
@@ -140,6 +141,21 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         origin: 'own',
         body: input.body,
         subject: input.subject ?? null,
+      });
+      return version ? json({ version }) : fail('session_not_found', 404);
+    }
+    case 'restore': {
+      const base = await readVersion(id, input.versionId);
+      if (!base || base.origin !== 'ai') return fail('version_not_found', 404);
+      const baseChannel = channel.safeParse(base.channel);
+      if (!baseChannel.success) return fail('version_not_found', 404);
+      const version = await saveVersion({
+        sessionId: id,
+        userId: rep.userId,
+        channel: baseChannel.data,
+        origin: 'ai',
+        body: base.body,
+        subject: base.subject,
       });
       return version ? json({ version }) : fail('session_not_found', 404);
     }
