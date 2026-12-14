@@ -1,3 +1,4 @@
+import { alert } from '@/lib/alert';
 import { callFixedApi } from '@/lib/http/fixed-api';
 import { SearchUnavailableError, type SearchFn, type SearchResult } from './types';
 
@@ -20,17 +21,42 @@ function collect(
     .filter((r): r is SearchResult => r !== null && r.url.startsWith('https://'));
 }
 
+/** Auth, billing and quota statuses: a human has to fix these, so staff hear about the first one. */
+const ALERT_STATUSES = new Set([401, 402, 403, 429]);
+/** Timeouts and outages only alert once this many calls in a row have failed. */
+const OUTAGE_STREAK = 3;
+const ALERT_THROTTLE_MS = 3_600_000;
+
+const streaks = new Map<string, number>();
+// shortcut: per server instance memory, so N instances can send N alerts an hour; share it via Redis (lib/security/once) if that gets noisy.
+const lastAlert = new Map<string, number>();
+
+/** Test hook: forget what has been alerted and counted. */
+export function resetSearchAlerts(): void {
+  streaks.clear();
+  lastAlert.clear();
+}
+
+/** Alerts at most once per key per hour. */
+function alertOnce(event: string, key: string, details: Record<string, unknown>): void {
+  const now = Date.now();
+  if (now - (lastAlert.get(`${event}:${key}`) ?? -Infinity) < ALERT_THROTTLE_MS) return;
+  lastAlert.set(`${event}:${key}`, now);
+  alert(event, details);
+}
+
+function succeeded(provider: string): void {
+  streaks.delete(provider);
+}
+
 /** Logs why a vendor call failed (status or reason only, never the key or the query), then reports it. */
 function unavailable(provider: string, error: unknown): never {
-  console.warn(
-    JSON.stringify({
-      event: 'search_failed',
-      provider,
-      reason: (error as { reason?: string }).reason ?? 'unknown',
-      status: (error as { status?: number }).status ?? null,
-    }),
-  );
-  throw new SearchUnavailableError();
+  const reason = (error as { reason?: string }).reason ?? 'unknown';
+  const status = (error as { status?: number }).status ?? null;
+  const streak = (streaks.get(provider) ?? 0) + 1;
+  streaks.set(provider, streak);
+  console.warn(JSON.stringify({ event: 'search_failed', provider, reason, status }));
+  throw new SearchUnavailableError({ provider, status, reason, streak });
 }
 
 export function braveSearch(apiKey: string): SearchFn {
@@ -44,11 +70,13 @@ export function braveSearch(apiKey: string): SearchFn {
         headers: { 'x-subscription-token': apiKey, accept: 'application/json' },
         timeoutMs: 8_000,
       })) as { web?: { results?: unknown } };
-      return collect(data?.web?.results, (r) => ({
+      const results = collect(data?.web?.results, (r) => ({
         url: String(r.url ?? ''),
         title: clean(r.title),
         snippet: clean(r.description),
       }));
+      succeeded('brave');
+      return results;
     } catch (error) {
       unavailable('brave', error);
     }
@@ -64,11 +92,13 @@ export function serperSearch(apiKey: string): SearchFn {
         body: { q: query, num: options?.count ?? 8 },
         timeoutMs: 8_000,
       })) as { organic?: unknown };
-      return collect(data?.organic, (r) => ({
+      const results = collect(data?.organic, (r) => ({
         url: String(r.link ?? ''),
         title: clean(r.title),
         snippet: clean(r.snippet),
       }));
+      succeeded('serper');
+      return results;
     } catch (error) {
       unavailable('serper', error);
     }
@@ -92,11 +122,13 @@ export function serpApiSearch(apiKey: string): SearchFn {
       })) as {
         organic_results?: unknown;
       };
-      return collect(data?.organic_results, (r) => ({
+      const results = collect(data?.organic_results, (r) => ({
         url: String(r.link ?? ''),
         title: clean(r.title),
         snippet: clean(r.snippet),
       }));
+      succeeded('serpapi');
+      return results;
     } catch (error) {
       unavailable('serpapi', error);
     }
@@ -178,19 +210,38 @@ export function searchFor(
 export function withFallback(...searches: (SearchFn | null)[]): SearchFn | null {
   const chain = searches.filter((s): s is SearchFn => s !== null);
   if (chain.length === 0) return null;
-  if (chain.length === 1) return chain[0]!;
   return async (query, options) => {
     let answered = false;
-    for (const search of chain) {
-      try {
-        const results = await search(query, options);
-        if (results.length > 0) return results;
-        answered = true;
-      } catch (error) {
-        if (!(error instanceof SearchUnavailableError)) throw error;
+    const failures: NonNullable<SearchUnavailableError['detail']>[] = [];
+    try {
+      for (const search of chain) {
+        try {
+          const results = await search(query, options);
+          answered = true;
+          if (results.length > 0) return results;
+        } catch (error) {
+          if (!(error instanceof SearchUnavailableError)) throw error;
+          if (error.detail) failures.push(error.detail);
+        }
+      }
+    } finally {
+      // Staff are told after the chain has run, so the alert can say whether a fallback answered.
+      for (const f of failures) {
+        if (!ALERT_STATUSES.has(f.status ?? 0) && f.streak < OUTAGE_STREAK) continue;
+        const reason = f.status ? `http_${f.status}` : f.reason;
+        alertOnce('search_unavailable', `${f.provider}:${reason}`, {
+          provider: f.provider,
+          status: f.status,
+          reason,
+          fallbackUsed: answered,
+        });
       }
     }
-    if (!answered) throw new SearchUnavailableError();
+    if (!answered) {
+      const providers = [...new Set(failures.map((f) => f.provider))];
+      alertOnce('search_all_down', 'all', { providers });
+      throw new SearchUnavailableError();
+    }
     return [];
   };
 }

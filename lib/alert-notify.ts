@@ -19,7 +19,18 @@ export const EMAILED_EVENTS = [
   'daily_budget_exhausted',
   'redis_degraded',
   'retention_purge_stale',
+  'search_unavailable',
+  'search_all_down',
 ] as const;
+
+/** Plain subject for the search alerts so staff know what to fix without opening the email. */
+function subjectFor(event: string, details: Record<string, unknown>): string {
+  if (event === 'search_unavailable') {
+    return `INSIGNAR: web search is failing (${String(details.provider)}, ${String(details.status ?? details.reason)})`;
+  }
+  if (event === 'search_all_down') return 'INSIGNAR: web search is down (every provider failed)';
+  return `[INSIGNAR alert] ${event}`;
+}
 
 const THROTTLE_SECONDS = 3600;
 const lastSent = new Map<string, number>();
@@ -55,7 +66,7 @@ export async function notifyStaff(
         env.STAFF_EMAILS.map((to) =>
           sendEmail({
             to,
-            subject: `[INSIGNAR alert] ${event}`,
+            subject: subjectFor(event, details),
             text: `${event} at ${when}\n\n${body}\n\nAt most one email per alert type per hour; the log has every occurrence.`,
             html: `<p><strong>${escapeHtml(event)}</strong> at ${when}</p><pre>${escapeHtml(body)}</pre><p>At most one email per alert type per hour; the log has every occurrence.</p>`,
             idempotencyKey: `alert-${event}-${hour}-${to}`,

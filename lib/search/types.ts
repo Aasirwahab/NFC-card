@@ -2,7 +2,10 @@ export type SearchResult = { url: string; title: string; snippet: string };
 
 /** The search vendor could not answer (bad key, quota, outage, timeout). Not the same as "found nothing". */
 export class SearchUnavailableError extends Error {
-  constructor() {
+  /** Which vendor failed and how (status or reason only, never the key or the query). */
+  constructor(
+    readonly detail?: { provider: string; status: number | null; reason: string; streak: number },
+  ) {
     super('search_unavailable');
     this.name = 'SearchUnavailableError';
   }
