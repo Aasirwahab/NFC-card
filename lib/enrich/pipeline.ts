@@ -25,7 +25,14 @@ import {
   planPrompt,
   researchPrompt,
 } from './prompts';
-import { EMPTY_RESEARCH, researchOutputSchema, verifyFacts, type Research } from './research';
+import {
+  EMPTY_RESEARCH,
+  researchOutputSchema,
+  summaryEchoesInstructions,
+  verifyEvidence,
+  type PageText,
+  type Research,
+} from './research';
 import { hasConversation } from '@/lib/domain/pitch';
 import { snapshotSchema, type Snapshot } from './snapshot';
 
@@ -126,7 +133,10 @@ const SEMAPHORE_PATIENCE_MS = 10_000;
 const DEFER_SECONDS = 30;
 
 type Resolved = { domain: string | null; source: Research['domainSource'] };
-type Site = { text: string; pages: string[] };
+/** sections: the text per page (v0.4). A site read before v0.4 lacks it, so the keys moved on. */
+type Site = { text: string; pages: string[]; sections?: PageText[] };
+const SITE_KEY = (domain: string) => `site:v2:${domain}`;
+const RESEARCH_KEY = (domain: string, model: string) => `research:v2:${domain}:${model}`;
 
 // ------------------------------------------------------------- step 1
 
@@ -173,7 +183,7 @@ async function resolveDomain(snapshot: Snapshot, deps: EnrichDeps): Promise<Reso
 async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site> {
   if (!domain) return { text: '', pages: [] };
 
-  const cached = await deps.cache.get<Site>(`site:${domain}`);
+  const cached = await deps.cache.get<Site>(SITE_KEY(domain));
   if (cached) return cached;
 
   // §24.3: a site that is unreachable degrades SILENTLY. No page is not an
@@ -191,20 +201,29 @@ async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site>
   const [home, aboutFirst] = await Promise.all([read('/'), read('/about')]);
   const about = aboutFirst ?? (await read('/about-us'));
 
-  const parts = [
-    home?.page.title,
-    home?.page.description,
-    home?.page.text.slice(0, 6_000),
-    about?.page.text.slice(0, 4_000),
-  ].filter((p): p is string => Boolean(p));
+  // Each page's text is kept apart as well, so every research claim can name the page its
+  // quote is on. The model still reads them joined, exactly as before.
+  const sections: PageText[] = [
+    home && {
+      url: home.url,
+      text: [home.page.title, home.page.description, home.page.text.slice(0, 6_000)]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+    about && { url: about.url, text: about.page.text.slice(0, 4_000) },
+  ].filter((p): p is PageText => Boolean(p && p.text));
 
   const site: Site = {
-    text: parts.join('\n\n').slice(0, 10_000),
+    text: sections
+      .map((p) => p.text)
+      .join('\n\n')
+      .slice(0, 10_000),
     pages: [home?.url, about?.url].filter((u): u is string => Boolean(u)),
+    sections,
   };
 
   // Only a successful read is cached; an outage is not remembered for a week.
-  if (site.text) await deps.cache.set(`site:${domain}`, site, 7 * DAY);
+  if (site.text) await deps.cache.set(SITE_KEY(domain), site, 7 * DAY);
   return site;
 }
 
@@ -252,11 +271,13 @@ async function research(
     domainSource: resolved.source,
     pages: site.pages,
   };
-  if (!site.text || !resolved.domain) return base;
+  if (!site.text || !resolved.domain) {
+    return { ...base, evidence: [], extraction: { status: 'no_site', proposed: 0, kept: 0 } };
+  }
 
   // Keyed by model as well as domain: output from one model (or the mock) must
   // never be served as another's.
-  const key = `research:${resolved.domain}:${deps.researchModel.id}`;
+  const key = RESEARCH_KEY(resolved.domain, deps.researchModel.id);
   const cached = await deps.cache.get<Research>(key);
   if (cached) return { ...cached, domainSource: resolved.source };
 
@@ -272,11 +293,21 @@ async function research(
     }),
   );
 
+  // Only claims whose quote is genuinely on a fetched page survive, each with that page and the
+  // exact span (research.ts). A summary that echoes our own instructions is dropped.
+  const evidence = verifyEvidence(output, site.sections ?? [{ url: '', text: site.text }]);
+  const echoed = output.summary ? summaryEchoesInstructions(output.summary, instructions) : false;
   const result: Research = {
     ...base,
-    summary: output.summary,
-    // Only facts whose quote is genuinely on the page survive (research.ts).
-    facts: verifyFacts(output, site.text),
+    summary: echoed ? null : output.summary,
+    facts: evidence.map((e) => e.claim),
+    evidence,
+    extraction: {
+      status: evidence.length ? 'found' : 'empty',
+      proposed: output.facts.length,
+      kept: evidence.length,
+      ...(echoed ? { summaryDropped: true } : {}),
+    },
     model: deps.researchModel.id,
   };
 

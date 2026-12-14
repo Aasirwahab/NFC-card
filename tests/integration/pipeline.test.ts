@@ -438,9 +438,49 @@ describe('untrusted research output (§22.5)', () => {
 
     await drain(runner(web), 5);
 
-    expect((await session(sessionId)).research!.facts).toEqual([
-      'Seven depots across the Midlands',
+    const stored = (await session(sessionId)).research!;
+    expect(stored.facts).toEqual(['Seven depots across the Midlands']);
+    // v0.4: each kept claim names its page and the exact supporting words; nothing else is kept.
+    expect(stored.evidence).toEqual([
+      {
+        claim: 'Seven depots across the Midlands',
+        url: 'https://buildrite.co.uk/',
+        quote: 'operates seven depots across the Midlands',
+      },
     ]);
+    expect(stored.extraction).toEqual({ status: 'found', proposed: 3, kept: 1 });
+  });
+
+  it('records an empty extraction explicitly, and no site as no_site', async () => {
+    const nothing = new MockLanguageModelV4({
+      modelId: 'empty-research',
+      doGenerate: async () => ({
+        content: [{ type: 'text' as const, text: JSON.stringify({ summary: null, facts: [] }) }],
+        finishReason: { unified: 'stop' as const, raw: undefined },
+        usage: {
+          inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 0, text: 0, reasoning: undefined },
+        },
+        warnings: [],
+      }),
+    });
+    const web = deps(
+      { 'https://buildrite.co.uk/': BUILDRITE_HOME },
+      { researchModel: { id: 'empty', model: nothing } },
+    );
+    const withSite = await prospect({ prospect_email: 'tom@buildrite.co.uk' });
+    await drain(runner(web), 5);
+    expect((await session(withSite.sessionId)).research).toMatchObject({
+      facts: [],
+      evidence: [],
+      extraction: { status: 'empty', proposed: 0, kept: 0 },
+    });
+
+    const noSite = await prospect({});
+    await drain(runner(deps({})), 5);
+    expect((await session(noSite.sessionId)).research).toMatchObject({
+      extraction: { status: 'no_site' },
+    });
   });
 });
 

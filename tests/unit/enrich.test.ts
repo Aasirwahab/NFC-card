@@ -12,7 +12,12 @@ import { planPrompt, pitchPrompt, researchPrompt } from '@/lib/enrich/prompts';
 import { readPlan, sanitizePlan } from '@/lib/enrich/plan';
 import v8 from '../fixtures/pitch-v8-prompt.json';
 import { V8_BRIEF } from './v8-brief';
-import { verifyFacts } from '@/lib/enrich/research';
+import {
+  findQuote,
+  summaryEchoesInstructions,
+  verifyEvidence,
+  verifyFacts,
+} from '@/lib/enrich/research';
 import type { Brief } from '@/lib/enrich/brief';
 
 describe('htmlToText — hostile input reduced to words', () => {
@@ -152,15 +157,86 @@ describe('verifyFacts — every fact must be quoted from the page (§22.5)', () 
       verifyFacts(
         {
           summary: null,
-          facts: [{ fact: 'Growing since 1987', quote: "BUILDRITE'S   fleet has grown" }],
+          facts: [
+            {
+              fact: 'Growing since 1987',
+              quote: "BUILDRITE'S   fleet has grown every year since 1987",
+            },
+          ],
         },
         page,
       ),
     ).toEqual(['Growing since 1987']);
   });
 
+  it('drops a claim that says more than its true quote (a number or most words not in it)', () => {
+    const page = 'BuildRite’s fleet has grown every year since 1987.';
+    for (const fact of ['Growing since 1987, with 400 staff', 'Largest crane supplier in Wales']) {
+      expect(
+        verifyFacts(
+          { summary: null, facts: [{ fact, quote: 'fleet has grown every year' }] },
+          page,
+        ),
+      ).toEqual([]);
+    }
+  });
+
   it('drops a quote too short to prove anything', () => {
     expect(verifyFacts({ summary: null, facts: [{ fact: 'x', quote: 'the' }] }, site)).toEqual([]);
+  });
+});
+
+describe('evidence provenance (v0.4): page URL and exact quote span per claim', () => {
+  const pages = [
+    { url: 'https://buildrite.co.uk/', text: 'BuildRite Plant Hire\n\nWe run  seven depots.' },
+    {
+      url: 'https://buildrite.co.uk/about',
+      text: 'Founded in 1987, BuildRite’s fleet  now tops 400 machines.',
+    },
+  ];
+
+  it('records the page each quote is on and the span exactly as written there', () => {
+    const kept = verifyEvidence(
+      {
+        summary: null,
+        facts: [
+          { fact: 'Seven depots', quote: 'we run seven depots' },
+          { fact: 'Fleet tops 400 machines', quote: "buildrite's fleet now tops 400 machines" },
+        ],
+      },
+      pages,
+    );
+    expect(kept).toEqual([
+      { claim: 'Seven depots', url: 'https://buildrite.co.uk/', quote: 'We run  seven depots' },
+      {
+        claim: 'Fleet tops 400 machines',
+        url: 'https://buildrite.co.uk/about',
+        quote: 'BuildRite’s fleet  now tops 400 machines',
+      },
+    ]);
+    expect(findQuote(pages[1]!.text, 'FOUNDED IN 1987')).toBe('Founded in 1987');
+  });
+
+  it('drops a claim whose quote is on no fetched page', () => {
+    expect(
+      verifyEvidence(
+        { summary: null, facts: [{ fact: 'Ten depots', quote: 'we run ten depots nationwide' }] },
+        pages,
+      ),
+    ).toEqual([]);
+  });
+
+  it('drops a summary that echoes the research instructions', () => {
+    const { instructions } = researchPrompt('BuildRite', 'x');
+    expect(
+      summaryEchoesInstructions(
+        'Return up to five facts that would help a salesperson write a note.',
+        instructions,
+      ),
+    ).toBe(true);
+    expect(
+      summaryEchoesInstructions('BuildRite hires out plant in the Midlands.', instructions),
+    ).toBe(false);
   });
 });
 
