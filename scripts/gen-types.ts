@@ -149,6 +149,36 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
+      followup_save_version: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_channel: string;
+          p_origin: string;
+          p_body: string;
+          p_subject: string;
+          p_gate_status: string;
+        };
+        Returns: string | null;
+      };
+      followup_record: {
+        Args: { p_session_id: string; p_user_id: string; p_kind: string; p_version_id: string | null };
+        Returns: string | null;
+      };
+      followup_set_reminder: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_version_id: string;
+          p_due_at: string;
+          p_timezone: string;
+        };
+        Returns: string | null;
+      };
+      followup_cancel_reminder: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       set_preferred_channel: {
         Args: { p_session_id: string; p_user_id: string; p_channel: string | null };
         Returns: boolean;

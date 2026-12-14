@@ -24,6 +24,8 @@ export const DAILY_BUDGETS = {
   profileLookup: { limit: 30, label: 'profile lookups' },
   /** First drafts of playbook entries (chat model). */
   playbookDraft: { limit: 20, label: 'playbook drafts' },
+  /** Follow-up rewrites (Shorter, Friendlier, Mention a point) by the chat model. */
+  followupRefine: { limit: 60, label: 'follow-up rewrites' },
   /** Issuing batches of card codes. */
   cardBatch: { limit: 5, label: 'card batches' },
   /** Creating events. */
@@ -56,6 +58,7 @@ const REP_FALLBACK: ReadonlySet<BudgetName> = new Set<BudgetName>([
   'noteReading',
   'lookups',
   'playbookDraft',
+  'followupRefine',
 ]);
 
 /** Share of the normal daily limit a rep gets, per instance, while the store is down. */

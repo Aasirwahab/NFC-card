@@ -87,6 +87,13 @@ export const serverEnvSchema = z
         .default('false')
         .transform((v) => v === 'true'),
     ),
+    /** v0.4 follow-up composer (drafts per channel, outcomes, Remind me). Off = the v0.3 Reach by dock. */
+    FOLLOWUP_COMPOSER_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
     /** Pinned, because an alias like ~typesafe/jev-latest can change behaviour under us. */
     JEV_MODEL: blankAsUnset(z.string().default('typesafe/jev-1.13')),
 

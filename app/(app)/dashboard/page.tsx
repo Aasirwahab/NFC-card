@@ -23,7 +23,9 @@ import { requireRep } from '@/lib/db/server';
 import { firstLeadSteps } from '@/lib/rep/onboarding';
 import { RestoreProspect } from './restore-prospect';
 import { activeBoardEvent, boardDateContext, peopleHref } from '@/lib/rep/board';
-import { todayMode } from '@/lib/rep/today';
+import { dueFollowups, todayMode } from '@/lib/rep/today';
+import { dueReminders } from '@/lib/followup/store';
+import { env } from '@/lib/env';
 import { DockActions } from '../dock-actions';
 import { Today } from './today';
 import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
@@ -56,6 +58,10 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
       panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),
       panel('removals', () => listProspectRemovals(rep.userId)),
     ]);
+  // v0.4 Remind me: in-app only, behind the composer's kill switch. A failed read shows nothing.
+  const due = env.FOLLOWUP_COMPOSER_ENABLED
+    ? dueFollowups(await dueReminders(rep.userId, now).catch(() => []), sessions, now.getTime())
+    : [];
   const requests = requestsRead.ok ? requestsRead.value : [];
   const sharedDetails = sharedRead.ok ? sharedRead.value : [];
   const bookings = bookingsRead.ok ? bookingsRead.value : [];
@@ -97,6 +103,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         reviewBeforeLive={profile?.review_before_live ?? false}
         phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
         action={live ? undefined : <DockActions mode="header" />}
+        due={due}
       />
       {live ? <DockActions mode="dock" /> : null}
       {steps ? <FirstRunChecklist steps={steps} /> : null}
