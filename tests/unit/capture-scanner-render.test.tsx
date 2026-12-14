@@ -95,7 +95,8 @@ describe('capture scanner', () => {
       />,
     );
     expect(html).toContain(label);
-    if (scanEnabled) expect(html).toContain('aria-label="Scan card, badge or LinkedIn QR"');
+    // The accessible name is the visible label at each width (label-in-name); display:none hides the other span.
+    if (scanEnabled) { expect(html).not.toContain('aria-label="Scan card'); expect(html).toContain('Scan card or QR'); }
     expect(html).toContain('capture="environment"');
     expect(html).toMatch(
       /Details<\/a>.*Their page<\/a>.*Connect a card.*Name.*Company.*WhatsApp or phone.*What did they raise\?.*Private note.*Shown to them/,
