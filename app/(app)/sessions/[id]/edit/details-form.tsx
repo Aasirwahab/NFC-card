@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Flame, Lock } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { startPitchRefresh } from './pitch-refresh';
+import { onConfirmedName, openNote } from './lead-form-bridge';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
@@ -271,6 +272,16 @@ export function DetailsForm({
     customProblems,
     memorable,
   });
+  // "Yes, that's them" saved the profile's spelling on the server: take it here too, so the
+  // next Save does not write the old typed name back. Not a rep edit, so no unsaved draft.
+  useEffect(
+    () =>
+      onConfirmedName((confirmed) => {
+        setName(confirmed);
+        setBaseline((b) => ({ ...b, name: confirmed }));
+      }),
+    [],
+  );
   const [restored, setRestored] = useState(false);
   useEffect(() => {
     try {
@@ -1058,7 +1069,7 @@ export function DetailsForm({
               <button
                 type="button"
                 className="border-field-line bg-surface text-ink-2 rounded-full border px-3 py-1.5 text-left text-base font-medium"
-                onClick={() => publicNote.current?.focus()}
+                onClick={() => openNote(publicNote.current)}
               >
                 Other
               </button>
@@ -1287,7 +1298,11 @@ export function DetailsForm({
               onRegenerate={regenerate}
               draft={!session.card_id}
             />
-          ) : null}
+          ) : (
+            <p className="border-line-soft text-ink-2 border-t pt-3 text-[13px]" role="status">
+              {CONVERSATION_REQUIRED}
+            </p>
+          )}
 
           {session.details_completed_at || !session.card_id ? (
             <>

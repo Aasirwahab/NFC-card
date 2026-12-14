@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
+import { announceConfirmedName } from './lead-form-bridge';
 
 export const confirmedNote = (name: string) =>
   `Confirmed. Name set to ${name}. Their page will be rewritten.`;
@@ -30,6 +31,7 @@ export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
         `/api/sessions/${encodeURIComponent(sessionId)}/profile`,
         'POST',
       );
+      announceConfirmedName(res.name);
       setDone(res.name);
     } catch {
       setError('Could not confirm. It may have been removed.');
