@@ -675,6 +675,36 @@ describe('an edit mid-run (the stale-edit race from Phase 3)', () => {
     );
     expect(rows).toEqual([{ status: 'succeeded', attempts: 1 }]);
   });
+
+  it('a profile confirm/remove (requeue_enrichment) during a running job still yields a newer pitch', async () => {
+    let requeued = false;
+    const mock = mockPitchModel();
+    const { sessionId, userId } = await prospect({ prospect_company: 'BuildRite Plant Hire' });
+    const pitchModel = new MockLanguageModelV4({
+      modelId: 'requeuing-pitch',
+      doGenerate: async (options) => {
+        if (!requeued) {
+          requeued = true;
+          // The job is 'running' here: the RPC leaves it alone but advances the revision.
+          await db.query(`select * from public.requeue_enrichment($1, $2, null)`, [
+            sessionId,
+            userId,
+          ]);
+        }
+        return mock.doGenerate(options);
+      },
+    });
+    const web = deps({}, { pitchModel: { id: 'mock', model: pitchModel } });
+    const outcomes = await drain(runner(web), 5);
+
+    // The stale first run is thrown away and the job re-runs at the new revision.
+    expect(outcomes.map((o) => o.kind)).toEqual(['restarted', 'succeeded']);
+    expect(await session(sessionId)).toMatchObject({ enrichment_status: 'completed' });
+    const { rows } = await db.query(`select status from public.jobs where session_id = $1`, [
+      sessionId,
+    ]);
+    expect(rows).toEqual([{ status: 'succeeded' }]);
+  });
 });
 
 describe('everything else a real event throws at it', () => {

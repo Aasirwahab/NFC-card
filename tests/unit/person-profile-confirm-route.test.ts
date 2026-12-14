@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.rep.mockResolvedValue({ userId: 'u1', email: 'a@b.co' });
   mocks.on.mockReturnValue(true);
-  mocks.confirm.mockResolvedValue(true);
+  mocks.confirm.mockResolvedValue('confirmed');
   mocks.requeue.mockResolvedValue(true);
 });
 
@@ -54,9 +54,24 @@ describe('POST /api/sessions/[id]/profile', () => {
   });
 
   it('is 404 for another rep’s lead or a removed profile, and re-queues nothing', async () => {
-    mocks.confirm.mockResolvedValue(false);
+    mocks.confirm.mockResolvedValue('not_found');
     expect((await call()).status).toBe(404);
     expect(mocks.requeue).not.toHaveBeenCalled();
+  });
+
+  it('is 409 and re-queues nothing when the lead changed under the confirm', async () => {
+    mocks.confirm.mockResolvedValue('changed');
+    const res = await call();
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'lead_changed' });
+    expect(mocks.requeue).not.toHaveBeenCalled();
+  });
+
+  it('two concurrent confirms re-queue once: only the one that changed the row', async () => {
+    mocks.confirm.mockResolvedValueOnce('confirmed').mockResolvedValueOnce('changed');
+    const [a, b] = await Promise.all([call(), call()]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(mocks.requeue).toHaveBeenCalledTimes(1);
   });
 
   it('is 404 when lookups are switched off', async () => {

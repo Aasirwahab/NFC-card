@@ -137,12 +137,27 @@ export async function removeLeadProfile(userId: string, sessionId: string): Prom
   return data === true;
 }
 
+/** Control and zero-width/bidi format characters out, whitespace collapsed. */
+export function cleanProfileName(raw: string | null | undefined): string {
+  return (raw ?? '')
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export type ConfirmOutcome = 'confirmed' | 'not_found' | 'changed';
+
 /**
  * "Yes, that's them": for a CLOSE name match only, sets the lead's name to the profile's own
  * spelling (read from the stored row, never from the client) so the facts become usable.
- * Owner only. False when there is no matched profile, or the names are not a close match.
+ * Owner only. 'not_found' when there is no matched profile or the names are not a close match;
+ * 'changed' when the lead was edited (or removal requested) between the read and the write, so
+ * only the request that really changed the row goes on to re-queue the pitch.
  */
-export async function confirmLeadProfileName(userId: string, sessionId: string): Promise<boolean> {
+export async function confirmLeadProfileName(
+  userId: string,
+  sessionId: string,
+): Promise<ConfirmOutcome> {
   const db = serviceClient();
   const [{ data: row, error }, { data: session, error: sError }] = await Promise.all([
     db
@@ -161,17 +176,23 @@ export async function confirmLeadProfileName(userId: string, sessionId: string):
       .maybeSingle(),
   ]);
   if (error || sError) throw new Error(`profile confirm failed: ${(error ?? sError)?.code}`);
-  const name = row?.profile_name?.trim();
-  if (!row || !session || row.status !== 'done' || !name || name.length > 120) return false;
-  if (canonicalProfileUrl(session.linkedin_url) !== row.url) return false;
-  if (profileNameMatch(session.prospect_name, name) !== 'close') return false;
-  const { error: uError } = await db
+  const name = cleanProfileName(row?.profile_name);
+  if (!row || !session || row.status !== 'done' || !name || name.length > 120) return 'not_found';
+  if (canonicalProfileUrl(session.linkedin_url) !== row.url) return 'not_found';
+  if (session.prospect_name === null) return 'not_found';
+  if (profileNameMatch(session.prospect_name, name) !== 'close') return 'not_found';
+  // Conditional write: only if the name is still what we read and the lead is still live.
+  const { data: updated, error: uError } = await db
     .from('sessions')
     .update({ prospect_name: name })
     .eq('id', sessionId)
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .eq('prospect_name', session.prospect_name)
+    .eq('status', 'active')
+    .is('erasure_requested_at', null)
+    .select('id');
   if (uError) throw new Error(`profile confirm failed: ${uError.code}`);
-  return true;
+  return updated?.length === 1 ? 'confirmed' : 'changed';
 }
 
 /**

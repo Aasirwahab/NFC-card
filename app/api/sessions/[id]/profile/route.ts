@@ -17,7 +17,11 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
   const { id } = await context.params;
   if (!personEnrichOn() || !isUuid(id)) return fail('not_found', 404);
   if (!sameOrigin(request)) return fail('forbidden', 403);
-  if (!(await confirmLeadProfileName(rep.userId, id))) return fail('not_found', 404);
+  const outcome = await confirmLeadProfileName(rep.userId, id);
+  if (outcome === 'not_found') return fail('not_found', 404);
+  if (outcome === 'changed') {
+    return fail('lead_changed', 409, { message: 'This lead changed, refresh and try again' });
+  }
   const requeued = await requeuePitchForProfile(id, rep.userId);
   return json({ ok: true, requeued });
 });
