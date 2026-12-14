@@ -274,13 +274,22 @@ export function DetailsForm({
   });
   // "Yes, that's them" saved the profile's spelling on the server: take it here too, so the
   // next Save does not write the old typed name back. Not a rep edit, so no unsaved draft.
+  // A confirm that started before the rep's latest name edit must not overwrite it.
+  const nameEditedAt = useRef(0);
+  useEffect(() => {
+    nameEditedAt.current = Date.now();
+  }, [name]);
   useEffect(
     () =>
-      onConfirmedName((confirmed) => {
-        setName(confirmed);
-        setBaseline((b) => ({ ...b, name: confirmed }));
-      }),
-    [],
+      onConfirmedName(
+        session.id,
+        () => nameEditedAt.current,
+        (confirmed) => {
+          setName(confirmed);
+          setBaseline((b) => ({ ...b, name: confirmed }));
+        },
+      ),
+    [session.id],
   );
   const [restored, setRestored] = useState(false);
   useEffect(() => {
@@ -1091,7 +1100,9 @@ export function DetailsForm({
             aria-describedby="private-hint"
           />
           <p className={signal.noteHint} id="private-hint">
-            Private. Never shown on their page. AI uses it only to pick the angle.
+            Private. Never shown on their page and never sent to AI.
+            <br />
+            Business details only. No health, religion or politics.
           </p>
         </section>
 

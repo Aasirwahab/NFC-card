@@ -21,10 +21,9 @@ export type Brief = {
   customProblem: string | null;
   niche: string | null;
   /**
-   * The rep's private note. It is NEVER put in the pitch prompt (decision 2026-09-29: half
-   * the drafts echoed it). Since pitch-v9 (2026-12-13) it goes to the plan step ONLY, which
-   * sorts it into usable_context and never_mention; the pitch sees that plan. The quality
-   * gate still refuses a pitch that copies a run of it.
+   * The rep's private note. It is NEVER sent to any model, planner or writer (T-101,
+   * 2026-12-14: the promise on the form). Only the pure gate reads it, to block a rep's
+   * own edit that copies a run of it onto the prospect's page.
    */
   privateNote: string | null;
   /** The rep's style request for this draft. Style only: it never adds a fact or a claim. */

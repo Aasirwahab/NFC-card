@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { mockPitchModel } from '@/lib/ai/mock';
 import { templatePitch } from '@/lib/domain/pitch';
 import type { Brief } from '@/lib/enrich/brief';
-import { noteOnlyFacts, publicText, qualityGate, type GateCheck } from '@/lib/enrich/gate';
-import { sanitizePlan } from '@/lib/enrich/plan';
-import { pitchPrompt } from '@/lib/enrich/prompts';
+import { qualityGate, type GateCheck } from '@/lib/enrich/gate';
+import {
+  PITCH_PROMPT_VERSION,
+  PLAN_PROMPT_VERSION,
+  pitchPrompt,
+  planPrompt,
+} from '@/lib/enrich/prompts';
 
 /**
  * The quality gate (§14.2). "It can be unit-tested; a prompt cannot." So every
@@ -164,8 +168,6 @@ describe('2. never echoes the private note', () => {
 
   it('passes a 4-word overlap with no plan', () => {
     expect(checks(`Mention the Arsenal season. ${GOOD}`, noted)).not.toContain('echoes_note');
-    // T-099: but "Arsenal" is a name found only in the note, so the pitch still fails.
-    expect(checks(`Mention the Arsenal season. ${GOOD}`, noted)).toContain('note_fact');
   });
 
   it('matches a never_mention item as a whole even when one word is in the brief', () => {
@@ -605,97 +607,40 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v10');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v11');
   });
 });
 
-describe('T-099: the private note steers the angle, its facts never reach the page', () => {
-  // QA Part 5: this note came back as "With your next show in March and a team of twelve ...
-  // on a tight budget". The note may pick the angle; none of its facts may be repeated.
-  const NOTE = 'team of 12; next show in March; budget is tight';
-  const part5 = brief({ privateNote: NOTE });
-  const FAIL =
-    'repeats a fact from the private note (a number, budget, date, month or name): use the note only to choose the angle and leave all its facts out';
-  const details = (body: string, b: Brief = part5) =>
-    qualityGate(body, b).failures.map((f) => f.detail);
+describe('T-101: the private note never reaches a model, and retry text never quotes a draft', () => {
+  const NOTE = 'Zorblaxian quintessa 4471 at Vexmoor, Q3 budget';
+  const noted = brief({ privateNote: NOTE });
 
-  it('fails the exact Part 5 pitch, and each fact on its own (digit or word, budget synonyms)', () => {
-    const leaked = `With your next show in March and a team of twelve, on a tight budget. ${GOOD}`;
-    expect(details(leaked)).toContain(FAIL);
-    for (const fact of [
-      'A team of 12 is plenty.',
-      'For a dozen people this works.',
-      'Before March, this matters.',
-      'If the budget is limited, start small.',
-      'This stays cost-conscious.',
-      'It is affordable.',
-    ]) {
-      expect(details(`${fact} ${GOOD}`), fact).toContain(FAIL);
-    }
+  it('neither the plan nor the pitch prompt carries the note', () => {
+    const plan = planPrompt(noted);
+    const pitch = pitchPrompt(noted, [], null);
+    const all = JSON.stringify([plan, pitch, pitchPrompt(noted, [], {} as never)]);
+    for (const token of ['Zorblax', 'quintessa', '4471', 'Vexmoor'])
+      expect(all).not.toContain(token);
+    expect(all).not.toMatch(/private/i);
   });
 
-  it('passes a pitch that uses the angle without the facts', () => {
-    const angle = GOOD.replace(
-      'It was good to meet you at the Plant Hire Expo.',
-      'It was good to meet you at the Plant Hire Expo. Starting small makes sense here.',
+  it('bumps the plan and pitch prompt versions so v9/v10 checkpoints are not reused', () => {
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v11');
+    expect(PLAN_PROMPT_VERSION).toBe('plan-v2');
+  });
+
+  it('failure details name the check, never the rejected draft text', () => {
+    const draft =
+      'Hi Bob, for £4471 a month we cut costs by 73%. We are award-winning. Ask Priya. ' + GOOD;
+    const { failures } = qualityGate(draft, noted);
+    expect(failures.map((f) => f.check)).toEqual(
+      expect.arrayContaining(['unsupported_price', 'unsupported_claim', 'wrong_name']),
     );
-    expect(qualityGate(angle, part5).failures).toEqual([]);
-  });
-
-  it('allows a fact the prospect can already see in "Shown to them" or the company facts', () => {
-    const shown = brief({
-      privateNote: NOTE,
-      customProblem: 'Our team of 12 needs this before the March show.',
-    });
-    expect(details(`For a team of twelve before March, this fits. ${GOOD}`, shown)).not.toContain(
-      FAIL,
-    );
-    // The budget was never public, so it still fails.
-    expect(details(`On a tight budget, this fits. ${GOOD}`, shown)).toContain(FAIL);
-  });
-
-  it('catches names found only in the note, not ordinary sentence-start words', () => {
-    const named = brief({ privateNote: 'Talked to Dave about the Kensington depot.' });
-    expect(details(`Dave will like this. ${GOOD}`, named)).toContain(FAIL);
-    expect(details(`The Kensington depot first. ${GOOD}`, named)).toContain(FAIL);
-    expect(details(`Talked through it. ${GOOD}`, named)).not.toContain(FAIL);
-  });
-
-  it('the standard-note fallback never carries note text and passes the gate', () => {
-    const body = templatePitch({
-      prospectName: 'Tom',
-      prospectCompany: part5.prospect.company,
-      problems: part5.problems,
-      customProblems: null,
-      repName: 'Zaid',
-      businessName: part5.business.name,
-      services: part5.business.services,
-      eventName: part5.eventName,
-      hasBooking: true,
-    });
-    expect(body).not.toMatch(/12|twelve|march|budget|tight/i);
-    expect(qualityGate(body, part5).failures).toEqual([]);
-  });
-
-  it('the plan drops any field that states a note-only fact before the writer sees it', () => {
-    const plan = sanitizePlan(
-      {
-        their_real_problem: 'Idle machines go unnoticed.',
-        why_now: 'Next show in March',
-        constraints: ['Tight budget'],
-        best_service: 'Plant hire automation',
-        angle: 'Start small and practical.',
-        usable_context: ['Team of twelve'],
-        never_mention: ['team of 12', 'March show', 'tight budget'],
-        intent: 'medium',
-        next_step: 'A short call',
-      },
-      part5.business.services,
-      noteOnlyFacts(part5.privateNote, publicText(part5)),
-    );
-    expect(plan.why_now).toBeNull();
-    expect(plan.constraints).toEqual([]);
-    expect(plan.usable_context).toEqual([]);
-    expect(plan.angle).toBe('Start small and practical.');
+    const text = failures.map((f) => f.detail).join(' ');
+    for (const token of ['Bob', '4471', '73', 'award', 'Priya']) expect(text).not.toContain(token);
+    // The retry prompt carries only those fixed details.
+    const retry = pitchPrompt(noted, failures).instructions.split('REJECTED')[1]!;
+    for (const token of ['Bob', '4471', '73%', 'award', 'Priya'])
+      expect(retry).not.toContain(token);
   });
 });

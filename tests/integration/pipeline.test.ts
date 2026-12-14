@@ -789,24 +789,34 @@ describe('the plan step (pitch-v9)', () => {
     });
   }
 
-  it('gives the plan the private note, keeps it from the pitch, and stores the plan with the pitch', async () => {
+  it('T-101: never sends the private note to the planner or the writer, and stores the plan', async () => {
     const plan = planModel('plan');
     const pitch = scriptedPitchModel(['mock']);
     const web = deps(
       {},
       { planModel: { id: 'plan', model: plan }, pitchModel: { id: 'mock', model: pitch } },
     );
-    const { sessionId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+    const { sessionId } = await prospect({
+      memorable_info: 'Zorblaxian quintessa 4471 at Vexmoor, Q3 budget £9k',
+    });
     await drain(runner(web), 5);
 
     const saved = await session(sessionId);
     expect(saved.enrichment_status).toBe('completed');
-    expect(saved.generated_pitch_prompt).toBe('pitch-v10');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v11');
     expect((saved.research as unknown as { plan: { angle: string } }).plan.angle).toMatch(/depots/);
-    expect(JSON.stringify(plan.doGenerateCalls[0]!.prompt)).toContain('Arsenal fan');
-    const pitchSaw = JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt));
-    expect(pitchSaw).not.toContain('Arsenal fan');
-    expect(pitchSaw).toContain('their_real_problem');
+    expect(plan.doGenerateCalls.length).toBeGreaterThan(0);
+    expect(pitch.doGenerateCalls.length).toBeGreaterThan(0);
+    const allSaw = JSON.stringify([
+      ...plan.doGenerateCalls.map((c) => c.prompt),
+      ...pitch.doGenerateCalls.map((c) => c.prompt),
+    ]);
+    for (const token of ['Zorblax', 'quintessa', '4471', 'Vexmoor', '9k']) {
+      expect(allSaw).not.toContain(token);
+    }
+    expect(JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt))).toContain(
+      'their_real_problem',
+    );
   });
 
   it('gives the plan the LinkedIn facts, and a failing lookup never holds the pitch up', async () => {
@@ -1023,6 +1033,6 @@ describe('the plan step (pitch-v9)', () => {
     const ctxOutcomes = await drain(runner(web), 5);
     expect(plan.doGenerateCalls).toHaveLength(0);
     expect(ctxOutcomes.length).toBeGreaterThan(0);
-    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v10');
+    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v11');
   });
 });

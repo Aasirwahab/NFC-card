@@ -14,12 +14,13 @@ import {
   domainFromWebsite,
   pageNamesCompany,
 } from './domain';
-import { noteOnlyFacts, publicText, qualityGate, type GateFailure } from './gate';
+import { qualityGate, type GateFailure } from './gate';
 import { htmlToText } from './html';
 import { planSchema, sanitizePlan, type Plan } from './plan';
 import {
   PITCH_PROMPT_VERSION,
   PITCH_PROMPT_VERSION_NO_PLAN,
+  PLAN_PROMPT_VERSION,
   pitchPrompt,
   planPrompt,
   researchPrompt,
@@ -305,13 +306,9 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
       output: Output.object({ schema: planSchema }),
       abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
     });
-    return sanitizePlan(
-      output,
-      brief.business.services,
-      noteOnlyFacts(brief.privateNote, publicText(brief)),
-    );
+    return sanitizePlan(output, brief.business.services);
   } catch (error) {
-    // A fixed category only: the model's own message may quote the private note.
+    // A fixed category only: the model's own message may quote untrusted input.
     const name = error instanceof Error ? error.name : '';
     const reason = /timeout|abort/i.test(name)
       ? 'timeout'
@@ -406,7 +403,7 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     // No plan model wired: no plan step at all (no 35 s budget, no checkpoint).
     const plan = deps.planModel
       ? ((await step(
-          'plan',
+          `plan@${PLAN_PROMPT_VERSION}`,
           STEP_MS.plan,
           async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
         )) as unknown as Plan | null)

@@ -1,14 +1,14 @@
 import { z } from 'zod';
-import { mentionsPrivateItem, repeatsNoteFacts, type NoteFacts } from './gate';
+import { mentionsPrivateItem } from './gate';
 
 /**
  * Step 4b: the plan the pitch is written from (pitch-v9). A short, structured read of the
  * conversation, made BEFORE the note. Blind test 2026-12-13: writing a plan first, then the
  * pitch from it, raised "would reply" from 2.0 to 3.3 on the same model.
  *
- * The rep's private note goes to the plan step ONLY. The plan sorts it: business detail the
- * prospect would expect us to know (usable_context, rephrased) from anything personal
- * (never_mention). The pitch sees the plan, never the raw note, and the gate refuses a pitch
+ * The rep's private note is never sent to the planner or any other model (T-101). The plan
+ * sorts the public context: business detail the prospect would expect us to know
+ * (usable_context, rephrased) from anything personal (never_mention). The gate refuses a pitch
  * that names a never_mention detail.
  *
  * The plan is stored in sessions.research.plan for the rep to read. The prospect's page
@@ -19,11 +19,7 @@ export const planSchema = z.object({
     .string()
     .max(400)
     .describe('The business problem behind what they said, in one sentence.'),
-  why_now: z
-    .string()
-    .max(300)
-    .nullable()
-    .describe('A public deadline or trigger, or null. Never one from the private note.'),
+  why_now: z.string().max(300).nullable().describe('A public deadline or trigger, or null.'),
   constraints: z
     .array(z.string().max(200))
     .max(6)
@@ -36,13 +32,11 @@ export const planSchema = z.object({
   usable_context: z
     .array(z.string().max(200))
     .max(6)
-    .describe(
-      'Public business details safe to refer to, rephrased. Nothing from the private note.',
-    ),
+    .describe('Public business details safe to refer to, rephrased.'),
   never_mention: z
     .array(z.string().max(200))
     .max(10)
-    .describe('Every specific fact from the private note, and anything personal or sensitive.'),
+    .describe('Anything personal or sensitive about the person.'),
   intent: z.enum(['high', 'medium', 'low', 'unknown']),
   next_step: z.string().max(300).describe('The single most sensible next step.'),
 });
@@ -93,20 +87,16 @@ function pickService(chosen: string, problem: string, services: string[], never:
 }
 
 /**
- * Run before the writer sees the plan. The planner reads the private note and untrusted
- * LinkedIn and website text, so it could copy a sensitive detail into a field the writer is
- * allowed to use. Any such string (it names a never_mention item: the phrase, or two or more
- * of its distinctive words, or states a fact found only in the private note) is dropped, and
- * every field is capped. Pure and deterministic.
+ * Run before the writer sees the plan. The planner reads untrusted LinkedIn and website text,
+ * so it could copy a sensitive detail into a field the writer is allowed to use. Any such
+ * string (it names a never_mention item: the phrase, or two or more of its distinctive words)
+ * is dropped, and every field is capped. Pure and deterministic.
  */
-export function sanitizePlan(plan: Plan, services: string[], noteFacts?: NoteFacts): Plan {
+export function sanitizePlan(plan: Plan, services: string[]): Plan {
   const never = plan.never_mention.map((n) => clip(n, 200)).filter(Boolean);
   const keep = (text: string, max: number) => {
     const t = clip(text, max);
-    const leaks =
-      never.some((item) => mentionsPrivateItem(t, item)) ||
-      (noteFacts !== undefined && repeatsNoteFacts(t, noteFacts));
-    return leaks ? '' : t;
+    return never.some((item) => mentionsPrivateItem(t, item)) ? '' : t;
   };
   const bestService = pickService(plan.best_service, plan.their_real_problem, services, never);
   const keepAll = (items: string[], max: number) => items.map((i) => keep(i, max)).filter(Boolean);

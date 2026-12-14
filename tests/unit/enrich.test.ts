@@ -316,9 +316,9 @@ describe('the plan prompts (pitch-v9)', () => {
     next_step: 'A short call',
   };
 
-  it('shows the note and person facts to the plan step only', () => {
+  it('shows person facts to the plan step only, and the note to no model (T-101)', () => {
     const { prompt } = planPrompt(brief);
-    expect(prompt).toContain('Arsenal fan');
+    expect(prompt).not.toContain('Arsenal fan');
     expect(prompt).toContain('Operations director since 2021');
     expect(pitchPrompt(brief, [], plan).prompt).not.toContain('Arsenal fan');
     expect(pitchPrompt(brief).prompt).not.toContain('Operations director');

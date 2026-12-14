@@ -26,12 +26,13 @@ export function ConfirmAboutThem({ sessionId }: { sessionId: string }) {
   async function confirm() {
     setBusy(true);
     setError('');
+    const startedAt = Date.now();
     try {
       const res = await apiSend<{ name: string }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/profile`,
         'POST',
       );
-      announceConfirmedName(res.name);
+      announceConfirmedName(sessionId, res.name, startedAt);
       setDone(res.name);
     } catch {
       setError('Could not confirm. It may have been removed.');
