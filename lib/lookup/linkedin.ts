@@ -102,9 +102,14 @@ function sameFirst(a: string, b: string): 'same' | 'alias' | 'close' | 'differen
 /** How the typed name relates to the name at the start of a result title. Deterministic. */
 export function nameRelation(typed: string, candidateName: string): NameRelation {
   // "Sarah Jones, CPA" -> "Sarah Jones"; apostrophes dropped so O'Neill = ONeill.
+  // "Li, Wei" (one word, comma, a given name that is not a credential) is "Wei Li": at most "close".
+  const lastFirst = candidateName.match(/^\s*([^\s,]+),\s*([^,]+?)\s*$/);
+  const swapped = !!lastFirst && !/^[A-Z.]{2,}$/.test(lastFirst[2]!);
+  const rawName = swapped ? `${lastFirst![2]} ${lastFirst![1]}` : candidateName.split(',')[0]!;
   const t = normaliseName(typed.replace(/'/g, ''));
-  const c = normaliseName(candidateName.split(',')[0]!.replace(/'/g, ''));
+  const c = normaliseName(rawName.replace(/'/g, ''));
   if (t.length === 0 || c.length === 0) return 'different';
+  if (swapped) return nameRelation(typed, rawName) === 'different' ? 'different' : 'close';
   const tFirst = t[0]!;
   const tLast = t[t.length - 1]!;
   const cFirst = c[0]!;

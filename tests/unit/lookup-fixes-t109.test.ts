@@ -118,3 +118,13 @@ describe('T-109 lookup fixes', () => {
     expect(PLAN_PROMPT_VERSION).toBe('plan-v3');
   });
 });
+
+describe('nameRelation: "Last, First" titles (luna review of 1204dc5)', () => {
+  it('matches "Li, Wei" to Wei Li as close, keeps credentials, rejects strangers', async () => {
+    const { nameRelation } = await import('@/lib/lookup/linkedin');
+    expect(nameRelation('Wei Li', 'Li, Wei')).toBe('close');
+    expect(nameRelation('Sarah Jones', 'Sarah Jones, CPA')).not.toBe('different');
+    expect(nameRelation('Sarah Jones', 'Jones, CPA')).toBe('different');
+    expect(nameRelation('Wei Li', 'Chen, Bo')).toBe('different');
+  });
+});
