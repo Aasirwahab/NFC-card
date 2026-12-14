@@ -95,6 +95,7 @@ describe('capture scanner', () => {
       />,
     );
     expect(html).toContain(label);
+    if (scanEnabled) expect(html).toContain('aria-label="Scan card, badge or LinkedIn QR"');
     expect(html).toContain('capture="environment"');
     expect(html).toMatch(
       /Details<\/a>.*Their page<\/a>.*Connect a card.*Name.*Company.*WhatsApp or phone.*What did they raise\?.*Private note.*Shown to them/,

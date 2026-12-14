@@ -817,7 +817,7 @@
 
 .shell .captureFields input[id] {
   flex: 1;
-  min-height: 0;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;

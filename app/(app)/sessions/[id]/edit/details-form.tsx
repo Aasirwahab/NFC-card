@@ -1578,13 +1578,23 @@ function CardScan({
         disabled={scanning}
         onClick={() => camera.current?.click()}
         className={signal.scanButton}
+        aria-label={scanning || !scanEnabled ? undefined : 'Scan card, badge or LinkedIn QR'}
       >
         <Camera className="h-5 w-5" aria-hidden="true" />
-        {scanning
-          ? 'Reading photo…'
-          : scanEnabled
-            ? 'Scan card, badge or LinkedIn QR'
-            : 'Scan LinkedIn or contact QR'}
+        {scanning ? (
+          'Reading photo…'
+        ) : scanEnabled ? (
+          <>
+            <span className="min-[360px]:hidden" aria-hidden="true">
+              Scan card or QR
+            </span>
+            <span className="hidden min-[360px]:inline" aria-hidden="true">
+              Scan card, badge or LinkedIn QR
+            </span>
+          </>
+        ) : (
+          'Scan LinkedIn or contact QR'
+        )}
       </button>
       <input
         ref={camera}
