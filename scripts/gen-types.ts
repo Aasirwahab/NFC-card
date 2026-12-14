@@ -405,6 +405,10 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string; p_url: string };
         Returns: boolean;
       };
+      remove_lead_profile: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
       colour_for_sequence: {
         Args: { p_sequence: number };
         Returns: string;
