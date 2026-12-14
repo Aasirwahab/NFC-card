@@ -365,7 +365,7 @@ export function Composer({
                   disabled={busy !== null}
                   onClick={() => void refine(kind)}
                 >
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {busy === kind
                       ? 'Rewriting…'
                       : kind === 'shorter'
