@@ -21,6 +21,8 @@ export const EMAILED_EVENTS = [
   'retention_purge_stale',
   'search_unavailable',
   'search_all_down',
+  'apify_unavailable',
+  'ai_provider_unavailable',
 ] as const;
 
 /** Plain subject for the search alerts so staff know what to fix without opening the email. */
@@ -29,6 +31,8 @@ function subjectFor(event: string, details: Record<string, unknown>): string {
     return `INSIGNAR: web search is failing (${String(details.provider)}, ${String(details.status ?? details.reason)})`;
   }
   if (event === 'search_all_down') return 'INSIGNAR: web search is down (every provider failed)';
+  if (event === 'apify_unavailable') return 'INSIGNAR: profile lookup is failing';
+  if (event === 'ai_provider_unavailable') return 'INSIGNAR: AI provider is failing';
   return `[INSIGNAR alert] ${event}`;
 }
 

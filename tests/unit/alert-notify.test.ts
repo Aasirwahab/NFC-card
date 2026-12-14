@@ -118,4 +118,17 @@ describe('search alert subjects', () => {
     await notifyStaff('search_unavailable', { provider: 'serpapi', status: 429 });
     expect(m.send.mock.calls[0]![0].subject).toBe('INSIGNAR: web search is failing (serpapi, 429)');
   });
+
+  it('uses plain subjects for Apify and AI provider alerts', async () => {
+    await notifyStaff('apify_unavailable', { status: 402, reason: 'http_402' });
+    await notifyStaff('ai_provider_unavailable', {
+      provider: 'openrouter',
+      model: 'vendor/model',
+      status: 429,
+      reason: 'rate_limited',
+    });
+
+    expect(m.send.mock.calls[0]![0].subject).toBe('INSIGNAR: profile lookup is failing');
+    expect(m.send.mock.calls[2]![0].subject).toBe('INSIGNAR: AI provider is failing');
+  });
 });
