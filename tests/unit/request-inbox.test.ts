@@ -33,6 +33,9 @@ it('keeps a request in the rep inbox after booking until the request is closed',
         filters.set(column, value);
         return this;
       },
+      is() {
+        return this;
+      },
       order() {
         return this;
       },

@@ -25,7 +25,7 @@ export const POST = withRep(async (rep, request) => {
     });
   }
 
-  const over = await spendDailyBudget(rep.userId, 'eventCreate');
+  const over = await spendDailyBudget(rep.userId, 'eventCreate', { failOpen: true });
   if (over) return over;
 
   const { name, event_date, location, target_cards, niches } = parsed.data;

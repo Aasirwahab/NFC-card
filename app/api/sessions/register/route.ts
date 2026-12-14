@@ -72,6 +72,8 @@ export const POST = withRep(async (rep, request) => {
             )
             .eq('card_id', card.id)
             .eq('status', 'active')
+            // A session pending removal is not handed back to anyone.
+            .is('erasure_requested_at', null)
             .maybeSingle()
         : { data: null };
 

@@ -99,6 +99,18 @@ describe('stock', () => {
 });
 
 describe('shared profile schema (rep settings and ops edit)', () => {
+  it('rejects control characters in single-line profile fields before trimming', async () => {
+    const { profileSchema } = await import('@/lib/schemas/profile');
+    expect(profileSchema.safeParse({ full_name: 'Zaid\nHameer' }).success).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Zaid', linkedin_url: 'https://linkedin.com/in/zaid\t' })
+        .success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({ full_name: 'Zaid', bio: 'First line\nSecond line' }).success,
+    ).toBe(true);
+  });
+
   it('accepts a complete profile and turns blanks into null', async () => {
     const { profileSchema } = await import('@/lib/schemas/profile');
     const p = profileSchema.parse({
@@ -120,7 +132,10 @@ describe('shared profile schema (rep settings and ops edit)', () => {
         .success,
     ).toBe(false);
     expect(
-      profileSchema.safeParse({ full_name: 'Adam', booking_url: 'https://cal.eu/adam' }).success,
+      profileSchema.safeParse({
+        full_name: 'Adam',
+        booking_url: 'https://user:pw@calendly.com/adam',
+      }).success,
     ).toBe(false);
     expect(profileSchema.safeParse({ full_name: 'Adam', contact_email: 'nope' }).success).toBe(
       false,
@@ -205,6 +220,9 @@ describe('safe redirect after sign-in', () => {
       expect(safeNextPath(bad)).toBe('/dashboard');
     }
     expect(safeNextPath('//evil.com', '')).toBe('');
+    expect(safeNextPath('/.//evil.com')).toBe('/dashboard');
+    expect(safeNextPath('/a/..//evil.com')).toBe('/dashboard');
+    expect(safeNextPath('/join/abc')).toBe('/join/abc');
   });
 });
 

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { liveRepSession } from '@/lib/db/rep';
+import { hasConversation } from '@/lib/domain/pitch';
 import { serviceClient } from '@/lib/db/service';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * The rep approves (or withdraws approval of) the current pitch. Only matters
@@ -22,8 +25,15 @@ const bodySchema = z.object({
 
 export const POST = withRep(async (rep, request, context: Context) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
   const parsed = bodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
+
+  if (parsed.data.approved) {
+    const session = await liveRepSession(rep.userId, id);
+    if (!session) return fail('session_not_found', 404);
+    if (!hasConversation(session)) return fail('details_missing', 409);
+  }
 
   const { data, error } = await serviceClient().rpc('approve_pitch', {
     p_session_id: id,
@@ -33,6 +43,8 @@ export const POST = withRep(async (rep, request, context: Context) => {
     p_seen_status: parsed.data.seenStatus ?? null,
   });
   if (error) {
+    if (error.message === 'card_required')
+      return fail('card_required', 409, { message: 'Connect a card to share.' });
     if ((error.message ?? '').includes('pitch_changed')) return fail('pitch_changed', 409);
     if ((error.message ?? '').includes('session_not_found')) return fail('session_not_found', 404);
     throw new Error(`approve_pitch failed: ${error.message}`);

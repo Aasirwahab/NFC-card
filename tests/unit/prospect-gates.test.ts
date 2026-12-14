@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   website: null as string | null,
   screenCookie: undefined as string | undefined,
   answersCookie: undefined as string | undefined,
+  nullChecks: [] as string[],
+  queried: [] as string[],
 }));
 
 vi.mock('ai', async (importOriginal) => ({
@@ -43,7 +45,11 @@ vi.mock('next/headers', () => ({
           : undefined,
   }),
 }));
-vi.mock('@/lib/ai/models', () => ({ modelFor: () => ({ model: 'test' }) }));
+vi.mock('@/lib/ai/models', () => ({
+  modelFor: () => ({ model: 'test' }),
+  enrichmentDisabled: () => false,
+}));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
 vi.mock('@/lib/db/server', () => ({ getRep: async () => null }));
 vi.mock('@/lib/email/mailer', () => ({ emailConfigured: () => true, sendEmail: state.sendEmail }));
 vi.mock('@/lib/env', () => ({
@@ -65,6 +71,7 @@ vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     rpc: state.rpc,
     from: (table: string) => {
+      state.queried.push(table);
       const data =
         table === 'cards'
           ? state.card
@@ -86,8 +93,17 @@ vi.mock('@/lib/db/service', () => ({
         q.limit = async (count: number) => ({ data: bookings.slice(0, count), error: null });
       }
       q.maybeSingle = async () => ({ data, error: null });
-      q.is = async () => ({ error: null });
+      q.is = (column: string, value: unknown) => {
+        if (value === null) state.nullChecks.push(`${table}.${column}`);
+        return q;
+      };
+      q.then = (resolve: (value: unknown) => void) =>
+        resolve({ data: null, error: null, count: 0 });
       q.update = () => q;
+      // card_leads delete (the share form's leads): nothing to remove here.
+      q.delete = () => ({
+        eq: () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }),
+      });
       q.insert = async (row: unknown) => {
         state.inserts.push({ table, row });
         return { error: null };
@@ -97,8 +113,11 @@ vi.mock('@/lib/db/service', () => ({
   }),
 }));
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ProspectView } from '@/app/c/[code]/prospect-view';
 import { screenSessionId } from '@/lib/cards/screen-access';
-import { contactForCode, pageGate, repliesOpen, resolveCode } from '@/lib/db/landing';
+import { contactForCode, pageGate, repliesOpen, resolveCode, resolveGate } from '@/lib/db/landing';
 import { POST as chat } from '@/app/api/chat/route';
 import { GET as status } from '@/app/api/landing/[code]/status/route';
 import { POST as email } from '@/app/api/landing/[code]/email/route';
@@ -122,10 +141,10 @@ const baseSession = {
   user_id: '22222222-2222-4222-8222-222222222222',
   event_id: null,
   details_completed_at: '2026-12-01T10:00:00Z',
-  prospect_name: 'Tom',
-  prospect_company: 'BuildRite',
-  problems: [],
-  custom_problems: null,
+  prospect_name: 'Tom' as string | null,
+  prospect_company: 'BuildRite' as string | null,
+  problems: ['Delivery delays'],
+  custom_problems: null as string | null,
   enrichment_status: 'completed',
   generated_pitch: 'Hello Tom.',
   rep_pitch: null,
@@ -167,7 +186,7 @@ const set = (name: keyof typeof scenarios) => Object.assign(state, scenarios[nam
 const post = (path: string, body?: unknown) =>
   new Request(`https://example.com${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: 'https://app.example' },
     body: body ? JSON.stringify(body) : undefined,
   });
 const ask = () => chat(post('/api/chat', { code: CODE, message: 'How long does setup take?' }));
@@ -243,6 +262,18 @@ describe('T-008 /c/[code]/contact', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Zaid H');
   });
+  it('omits the rep’s number from the saved contact while Phone is off, and keeps it when on', async () => {
+    set('ready');
+    const phone = '+447700900123';
+    const saved = async (prefs: unknown) => {
+      state.profile = { ...baseProfile, phone, followup_prefs: prefs };
+      return (await contact(new Request('https://example.com'), params)).text();
+    };
+    // Nothing stored (an existing rep) is Phone off.
+    expect(await saved(null)).not.toContain(phone);
+    expect(await saved({ v: 1, channels: ['email'], phone_off: true })).not.toContain(phone);
+    expect(await saved({ v: 1, channels: ['call', 'email'], phone_off: false })).toContain(phone);
+  });
   it.each(['ready', 'held', 'no details'])('still serves the contact when %s', async (name) => {
     set(name);
     const res = await contact(new Request('https://example.com'), params);
@@ -287,6 +318,48 @@ describe('prospect reply availability', () => {
       });
     },
   );
+});
+
+describe('the rep’s number on the prospect page follows their channels', () => {
+  const number = '+447700900123';
+  const page = async (prefs: unknown) => {
+    set('ready');
+    state.profile = { ...baseProfile, phone: number, followup_prefs: prefs };
+    const resolved = await resolveCode(CODE, null);
+    if (resolved.audience !== 'prospect') throw new Error('expected a prospect page');
+    const markup = renderToStaticMarkup(createElement(ProspectView, { resolved }));
+    const vcf = await (await contact(new Request('https://example.com'), params)).text();
+    return { markup, data: JSON.stringify(resolved), vcf };
+  };
+  const hasNumber = (text: string) => text.includes('7700900123') || text.includes('7700 900123');
+
+  it('(a) Phone off with WhatsApp on: wa.me link, no tel:, no number in the vcf', async () => {
+    const { markup, vcf } = await page({ v: 1, channels: ['whatsapp', 'email'], phone_off: true });
+    expect(markup).toContain('wa.me/447700900123');
+    expect(markup).not.toContain('tel:');
+    expect(hasNumber(vcf)).toBe(false);
+  });
+  it.each([
+    ['Phone off and WhatsApp off', { v: 1, channels: ['email'], phone_off: true }],
+    ['only LinkedIn and Email', { v: 1, channels: ['linkedin', 'email'], phone_off: true }],
+  ])('(b) %s: the number is nowhere', async (_name, prefs) => {
+    const { markup, data, vcf } = await page(prefs);
+    for (const text of [markup, data, vcf]) expect(hasNumber(text)).toBe(false);
+    expect(markup).not.toContain('tel:');
+    expect(markup).not.toContain('wa.me');
+  });
+  it('with nothing stored (default has WhatsApp, Phone off): wa.me only, no tel:, no vcf number', async () => {
+    const { markup, vcf } = await page(null);
+    expect(markup).toContain('wa.me/447700900123');
+    expect(markup).not.toContain('tel:');
+    expect(hasNumber(vcf)).toBe(false);
+  });
+  it('(c) Phone on: tel: link and the number in the vcf', async () => {
+    const { markup, vcf } = await page({ v: 1, channels: ['call', 'email'], phone_off: false });
+    expect(markup).toContain('tel:+447700900123');
+    expect(markup).not.toContain('wa.me');
+    expect(vcf).toContain('TEL;TYPE=CELL:+447700900123');
+  });
 });
 
 describe('T-028 resolveCode for a written-but-unverified card', () => {
@@ -397,6 +470,28 @@ describe('status poll without details', () => {
       status: 'completed',
     });
   });
+  it('holds back a legacy generated pitch when there is no conversation', async () => {
+    set('ready');
+    state.session = { ...baseSession, problems: [] };
+    expect(await (await status(new Request('https://example.com'), params)).json()).toEqual({
+      status: 'writing',
+    });
+  });
+
+  it('treats a typed conversation as ready without a name or company', async () => {
+    set('ready');
+    state.session = {
+      ...baseSession,
+      problems: [],
+      custom_problems: 'Delivery delays',
+      prospect_name: null,
+      prospect_company: null,
+    };
+    expect(await (await status(new Request('https://example.com'), params)).json()).toEqual({
+      status: 'completed',
+    });
+  });
+
   it('still 404s with no session', async () => {
     set('unverified');
     expect((await status(new Request('https://example.com'), params)).status).toBe(404);
@@ -415,6 +510,17 @@ describe('email me this page', () => {
     expect((await send()).status).toBe(code);
     expect(state.sendEmail).toHaveBeenCalledTimes(code === 200 ? 1 : 0);
   });
+  it('writes nothing back onto a session whose removal began while the email was sending', async () => {
+    set('ready');
+    state.nullChecks = [];
+    await email(
+      post('/x', { email: 'tom@example.com', linkedin: 'https://www.linkedin.com/in/tom' }),
+      params,
+    );
+    const guarded = state.nullChecks.filter((c) => c === 'sessions.erasure_requested_at');
+    // Both post-send updates (email and LinkedIn) carry the guard.
+    expect(guarded).toHaveLength(2);
+  });
 });
 
 describe('remove my details', () => {
@@ -431,9 +537,10 @@ describe('remove my details', () => {
   it('still deletes a session without details', async () => {
     set('no details');
     await remove(post('/x'), params);
-    expect(state.rpc).toHaveBeenCalledWith('delete_session', {
+    expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
       p_session_id: '11111111-1111-4111-8111-111111111111',
       p_user_id: '22222222-2222-4222-8222-222222222222',
+      p_proof: expect.any(String),
     });
   });
   it('does nothing for an unverified card, and answers the same', async () => {
@@ -445,9 +552,10 @@ describe('remove my details', () => {
   it.each(['ready', 'held'])('still deletes when %s', async (name) => {
     set(name);
     await remove(post('/x'), params);
-    expect(state.rpc).toHaveBeenCalledWith('delete_session', {
+    expect(state.rpc).toHaveBeenCalledWith('prospect_remove_session', {
       p_session_id: '11111111-1111-4111-8111-111111111111',
       p_user_id: '22222222-2222-4222-8222-222222222222',
+      p_proof: expect.any(String),
     });
   });
 });
@@ -521,4 +629,113 @@ it('returns portfolio status for a bound Phone Card while the rep adds details',
   state.screenCookie = 'a'.repeat(64);
   const res = await status(new Request('https://example.com'), params);
   expect(await res.json()).toEqual({ status: 'portfolio' });
+});
+
+it('closes the landing and public routes as soon as the prospect details are hidden', async () => {
+  state.card = { ...baseCard, prospect_details_removed: true };
+  state.session = baseSession;
+  // A stranger with the code cannot tell a removal from a dead card; only the owner is told.
+  expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+  expect(await resolveCode(CODE, '99999999-9999-4999-8999-999999999999')).toEqual({
+    audience: 'missing',
+  });
+  expect(await resolveCode(CODE, baseCard.user_id)).toEqual({ audience: 'removed' });
+  state.card = baseCard;
+  state.session = { ...baseSession, erasure_requested_at: '2026-12-08T10:00:00Z' };
+  expect(await resolveCode(CODE, null)).toEqual({ audience: 'missing' });
+  state.card = { ...baseCard, prospect_details_removed: true };
+  expect(await pageGate(CODE)).toEqual({ kind: 'missing' });
+  expect((await status(new Request('https://app.example'), params)).status).toBe(404);
+  expect((await contact(new Request('https://app.example'), params)).status).toBe(404);
+});
+
+describe('resolveGate: the lightweight gate keeps every audience decision of resolveCode', () => {
+  const OTHER = '99999999-9999-4999-8999-999999999999';
+  const screen = { screen_issued_at: '2026-12-04T12:00:00Z' };
+  const cases: [string, () => void, string | null][] = [
+    ['ready', () => set('ready'), null],
+    ['held', () => set('held'), null],
+    ['no details', () => set('no details'), null],
+    ['unverified sticker', () => set('unverified'), null],
+    ['no session', () => Object.assign(state, { ...scenarios.ready, session: null }), null],
+    ['rep-owned card', () => set('ready'), baseCard.user_id],
+    [
+      'erasure requested',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          session: { ...baseSession, erasure_requested_at: '2026-12-08T10:00:00Z' },
+        }),
+      null,
+    ],
+    [
+      'details removed',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, prospect_details_removed: true },
+        }),
+      null,
+    ],
+    [
+      'details removed (owner)',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, prospect_details_removed: true },
+        }),
+      baseCard.user_id,
+    ],
+    ['no card', () => Object.assign(state, { ...scenarios.ready, card: null }), OTHER],
+    ['no profile', () => Object.assign(state, { ...scenarios.ready, profile: null }), null],
+    [
+      'phone card, no credential',
+      () =>
+        Object.assign(state, {
+          ...scenarios.ready,
+          card: { ...baseCard, ...screen },
+          session: { ...baseSession, id: screenSessionId(CODE, 'a'.repeat(64)) },
+        }),
+      null,
+    ],
+  ];
+  it.each(cases)('%s', async (_name, arrange, repId) => {
+    arrange();
+    state.screenCookie = undefined;
+    state.queried = [];
+    const full = await resolveCode(CODE, repId);
+    const fullQueries = state.queried.length;
+    state.queried = [];
+    const gate = await resolveGate(CODE, repId);
+    expect(gate.audience).toBe(full.audience);
+    expect(gate).toMatchObject(
+      Object.fromEntries(
+        [
+          'held',
+          'otherBrowser',
+          'expired',
+          'screenQr',
+          'ownerId',
+          'cardId',
+          'sessionId',
+          'unverified',
+        ]
+          .filter((k) => k in full)
+          .map((k) => [k, (full as Record<string, unknown>)[k]]),
+      ),
+    );
+    if (full.audience === 'prospect' && gate.audience === 'prospect')
+      expect(gate.session).toEqual(full.session);
+    expect(state.queried.length).toBeLessThanOrEqual(fullQueries);
+    expect(state.queried).not.toContain('business_profiles');
+    expect(state.queried).not.toContain('events');
+    expect(state.queried).not.toContain('bookings');
+  });
+
+  it('reads three tables for a ready prospect, not nine', async () => {
+    set('ready');
+    state.queried = [];
+    await resolveGate(CODE, null);
+    expect(state.queried).toEqual(['cards', 'sessions', 'profiles']);
+  });
 });

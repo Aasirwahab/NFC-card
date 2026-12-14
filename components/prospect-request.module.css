@@ -86,16 +86,34 @@
   inset: auto 0 0 0;
   width: 100%;
   max-width: 30rem;
-  max-height: calc(100dvh - 1.5rem);
+  max-height: 90dvh;
   margin-inline: auto;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   border: 0;
   border-radius: 28px 28px 0 0;
   background: #f4f4f2;
   color: #000;
-  padding: 10px 20px max(28px, env(safe-area-inset-bottom));
-  animation: rqUp 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  padding: 0;
+  animation: rqUp 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+/* The header stays put; only the body scrolls, so Close is always in reach. */
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.rqHead {
+  flex: none;
+  padding: 10px 20px 4px;
+}
+
+.rqBody {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px max(28px, env(safe-area-inset-bottom));
 }
 
 .sheet::backdrop {
@@ -154,9 +172,9 @@
 .rqLink {
   display: inline-flex;
   align-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding-inline: 4px;
+  min-width: 48px;
+  min-height: 48px;
+  padding-inline: 8px;
   color: #5c5c5c;
   font-family: var(--font-space-mono), ui-monospace, monospace;
   font-size: 11px;
@@ -204,8 +222,8 @@
 }
 
 .rqChoices {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 8px;
   margin-top: 10px;
 }
@@ -213,30 +231,22 @@
 .rqChoice {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 60px;
-  max-width: 100%;
-  padding: 10px 18px;
+  justify-content: center;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 6px;
   border: 1px solid #cfcfcb;
-  border-radius: 30px;
+  border-radius: 28px;
   background: #fff;
   color: #000;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
-  text-align: start;
-  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     transform 0.15s ease,
     background 0.2s ease;
-}
-
-.rqNum {
-  min-width: 26px;
-  color: #9a9a96;
-  font-family: var(--font-doto), var(--font-space-mono), ui-monospace, monospace;
-  font-size: 18px;
-  font-weight: 900;
 }
 
 .rqChoice[aria-pressed='true'] {
@@ -245,11 +255,7 @@
   color: #fff;
 }
 
-.rqChoice[aria-pressed='true'] .rqNum {
-  color: #d71921;
-}
-
-.rqInput {
+.rqChoice[aria-pressed='true'] .rqInput {
   display: block;
   width: 100%;
   min-height: 50px;
@@ -377,4 +383,65 @@
   .rqSubmit:active {
     transform: none;
   }
+}
+
+.askAction,
+.sentStrip {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--color-ink-2);
+  border-radius: 14px;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.askAction {
+  cursor: pointer;
+}
+
+.sentStrip,
+.sentStrip p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sentStrip {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 2px;
+}
+
+.sentStrip p {
+  min-width: 0;
+}
+
+.sentStrip svg {
+  flex: none;
+}
+
+.sentStrip button {
+  min-width: 44px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.sentStrip button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.askAction,
+.sentStrip button {
+  touch-action: manipulation;
+}
+
+.askAction:active,
+.sentStrip button:not(:disabled):active {
+  background: var(--color-surface-2);
 }

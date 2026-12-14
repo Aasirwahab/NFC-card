@@ -4,9 +4,14 @@ import { ChevronRight } from 'lucide-react';
 import type { Resolved } from '@/lib/db/landing';
 import { parseBookingUrl } from '@/lib/booking/link';
 import { availableActions } from '@/lib/landing/actions';
-import { bookLabel, choosePrimaryCta, offerBookAfterSave } from '@/lib/landing/cta';
+import {
+  BOOK_MEETING_LABEL,
+  choosePrimaryCta,
+  directReplyAction,
+  offerBookAfterSave,
+} from '@/lib/landing/cta';
 import { contactLinks } from '@/lib/landing/contact-links';
-import { formatEventDate } from '@/lib/landing/meta';
+import { formatEventDate, greetingName } from '@/lib/landing/meta';
 import { openingLine } from '@/lib/chat/assistant';
 import {
   midSentence,
@@ -19,21 +24,22 @@ import {
 import { pitchSourceLabel } from '@/lib/landing/pitch-source';
 import { emailConfigured } from '@/lib/email/mailer';
 import { env } from '@/lib/env';
-import { Booking } from './booking';
+import { Booking, BookMeetingAction } from './booking';
 import { StickyAction } from './sticky-action';
 import { ProspectShell } from './prospect-shell';
 import { ChatWidget } from './chat-widget';
 import { EmailMe } from './email-me';
 import { linkedinHref } from '@/lib/domain/linkedin';
+import { offeredChannels } from '@/lib/domain/followup-prefs';
 import { LinkedInConnect } from './linkedin-connect';
+import { LeaveDetails } from './leave-details';
 import { RemoveDetails } from './remove-details';
+import { VisitMark } from './visit-mark';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
-import { LeaveDetails } from './leave-details';
 import { SaveContact } from './save-contact';
 import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
-import { ReplyAction } from './reply-action';
 import { ContactRow } from './contact-row';
 import { ProspectShowcase } from './showcase';
 
@@ -67,7 +73,8 @@ export function ProspectView({
     prospectName: session.prospect_name,
     prospectCompany: session.prospect_company,
     problems: session.problems,
-    customProblems: null, // the template is public: only the rep's chosen topics, never typed text
+    customProblems: null,
+    hasTypedConversation: Boolean(session.custom_problems?.trim()),
     repName: firstName(rep.fullName),
     businessName: business?.companyName ?? null,
     services: business?.services ?? [],
@@ -84,8 +91,9 @@ export function ProspectView({
     { emailEnabled: emailConfigured(), preview },
   );
   const publicEvent = publicEventName(eventName);
-  const prospectFirst = session.prospect_name?.trim() ? firstName(session.prospect_name) : null;
+  const prospectFirst = greetingName(session.prospect_name);
   const topics = session.problems.filter((problem) => problem.trim());
+  const company = session.prospect_company?.trim();
   const customTopic = session.custom_problems?.trim();
   // Only the rep's chosen topics are shown: free text they typed may be rough
   // or private, so it informs the pitch but never appears verbatim here.
@@ -94,16 +102,26 @@ export function ProspectView({
 
   const first = firstName(rep.fullName);
   const tagline = business?.tagline?.trim() || null;
+  const directReply = bookingLink
+    ? null
+    : directReplyAction({ phone: rep.whatsappPhone, contactEmail: rep.contactEmail }, first);
   const primaryCta = choosePrimaryCta({
     hasBooking: Boolean(bookingLink),
     canReply: !preview && resolved.repliesOpen,
   });
   const metaDate = publicEvent ? formatEventDate(eventDate) : null;
   // LinkedIn and the website already have their own place on this page: only direct contact is added.
-  const directContact = contactLinks({ phone: rep.phone, contactEmail: rep.contactEmail }).filter(
-    (link) => link.kind === 'call' || link.kind === 'email',
-  );
-  const bookText = bookingLink ? bookLabel(bookingLink.calLink, first) : null;
+  const directContact = contactLinks({
+    phone: rep.callPhone,
+    contactEmail: rep.contactEmail,
+  }).filter((link) => link.kind === 'call' || link.kind === 'email');
+  const hasMore =
+    Boolean(directReply) ||
+    primaryCta !== 'save' ||
+    Boolean(linkedin) ||
+    directContact.length > 0 ||
+    (emailConfigured() && !preview) ||
+    (!preview && rep.contactForm.enabled);
 
   // Held for the rep's review: a calm holding page. No pitch, no booking, no chat, and no
   // claim about when it will be ready. Removing details and the privacy links stay.
@@ -119,9 +137,16 @@ export function ProspectView({
           </p>
           <div className={styles.cta}>
             <StickyAction enabled={!preview}>
-              <SaveContact code={code} repName={first} primary />
+              {directReply ? (
+                <a className={styles.primaryAction} href={directReply.href}>
+                  {directReply.label}
+                </a>
+              ) : (
+                <SaveContact code={code} repName={first} primary />
+              )}
             </StickyAction>
             <div className={styles.quietActions}>
+              {directReply ? <SaveContact code={code} repName={first} preview={preview} /> : null}
               {linkedin ? (
                 <LinkedInConnect code={code} href={linkedin} repName={first} preview={preview} />
               ) : null}
@@ -129,10 +154,28 @@ export function ProspectView({
           </div>
           <TrustStrip first={first} website={business?.website} />
         </main>
-        <Footer removeCode={preview ? undefined : code} />
+        <Footer removeCode={preview ? undefined : code} privacy={false} />
       </div>
     );
   }
+
+  const primaryAction = bookingLink ? (
+    <BookMeetingAction code={code} link={bookingLink} />
+  ) : directReply ? (
+    <a className={styles.primaryAction} href={directReply.href}>
+      {directReply.label}
+    </a>
+  ) : primaryCta === 'save' ? (
+    <SaveContact code={code} repName={first} primary />
+  ) : null;
+
+  const footer = (
+    <Footer removeCode={preview ? undefined : code} privacy={false}>
+      {!resolved.screenQr ? (
+        <p className="basis-full">Anyone with this link can view this page</p>
+      ) : null}
+    </Footer>
+  );
 
   return (
     // A private note from one person: recognition first, one action, nothing that competes with it.
@@ -140,7 +183,15 @@ export function ProspectView({
       <Header rep={rep} business={business} />
 
       <main className="flex-1">
-        {/* Greeting first; everything below it arrives a moment later (see .arrive). */}
+        {/* Context first (where we met), then the greeting, then what it is about. */}
+        <p className={styles.metaLine}>
+          <span className={styles.signalDot} aria-hidden="true" />
+          {publicEvent
+            ? metaDate
+              ? `${publicEvent} · ${metaDate}`
+              : `Great meeting you at ${publicEvent}`
+            : `A note from ${first}`}
+        </p>
         <h1
           className={prospectFirst ? `${styles.headline} ${styles.greeting}` : styles.headline}
           data-size={prospectFirst ? greetingSize(prospectFirst) : undefined}
@@ -151,27 +202,15 @@ export function ProspectView({
               ? `About ${midSentence(lead)}`
               : `Nice to meet you`}
         </h1>
-        {/* Only what the system knows: whose card this is, and the place if the rep named one. */}
-        <p className={styles.metaLine}>
-          <span className={styles.signalDot} aria-hidden="true" />
-          {publicEvent
-            ? metaDate
-              ? `${publicEvent} · ${metaDate}`
-              : `Great meeting you at ${publicEvent}`
-            : `A note from ${first}`}
-        </p>
+        {prospectFirst && lead ? (
+          <h2 className={styles.topicLine}>About {midSentence(lead)}</h2>
+        ) : null}
         <div className={styles.arrive}>
           {/* The rep's own one-line promise, from their business profile. Nothing is made up. */}
           {tagline ? <p className={styles.outcomeLine}>{tagline}</p> : null}
-          {prospectFirst && lead ? (
-            <h2 className={styles.topicLine}>About {midSentence(lead)}</h2>
-          ) : null}
-          {session.prospect_company || topics.length > 1 ? (
+          {company || topics.length > 1 ? (
             <p className={styles.companyLine}>
-              {[
-                session.prospect_company,
-                topics.length > 1 ? `Also: ${topics.slice(1).join(', ')}` : null,
-              ]
+              {[company, topics.length > 1 ? `Also: ${topics.slice(1).join(', ')}` : null]
                 .filter(Boolean)
                 .join(' · ')}
             </p>
@@ -214,52 +253,55 @@ export function ProspectView({
         </section>
 
         <section className={styles.cta}>
-          {primaryCta === 'book' && bookingLink && bookText ? (
+          {bookingLink || resolved.booked ? (
             <Booking
-              code={code}
               sessionId={session.id}
               prospectName={session.prospect_name}
               link={bookingLink}
-              label={bookText}
               preview={preview}
+              first={first}
+              booked={resolved.booked}
             />
-          ) : primaryCta === 'reply' ? (
-            // No calendar: the rep replying personally is the one action, docked in thumb reach.
-            <StickyAction>
-              <ReplyAction first={first} />
-            </StickyAction>
-          ) : (
-            <StickyAction enabled={!preview}>
-              <SaveContact code={code} repName={first} primary />
-            </StickyAction>
-          )}
-          {primaryCta === 'book' && !preview && resolved.repliesOpen ? (
-            <ReplyAction first={first} quiet />
           ) : null}
-          {/* Quiet alternatives: one main action, these never compete with it. */}
-          <div className={styles.quietActions}>
-            {primaryCta !== 'save' ? (
-              <SaveContact
-                code={code}
-                repName={first}
-                preview={preview}
-                bookLabel={
-                  offerBookAfterSave({ hasBooking: Boolean(bookingLink) })
-                    ? (bookText ?? undefined)
-                    : undefined
-                }
-              />
-            ) : null}
-            {linkedin ? (
-              <LinkedInConnect
-                code={code}
-                href={linkedin}
-                repName={first}
-                preview={Boolean(preview)}
-              />
-            ) : null}
-          </div>
-          <ContactRow links={directContact} />
+          {preview && !resolved.booked && !bookingLink ? primaryAction : null}
+          {hasMore ? (
+            <details className={styles.moreWays}>
+              <summary>More ways to connect</summary>
+              <div className={styles.quietActions}>
+                {primaryCta !== 'save' || directReply ? (
+                  <SaveContact
+                    code={code}
+                    repName={first}
+                    preview={preview}
+                    bookLabel={
+                      offerBookAfterSave({ hasBooking: bookingLink?.kind === 'cal' }) &&
+                      !resolved.booked
+                        ? BOOK_MEETING_LABEL
+                        : undefined
+                    }
+                  />
+                ) : null}
+                {linkedin ? (
+                  <LinkedInConnect
+                    code={code}
+                    href={linkedin}
+                    repName={first}
+                    preview={Boolean(preview)}
+                  />
+                ) : null}
+              </div>
+              <ContactRow links={directContact} />
+              {emailConfigured() && !preview ? <EmailMe code={code} repFirstName={first} /> : null}
+              {!preview && rep.contactForm.enabled ? (
+                <LeaveDetails
+                  code={code}
+                  first={first}
+                  config={rep.contactForm}
+                  canEdit={!resolved.screenQr}
+                />
+              ) : null}
+            </details>
+          ) : null}
         </section>
         <TrustStrip first={first} website={business?.website} />
 
@@ -274,18 +316,6 @@ export function ProspectView({
           <SolutionPoints services={services} companyName={business.companyName} />
         ) : null}
 
-        {!preview && rep.contactForm.enabled ? (
-          <LeaveDetails
-            code={code}
-            first={first}
-            config={rep.contactForm}
-            canEdit={!resolved.screenQr}
-          />
-        ) : null}
-        {!preview ? (
-          <ProspectRequest code={code} first={first} canAsk={resolved.repliesOpen} />
-        ) : null}
-
         <div className={styles.chatRegion}>
           <ChatWidget
             code={code}
@@ -298,9 +328,20 @@ export function ProspectView({
         </div>
       </main>
 
-      <Footer removeCode={preview ? undefined : code}>
-        {emailConfigured() && !preview ? <EmailMe code={code} repFirstName={first} /> : null}
-      </Footer>
+      {!resolved.booked && !preview ? (
+        <ProspectRequest
+          code={code}
+          first={first}
+          channels={offeredChannels(rep.followupPrefs)}
+          canAsk={resolved.repliesOpen}
+          primary={primaryCta === 'reply' && !directReply}
+          footer={footer}
+        >
+          {primaryAction}
+        </ProspectRequest>
+      ) : (
+        footer
+      )}
     </ProspectShell>
   );
 }
@@ -492,8 +533,11 @@ function SolutionPoints({ services, companyName }: { services: string[]; company
 export function Footer({
   removeCode,
   children,
+  privacy = true,
 }: {
   removeCode?: string;
+  /** False on pages whose trust strip already links Privacy: it appears once per page. */
+  privacy?: boolean;
   children?: React.ReactNode;
 }) {
   return (
@@ -512,14 +556,21 @@ export function Footer({
         >
           Why am I seeing this?
         </Link>
-        <Link
-          href="/privacy"
-          className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 underline underline-offset-2"
-        >
-          Privacy
-        </Link>
+        {privacy ? (
+          <Link
+            href="/privacy"
+            className="[@media(hover:hover)_and_(pointer:fine)]:hover:text-ink-2 underline underline-offset-2"
+          >
+            Privacy
+          </Link>
+        ) : null}
       </div>
-      {removeCode ? <RemoveDetails code={removeCode} /> : null}
+      {removeCode ? (
+        <>
+          <VisitMark code={removeCode} />
+          <RemoveDetails code={removeCode} />
+        </>
+      ) : null}
       <p className="mt-4 w-full basis-full text-[12px]">
         <Link href="/?ref=card" className="text-ink-3">
           Made with INSIGNAR

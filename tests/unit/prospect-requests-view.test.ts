@@ -22,6 +22,9 @@ describe('prospect-requests-view', () => {
     expect(looksLikeRequestContact('email', 'Ben@Example.com')).toBe(true);
     expect(looksLikeRequestContact('email', '07700 900123')).toBe(false);
     expect(looksLikeRequestContact('text', '07712 345678')).toBe(true);
+    expect(looksLikeRequestContact('text', '+1 (415) 555-0123')).toBe(true);
+    expect(looksLikeRequestContact('whatsapp', '050 123 4567')).toBe(true);
+    expect(looksLikeRequestContact('whatsapp', '+9715')).toBe(false);
     expect(looksLikeRequestContact('call', 'ben@example.com')).toBe(false);
   });
 });

@@ -15,13 +15,11 @@ import { RepSignInLink } from './rep-sign-in-link';
  */
 export default function CardNotFound() {
   return (
-    <div className={`${styles.surface} ${styles.publicPage}`}>
+    <div className={`${styles.surface} ${styles.publicPage} ${styles.prospectPage}`}>
       <main className="flex-1 pt-16">
         <h1 className={`${styles.headline} ${styles.still}`}>This page isn&rsquo;t available</h1>
-        <p className={styles.companyLine}>
-          The link may have been removed, or it is not active. If someone gave you this card, ask
-          them to send the link again.
-        </p>
+        <p className={styles.topicLine}>Scan the card again or ask the rep for a fresh link.</p>
+        <p className={styles.companyLine}>The link may have been removed, or it is not active.</p>
       </main>
       <footer className={styles.footer}>
         <div className="flex gap-4">

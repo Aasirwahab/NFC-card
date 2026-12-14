@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import styles from '@/app/ui-slice.module.css';
-import Cal from '@calcom/embed-react';
-import { CalendarDays } from 'lucide-react';
-import { SESSION_METADATA_KEY, type CalLink } from '@/lib/booking/link';
+import Cal, { getCalApi } from '@calcom/embed-react';
+import { useRouter } from 'next/navigation';
+import { Video } from 'lucide-react';
+import { SESSION_METADATA_KEY, type BookingLink } from '@/lib/booking/link';
 import { apiSend } from '@/lib/http/client';
+import { scheduleBookingRefresh } from '@/lib/booking/refresh';
 import { useCtaChain } from './cta-chain';
-import { StickyAction } from './sticky-action';
+import { BOOK_MEETING_LABEL } from '@/lib/landing/cta';
 
 /**
  * The booking calendar on the prospect page (spec §19.1).
@@ -20,31 +22,63 @@ import { StickyAction } from './sticky-action';
  * two-second budget (§16), and so opening it can be counted ("clicked Book").
  */
 export function Booking({
-  code,
   sessionId,
   prospectName,
   link,
-  label,
   preview,
+  first,
+  booked,
 }: {
-  code: string;
   sessionId: string;
   prospectName: string | null;
-  link: CalLink;
-  /** The button text, e.g. "Book a 15-min call". */
-  label: string;
+  link: BookingLink | null;
   preview: boolean;
+  /** The rep's first name, for the confirmation. */
+  first: string;
+  /** The server shows a booking for this prospect: no way to book another. */
+  booked: boolean;
 }) {
-  const [clicked, setClicked] = useState(false);
   // Opened by this button, or by the next step offered after saving the contact.
   const { bookRequests } = useCtaChain();
-  const open = clicked || bookRequests > 0;
+  const open = bookRequests > 0;
   const calendar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) calendar.current?.scrollIntoView({ block: 'start' });
   }, [open]);
 
-  if (preview) {
+  // Once Cal.com confirms a booking, re-read the page: the server now knows it is booked,
+  // so "You're booked in" replaces the form instead of the stale calendar.
+  const router = useRouter();
+  const bookedRef = useRef(booked);
+  useEffect(() => {
+    bookedRef.current = booked;
+  }, [booked]);
+  useEffect(() => {
+    if (!open || preview || booked || link?.kind !== 'cal') return;
+    let live = true;
+    let cancel: (() => void) | undefined;
+    void getCalApi()
+      .then((cal) =>
+        (cal as unknown as (...args: unknown[]) => void)('on', {
+          action: 'bookingSuccessful',
+          callback: () => {
+            // The webhook can land after the embed's event: look a few times, then stop.
+            if (live && !cancel)
+              cancel = scheduleBookingRefresh(
+                () => router.refresh(),
+                () => bookedRef.current,
+              );
+          },
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      cancel?.();
+    };
+  }, [open, preview, booked, link?.kind, router]);
+
+  if (preview && link) {
     return (
       <p className="text-ink-3 mt-3 text-[13px]">
         Their booking calendar opens here. It is off in your preview, so you cannot book yourself by
@@ -53,28 +87,18 @@ export function Booking({
     );
   }
 
-  if (!open) {
+  if (booked) {
     return (
-      <StickyAction>
-        <button
-          id="page-action-book"
-          type="button"
-          onClick={() => {
-            setClicked(true);
-            // A count, not a gate: a failure here must never stop anyone booking.
-            apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
-          }}
-          className={`${styles.primaryAction} mt-4`}
-        >
-          <CalendarDays className="h-4 w-4" aria-hidden="true" />
-          {label}
-        </button>
-      </StickyAction>
+      <p className="bg-ok-bg text-ok mt-4 rounded-lg px-3 py-2.5 text-sm font-medium" role="status">
+        You&rsquo;re booked in with {first}.
+      </p>
     );
   }
 
-  // parseBookingUrl only admits Cal.com's cloud origins, so the embed script is
-  // always the library's own default (app.cal.com), never a rep-typed origin.
+  // External providers open as a plain link (BookMeetingAction), never an embed.
+  if (!open || link?.kind !== 'cal') return null;
+
+  // parseBookingUrl limits the embed to Cal.com's cloud origins.
   return (
     <div
       ref={calendar}
@@ -92,5 +116,47 @@ export function Booking({
         style={{ width: '100%', height: '100%', overflow: 'scroll' }}
       />
     </div>
+  );
+}
+
+export function BookMeetingAction({ code, link }: { code: string; link: BookingLink }) {
+  const { bookRequests, requestBook } = useCtaChain();
+  // A count, not a gate: a failure here must never stop anyone booking.
+  const count = () => apiSend(`/api/landing/${code}/booking-opened`, 'POST').catch(() => {});
+
+  if (link.kind === 'external') {
+    return (
+      // One grid item: the caption belongs to the button, so the bar's gap does not split them.
+      <div>
+        <a
+          id="page-action-book"
+          href={link.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => void count()}
+          className={`${styles.primaryAction} ${styles.bookAction}`}
+        >
+          <Video className="h-5 w-5" aria-hidden="true" />
+          {BOOK_MEETING_LABEL}
+        </a>
+        <p className="text-ink-3 mt-1 text-center text-[12px] wrap-anywhere">Opens {link.host}</p>
+      </div>
+    );
+  }
+  if (bookRequests > 0) return null;
+
+  return (
+    <button
+      id="page-action-book"
+      type="button"
+      onClick={() => {
+        requestBook();
+        void count();
+      }}
+      className={`${styles.primaryAction} ${styles.bookAction}`}
+    >
+      <Video className="h-5 w-5" aria-hidden="true" />
+      {BOOK_MEETING_LABEL}
+    </button>
   );
 }

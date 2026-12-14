@@ -1,7 +1,7 @@
 import 'server-only';
 import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
-import { primaryProblem } from '@/lib/domain/pitch';
+import { primaryProblem, publicEventName } from '@/lib/domain/pitch';
 import type { FollowupData, FollowupDeps } from './handler';
 
 /** Production wiring for the followup handler. */
@@ -14,12 +14,13 @@ export function productionFollowupDeps(): FollowupDeps {
         await db
           .from('sessions')
           .select(
-            'status, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
+            'status, erasure_requested_at, first_viewed_at, user_id, event_id, prospect_name, linkedin_url, prospect_email, problems, custom_problems',
           )
           .eq('id', sessionId)
           .maybeSingle(),
       );
-      if (!s) return null;
+      // A pending removal: no draft is written about this prospect.
+      if (!s || s.erasure_requested_at) return null;
 
       const [profileRes, businessRes, eventRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', s.user_id).maybeSingle(),
@@ -37,7 +38,7 @@ export function productionFollowupDeps(): FollowupDeps {
         linkedinUrl: s.linkedin_url,
         prospectEmail: s.prospect_email,
         problem: primaryProblem({ problems: s.problems, customProblems: s.custom_problems }),
-        eventName: event?.name ?? null,
+        eventName: publicEventName(event?.name),
         repFullName: profile?.full_name?.trim() || 'the team',
         businessName: business?.company_name ?? null,
       };

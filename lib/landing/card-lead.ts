@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { after } from 'next/server';
 import { fail } from '@/lib/api';
 import { getStaff } from '@/lib/auth/staff';
-import { resolveCode, type Resolved } from '@/lib/db/landing';
+import { resolveGate, type GateResolved } from '@/lib/db/landing';
 import { getRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
 import { REP_DEVICE_COOKIE } from '@/lib/domain/audience';
@@ -11,11 +11,17 @@ import { CARD_LEAD_CONSENT_VERSION, type CardLead } from '@/lib/domain/card-lead
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
 import { emailConfigured } from '@/lib/email/mailer';
 import { kickWorkers } from '@/lib/jobs/kick';
-import { prospectAnswerHash, queueContactAlert } from '@/lib/landing/contact';
+import {
+  contactToken,
+  contactTokenHash,
+  prospectAnswerHash,
+  queueContactAlert,
+} from '@/lib/landing/contact';
+import { setProspectCookie } from '@/lib/landing/cookies';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
-export type OwnerResolved = Extract<Resolved, { audience: 'owner' }>;
-type ProspectResolved = Extract<Resolved, { audience: 'prospect' }>;
+export type OwnerResolved = Extract<GateResolved, { audience: 'owner' }>;
+type ProspectResolved = Extract<GateResolved, { audience: 'prospect' }>;
 
 /**
  * Who may leave details on a card's portfolio. The body has already been validated, so
@@ -40,7 +46,7 @@ export async function cardLeadAccess(
   if (!ipLimit.allowed) return fail('rate_limited', 429);
 
   const [rep, cookieStore] = await Promise.all([getRep(), cookies()]);
-  const resolved = await resolveCode(code, rep?.userId ?? null);
+  const resolved = await resolveGate(code, rep?.userId ?? null);
   if (resolved.audience === 'unavailable') return fail('unavailable', 503);
   if (resolved.audience === 'rep') return fail('owner_preview', 403);
   if (resolved.audience !== 'owner' && !(resolved.audience === 'prospect' && resolved.screenQr))
@@ -61,7 +67,14 @@ export async function cardLeadAccess(
 export async function saveCardLead(
   resolved: OwnerResolved,
   lead: CardLead,
-): Promise<'saved' | 'unavailable'> {
+): Promise<'saved' | 'removed' | 'unavailable'> {
+  const jar = await cookies();
+  const existingToken = jar.get('prospect_answers')?.value;
+  // A browser that already holds the card's visit token is the same visitor: reuse it, so the
+  // lead and the session answer to one proof and are erased together.
+  const existingHash =
+    contactTokenHash(existingToken) ?? contactTokenHash(jar.get('prospect_visit')?.value);
+  const newToken = existingHash ? null : contactToken();
   const notify = emailConfigured();
   const { data: inserted, error } = await serviceClient().rpc('save_card_lead', {
     p_card_id: resolved.cardId,
@@ -74,9 +87,17 @@ export async function saveCardLead(
     p_card_unverified: resolved.unverified,
     p_consent_version: CARD_LEAD_CONSENT_VERSION,
     p_notify: notify,
+    p_visitor_token_hash: newToken ? contactTokenHash(newToken) : existingHash,
   });
-  if (error) return 'unavailable';
+  if (error) return error.code === 'P0002' ? 'removed' : 'unavailable';
+  if (inserted && newToken) setProspectCookie(jar, 'prospect_answers', newToken, resolved.code);
 
+  if (inserted && !notify) {
+    // The lead is saved but no alert job is made, so nothing downstream can log it.
+    console.log(
+      JSON.stringify({ event: 'email_skipped', kind: 'card_lead_alert', cardId: resolved.cardId }),
+    );
+  }
   if (inserted && notify) {
     after(async () => {
       try {
@@ -113,6 +134,7 @@ export async function saveScreenDetails(
     .eq('id', sessionId)
     .eq('user_id', ownerId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .is('prospect_consent_at', null)
     .select('id')
     .maybeSingle();

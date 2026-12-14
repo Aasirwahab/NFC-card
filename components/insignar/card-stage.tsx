@@ -4,6 +4,8 @@ import { useRef } from 'react';
 import { gsap, MQ, useGSAP } from '@/lib/motion/gsap';
 import { card } from '@/app/(landing)/insignar/copy';
 
+const animatedStage = `${MQ.ok} and (width > 640px)`;
+
 /* eslint-disable @next/next/no-img-element */
 /** Signature moment 2: one pinned 100svh stage, four steps (name, back, tap point, QR). */
 export function CardStage() {
@@ -23,12 +25,7 @@ export function CardStage() {
       if (!secEl || !stageEl || !c) return;
       const mm = gsap.matchMedia();
 
-      mm.add(MQ.reduce, () => {
-        secEl.classList.add('static');
-        return () => secEl.classList.remove('static');
-      });
-
-      mm.add(MQ.ok, () => {
+      mm.add(animatedStage, () => {
         const steps = gsap.utils.toArray<HTMLElement>('.step', secEl);
         const st = (i: number) => steps[i] ?? c;
         const W = () => c.offsetWidth;
@@ -80,7 +77,7 @@ export function CardStage() {
 
       // Physical feel: pointer tilt, sheen, float, click flip. Wrapper layers keep these off the scroll timeline's
       // transforms on .card3d. Only transform/opacity are animated, all on the compositor.
-      mm.add({ ok: MQ.ok, touch: '(hover: none)' }, (ctx) => {
+      mm.add({ ok: animatedStage, touch: '(hover: none)' }, (ctx) => {
         const tilt = tiltEl.current;
         const flip = flipEl.current;
         const shadow = shadowEl.current;
@@ -163,9 +160,15 @@ export function CardStage() {
             doFlip();
           }
         };
+        flip.setAttribute('role', 'button');
+        flip.setAttribute('tabindex', '0');
+        flip.setAttribute('aria-label', 'Flip the card');
         flip.addEventListener('click', doFlip);
         flip.addEventListener('keydown', key);
         cleanup.push(() => {
+          flip.removeAttribute('role');
+          flip.removeAttribute('tabindex');
+          flip.removeAttribute('aria-label');
           flip.removeEventListener('click', doFlip);
           flip.removeEventListener('keydown', key);
         });
@@ -185,13 +188,7 @@ export function CardStage() {
             <div ref={cardEl} className="card3d">
               <div ref={shadowEl} className="card-shadow" aria-hidden="true" />
               <div ref={tiltEl} className="card-tilt">
-                <div
-                  ref={flipEl}
-                  className="card-flip"
-                  role="button"
-                  tabIndex={0}
-                  aria-label="Flip the card"
-                >
+                <div ref={flipEl} className="card-flip">
                   {[-2, -1, 0, 1, 2].map((z) => (
                     <span
                       key={z}

@@ -149,6 +149,7 @@ export function ShowcaseForm({
   return (
     <section
       id="showcase"
+      tabIndex={-1}
       className="border-line bg-surface shadow-card scroll-mt-24 rounded-xl border p-4"
       aria-labelledby="showcase-heading"
     >
@@ -450,7 +451,7 @@ function QuoteForm({ quote }: { quote: ShowcaseQuote | null }) {
           maxLength={400}
           rows={3}
           defaultValue={quote?.quote ?? ''}
-          className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 w-full rounded-lg border px-3 py-2.5 text-base focus:ring-2 focus:outline-none"
+          className="border-line bg-surface text-ink focus:border-accent focus:ring-accent/20 [field-sizing:content] min-h-24 w-full resize-none rounded-lg border px-3 py-2.5 text-base focus:ring-2 focus:outline-none"
         />
       </Field>
       <Field label="Name" htmlFor="quote-name">

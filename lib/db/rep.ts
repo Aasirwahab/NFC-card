@@ -1,5 +1,7 @@
 import 'server-only';
 import { parseBookingUrl } from '@/lib/booking/link';
+import type { BestTime, RequestChannel } from '@/lib/domain/prospect-requests-view';
+import { readMany, readOne } from './read';
 import { serviceClient } from './service';
 import type { Row } from './types';
 
@@ -17,24 +19,25 @@ export type EventSummary = Pick<
 >;
 
 export async function listEvents(userId: string): Promise<EventSummary[]> {
-  const { data } = await serviceClient()
+  const result = await serviceClient()
     .from('events')
     .select('id, name, event_date, location, next_card_sequence, target_cards')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
 
-  return data ?? [];
+  return readMany('rep events read', result);
 }
 
 /** The problems the rep has written a playbook entry for, oldest first, up to the 20 that Setup lists (the capture form's fallback chips). */
 export async function listPlaybookProblems(userId: string): Promise<string[]> {
-  const { data } = await serviceClient()
+  const result = await serviceClient()
     .from('playbook_entries')
     .select('problem')
     .eq('user_id', userId)
     .order('created_at', { ascending: true })
     .limit(20);
-  return [...new Set((data ?? []).map((e) => e.problem.trim()).filter(Boolean))];
+  const rows = readMany('rep playbook read', result);
+  return [...new Set(rows.map((e) => e.problem.trim()).filter(Boolean))];
 }
 
 /** The niches and quick-select problem sets configured for one event (§3). */
@@ -44,13 +47,14 @@ export async function getEvent(
   userId: string,
   eventId: string,
 ): Promise<(EventSummary & { niches: Niche[] }) | null> {
-  const { data } = await serviceClient()
+  const result = await serviceClient()
     .from('events')
     .select('id, name, event_date, location, next_card_sequence, target_cards, niches')
     .eq('user_id', userId)
     .eq('id', eventId)
     .maybeSingle();
 
+  const data = readOne('rep event read', result);
   if (!data) return null;
 
   return { ...data, niches: parseNiches(data.niches) };
@@ -98,7 +102,7 @@ export type SessionListItem = Pick<
   | 'prospect_submitted_email'
   | 'prospect_submitted_phone'
 > & {
-  /** The card this lead belongs to: its printed code is the handle for the lead. */
+  /** The linked card, when this lead has one. */
   cards: { code: string } | null;
 };
 
@@ -107,6 +111,31 @@ const SESSION_LIST_COLUMNS =
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
   'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
 
+export type BoardSession = SessionListItem &
+  Pick<
+    Row<'sessions'>,
+    | 'prospect_phone'
+    | 'problems'
+    | 'custom_problems'
+    | 'memorable_info'
+    | 'details_revision'
+    | 'pitch_approved_revision'
+  > & {
+    has_rep_pitch: boolean;
+    /** 'met_in_person' closes the follow-up without a send. */
+    followup_outcome?: string | null;
+    /** Set when the rep marked a follow-up sent. */
+    followup_sent_at?: string | null;
+    openRequest: {
+      channel: RequestChannel;
+      created_at: string;
+      best_time?: BestTime | null;
+    } | null;
+    /** Every open request id on this lead, so Today can tell when the set changes. */
+    openRequestIds?: string[];
+    bookings: (Pick<Row<'bookings'>, 'status'> & Partial<Pick<Row<'bookings'>, 'starts_at'>>)[];
+  };
+
 export type SessionFilter = {
   eventId?: string;
   /** "tapped" / "not tapped" — the dashboard's most-used split (§15.2). */
@@ -114,24 +143,153 @@ export type SessionFilter = {
   enrichmentStatus?: Row<'sessions'>['enrichment_status'];
 };
 
+const SESSION_PAGE_SIZE = 500;
+
+async function readSessionPages<T extends { id: string }>(
+  readPage: (after?: string) => Promise<T[]>,
+): Promise<T[]> {
+  let page = await readPage();
+  const rows = [...page];
+  while (page.length === SESSION_PAGE_SIZE) {
+    page = await readPage(page.at(-1)!.id);
+    rows.push(...page);
+  }
+  return rows;
+}
+
+export function listSessions(
+  userId: string,
+  filter: SessionFilter & { board: true },
+): Promise<BoardSession[]>;
+export function listSessions(userId: string, filter?: SessionFilter): Promise<SessionListItem[]>;
 export async function listSessions(
   userId: string,
-  filter: SessionFilter = {},
+  filter: SessionFilter & { board?: boolean } = {},
 ): Promise<SessionListItem[]> {
-  let query = serviceClient()
-    .from('sessions')
-    .select(SESSION_LIST_COLUMNS)
-    .eq('user_id', userId)
-    .eq('status', 'active')
-    .order('registered_at', { ascending: false });
+  const db = serviceClient();
+  const sessionsQuery = (columns: string) => {
+    let query = db
+      .from('sessions')
+      .select(columns)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null);
 
-  if (filter.eventId) query = query.eq('event_id', filter.eventId);
-  if (filter.enrichmentStatus) query = query.eq('enrichment_status', filter.enrichmentStatus);
-  if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
-  if (filter.tapped === false) query = query.is('first_viewed_at', null);
+    if (filter.eventId) query = query.eq('event_id', filter.eventId);
+    if (filter.enrichmentStatus) query = query.eq('enrichment_status', filter.enrichmentStatus);
+    if (filter.tapped === true) query = query.not('first_viewed_at', 'is', null);
+    if (filter.tapped === false) query = query.is('first_viewed_at', null);
+    return query;
+  };
 
-  const { data } = await query.returns<SessionListItem[]>();
-  return data ?? [];
+  if (filter.board) {
+    type BoardRow = Omit<BoardSession, 'has_rep_pitch' | 'openRequest' | 'openRequestIds'> & {
+      rep_pitch: string | null;
+      prospect_requests: (NonNullable<BoardSession['openRequest']> & {
+        id: string;
+        status: string;
+      })[];
+    };
+    const readPage = async (after?: string) => {
+      let query = sessionsQuery(
+        `${SESSION_LIST_COLUMNS}, prospect_phone, problems, custom_problems, memorable_info, details_revision, pitch_approved_revision, followup_outcome, followup_sent_at, rep_pitch, bookings(status, starts_at), prospect_requests(id, status, channel, created_at, best_time)`,
+      )
+        .eq('prospect_requests.status', 'open')
+        .order('id')
+        .limit(SESSION_PAGE_SIZE);
+      if (after) query = query.gt('id', after);
+      return readMany('rep sessions read', await query.returns<BoardRow[]>());
+    };
+
+    const rows = await readSessionPages(readPage);
+    return rows.map(({ rep_pitch, prospect_requests, ...row }) => {
+      const openRequest = prospect_requests.find(({ status }) => status === 'open');
+      return {
+        ...row,
+        has_rep_pitch: Boolean(rep_pitch?.trim()),
+        openRequestIds: prospect_requests
+          .filter(({ status }) => status === 'open')
+          .map(({ id }) => id),
+        openRequest: openRequest
+          ? {
+              channel: openRequest.channel,
+              created_at: openRequest.created_at,
+              best_time: openRequest.best_time ?? null,
+            }
+          : null,
+      };
+    });
+  }
+
+  const query = sessionsQuery(SESSION_LIST_COLUMNS).order('registered_at', { ascending: false });
+  return readMany('rep sessions read', await query.returns<SessionListItem[]>());
+}
+
+const EVENT_COUNT_COLUMNS =
+  'id, event_id, card_id, first_viewed_at, problems, custom_problems, enrichment_status, details_revision, pitch_approved_revision, rep_pitch, bookings(status)';
+
+type EventCountRow = Pick<
+  Row<'sessions'>,
+  | 'id'
+  | 'event_id'
+  | 'card_id'
+  | 'first_viewed_at'
+  | 'problems'
+  | 'custom_problems'
+  | 'enrichment_status'
+  | 'details_revision'
+  | 'pitch_approved_revision'
+  | 'rep_pitch'
+> & { bookings: { status: string }[] };
+
+/** What the event detail adds: when they were met, whether details are saved, and the card. */
+type EventDetailRow = EventCountRow &
+  Pick<Row<'sessions'>, 'registered_at' | 'details_completed_at'> & {
+    cards: Pick<
+      Row<'cards'>,
+      'status' | 'written_at' | 'verified_at' | 'screen_issued_at' | 'prospect_details_removed'
+    > | null;
+  };
+
+async function readEventSessions<T extends EventCountRow>(
+  userId: string,
+  eventId: string | undefined,
+  columns: string,
+) {
+  const db = serviceClient();
+  const readPage = async (after?: string) => {
+    let query = db
+      .from('sessions')
+      .select(columns)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .order('id')
+      .limit(SESSION_PAGE_SIZE);
+    if (eventId) query = query.eq('event_id', eventId);
+    if (after) query = query.gt('id', after);
+    return readMany('rep event count sessions read', await query.returns<T[]>());
+  };
+
+  const sessions = await readSessionPages(readPage);
+  return sessions.map(({ rep_pitch, ...session }) => ({
+    ...session,
+    has_rep_pitch: Boolean(rep_pitch?.trim()),
+  }));
+}
+
+/** The lean read the Events list uses. */
+export function listEventCountSessions(userId: string, eventId?: string) {
+  return readEventSessions<EventCountRow>(userId, eventId, EVENT_COUNT_COLUMNS);
+}
+
+/** The wider read for one event's detail screen (adds the card and the times). */
+export function listEventDetailSessions(userId: string, eventId: string) {
+  return readEventSessions<EventDetailRow>(
+    userId,
+    eventId,
+    `${EVENT_COUNT_COLUMNS}, registered_at, details_completed_at, cards(status, written_at, verified_at, screen_issued_at, prospect_details_removed)`,
+  );
 }
 
 /**
@@ -143,32 +301,54 @@ export async function getSessionForRep(
   userId: string,
   sessionId: string,
 ): Promise<Row<'sessions'> | null> {
-  const { data } = await serviceClient()
+  const result = await serviceClient()
     .from('sessions')
     .select('*')
     .eq('user_id', userId)
     .eq('id', sessionId)
+    .is('erasure_requested_at', null)
     .maybeSingle();
 
-  return data;
+  return readOne('rep session read', result);
+}
+
+/**
+ * The rep's own live session, or null when it is not theirs, voided, or pending the
+ * prospect's removal. Paid routes check this before spending the daily budget; the RPC that
+ * follows refuses the same sessions again under the row lock.
+ */
+export async function liveRepSession(
+  userId: string,
+  sessionId: string,
+): Promise<Pick<
+  Row<'sessions'>,
+  'id' | 'card_id' | 'details_completed_at' | 'problems' | 'custom_problems'
+> | null> {
+  return readOne(
+    'live session read',
+    await serviceClient()
+      .from('sessions')
+      .select('id, card_id, details_completed_at, problems, custom_problems')
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .maybeSingle(),
+  );
 }
 
 export async function getProfile(userId: string): Promise<Row<'profiles'> | null> {
-  const { data } = await serviceClient()
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .maybeSingle();
-  return data;
+  const result = await serviceClient().from('profiles').select('*').eq('id', userId).maybeSingle();
+  return readOne('rep profile read', result);
 }
 
 export async function getBusinessProfile(userId: string): Promise<Row<'business_profiles'> | null> {
-  const { data } = await serviceClient()
+  const result = await serviceClient()
     .from('business_profiles')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle();
-  return data;
+  return readOne('rep business profile read', result);
 }
 
 /** A no-tap follow-up draft waiting for the rep to send by hand (§19.3). */
@@ -192,25 +372,36 @@ export type FollowupItem = {
  * sessions first and the drafts second, which is a second round trip to the
  * database on the Today page.
  */
-export async function listFollowups(userId: string): Promise<FollowupItem[]> {
-  const { data: drafts } = await serviceClient()
+export async function listFollowups(
+  userId: string,
+  eventId?: string,
+  composerEnabled = false,
+): Promise<FollowupItem[]> {
+  const query = serviceClient()
     .from('followup_drafts')
     .select(
       'session_id, channel, draft_text, sessions!inner(prospect_name, prospect_company, linkedin_url, prospect_email, event_sequence_number, colour_tag)',
     )
     .eq('sessions.user_id', userId)
     .eq('sessions.status', 'active')
+    .is('sessions.erasure_requested_at', null)
     .is('sessions.first_viewed_at', null)
+    .is('sessions.followup_outcome', null)
     .is('sent_at', null)
     .order('generated_at', { ascending: true });
 
-  return (drafts ?? []).flatMap((d) => {
+  if (eventId) query.eq('sessions.event_id', eventId);
+  const seen = new Set<string>();
+  return readMany('rep follow-ups read', await query).flatMap((d) => {
     const s = d.sessions;
-    if (!s) return [];
+    if (!s || seen.has(d.session_id)) return [];
+    seen.add(d.session_id);
     return [
       {
         sessionId: d.session_id,
-        channel: d.channel as FollowupItem['channel'],
+        channel: (composerEnabled || ['linkedin', 'email', 'none'].includes(d.channel)
+          ? d.channel
+          : 'none') as FollowupItem['channel'],
         text: d.draft_text,
         prospectName: s.prospect_name,
         prospectCompany: s.prospect_company,
@@ -231,29 +422,29 @@ export type SetupProgress = {
   tapTested: boolean;
 };
 
-/** What the rep has done to get ready: drives the first-run checklist on Today. */
-export async function getSetupProgress(userId: string): Promise<SetupProgress> {
+/** What the rep has done to get ready: drives the first-run checklist. */
+export async function getSetupProgress(
+  userId: string,
+  loadedProfile?: Pick<Row<'profiles'>, 'photo_url' | 'booking_url' | 'pitch_hook'> | null,
+): Promise<SetupProgress> {
   const db = serviceClient();
-  const [{ data: profile }, { data: business }, { count: playbook }, { count: tapped }] =
-    await Promise.all([
-      db.from('profiles').select('photo_url, booking_url').eq('id', userId).maybeSingle(),
-      db.from('business_profiles').select('services').eq('user_id', userId).maybeSingle(),
-      db
-        .from('playbook_entries')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId),
-      // Their own tap on a card registers it under their name (a prospect's tap is 'prospect_tap').
-      db
-        .from('sessions')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .neq('registered_by', 'prospect_tap'),
-    ]);
+  const [profile, businessResult, playbook, tapped] = await Promise.all([
+    loadedProfile === undefined ? getProfile(userId) : loadedProfile,
+    db.from('business_profiles').select('tagline, services').eq('user_id', userId).maybeSingle(),
+    db.from('playbook_entries').select('id').eq('user_id', userId).limit(1),
+    // A registration can come from a physical card or a scanned Phone Card QR.
+    db.from('sessions').select('id').eq('user_id', userId).limit(1),
+  ]);
+  const business = readOne('rep setup business read', businessResult);
   return {
-    photo: Boolean(profile?.photo_url),
-    business: Boolean(business && business.services.length > 0),
+    photo: Boolean(profile?.photo_url?.trim()),
+    business: Boolean(
+      business?.tagline?.trim() ||
+      business?.services.some((service) => service.trim()) ||
+      profile?.pitch_hook?.trim(),
+    ),
     booking: Boolean(parseBookingUrl(profile?.booking_url)),
-    playbook: (playbook ?? 0) > 0,
-    tapTested: (tapped ?? 0) > 0,
+    playbook: readMany('rep setup playbook read', playbook).length > 0,
+    tapTested: readMany('rep setup tap read', tapped).length > 0,
   };
 }

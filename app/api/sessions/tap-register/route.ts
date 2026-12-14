@@ -56,6 +56,8 @@ export const POST = withRep(async (rep, request) => {
             .select('id, event_sequence_number, colour_tag, prospect_name, registered_at')
             .eq('card_id', card.id)
             .eq('status', 'active')
+            // A session pending removal is not handed back to anyone.
+            .is('erasure_requested_at', null)
             .maybeSingle()
         : { data: null };
       return fail('card_already_assigned', 409, { session: taken });

@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
+import signal from '../../../signal.module.css';
 
 /**
  * "Is this their website?" (2026-09-25 review).
@@ -50,16 +52,16 @@ export function WebsiteCheck({ sessionId, domain }: { sessionId: string; domain:
     // website turns it into a researched one.
     return (
       <div className="bg-surface border-line mt-5 rounded-2xl border p-4">
-        <p className="text-ink text-[15px] font-semibold">We couldn&rsquo;t find their website</p>
+        <p className="text-ink text-[15px] font-semibold">No website found</p>
         <p className="text-ink-2 mt-1 text-[13px] leading-snug">
-          The pitch is written from the problem they mentioned. Add their website or full company
-          name and it&rsquo;s rewritten with real facts about their business.
+          The pitch uses the problem they raised.
         </p>
         <Link
           href={`/sessions/${sessionId}/edit`}
-          className="text-ink mt-3 inline-block text-[14px] font-semibold underline underline-offset-2"
+          className={`${signal.rowLink} border-line -mx-4 mt-3 -mb-4 border-t`}
         >
-          Add their website
+          <span>Add website</span>
+          <ChevronRight size={16} aria-hidden="true" />
         </Link>
       </div>
     );

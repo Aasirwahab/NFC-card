@@ -166,6 +166,44 @@ describe('redirects — every hop re-validated', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a host on any hop, before requesting it', async () => {
+    const fetchImpl = fakeFetch((url) =>
+      url === 'https://short.example/'
+        ? new Response(null, { status: 302, headers: { location: 'https://app.example.com/x' } })
+        : new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }),
+    );
+    const refuseHost = (host: string) => host === 'app.example.com';
+    expect(await refusal(safeFetch('https://short.example/', { refuseHost }, fetchImpl))).toBe(
+      'refused_host',
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(
+      await refusal(
+        safeFetch(
+          'https://app.example.com/',
+          { refuseHost },
+          fakeFetch(() => html('x')),
+        ),
+      ),
+    ).toBe('refused_host');
+  });
+
+  it('refuses a forbidden redirect target even at the redirect limit or with an http target', async () => {
+    const refuseHost = (host: string) => host === 'app.example.com';
+    const atLimit = fakeFetch(
+      () => new Response(null, { status: 302, headers: { location: 'https://app.example.com/x' } }),
+    );
+    expect(
+      await refusal(safeFetch('https://short.example/', { refuseHost, maxRedirects: 0 }, atLimit)),
+    ).toBe('refused_host');
+    const downgraded = fakeFetch(
+      () => new Response(null, { status: 302, headers: { location: 'http://app.example.com/x' } }),
+    );
+    expect(await refusal(safeFetch('https://short.example/', { refuseHost }, downgraded))).toBe(
+      'refused_host',
+    );
+  });
+
   it('refuses a redirect that downgrades to http', async () => {
     const fetchImpl = fakeFetch(
       () => new Response(null, { status: 301, headers: { location: 'http://example.com/' } }),

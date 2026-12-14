@@ -21,6 +21,7 @@ export async function loadScorecard() {
       .select(
         'id, user_id, status, registered_by, registered_at, details_completed_at, first_viewed_at, first_view_source, chat_response_count',
       )
+      .not('card_id', 'is', null)
       .limit(ROW_CAP)
       .throwOnError(),
     db

@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
 }));
 
-vi.mock('next/headers', () => ({ cookies: async () => ({ getAll: () => [], set: () => {} }) }));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ getAll: () => [], set: () => {} }),
+  headers: async () => new Headers(),
+}));
+vi.mock('@/lib/security/rate-limit', () => ({
+  checkRateLimit: async () => ({ allowed: true, degraded: false, remaining: 5, retryAfter: 0 }),
+  clientIp: () => 'unknown',
+}));
 vi.mock('next/navigation', () => ({
   redirect: (to: string) => {
     throw new Error(`REDIRECT:${to}`);

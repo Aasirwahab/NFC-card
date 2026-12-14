@@ -1,4 +1,6 @@
-import { normaliseRequestContact, type RequestChannel } from './prospect-requests';
+import { linkedinHref } from './linkedin';
+import { normaliseProspectContact } from './prospect-answers';
+import { isRequestMessageNumber, type RequestChannel } from './prospect-requests-view';
 
 /** Only the requested channel and a fixed reply; opening it never records a send. */
 export function requestReplyLink(input: {
@@ -11,9 +13,16 @@ export function requestReplyLink(input: {
   pageUrl: string;
 }): { href: string; label: string } | null {
   if (/[\p{Cc}\p{Cf}]/u.test(input.contact)) return null;
-  const contact = normaliseRequestContact(input.channel, input.contact);
+  if (input.channel === 'linkedin') {
+    // Their profile only: there is nothing to pre-fill, the rep writes the message in LinkedIn.
+    const href = linkedinHref(input.contact);
+    return href ? { href, label: 'LinkedIn profile' } : null;
+  }
+  const parsed = normaliseProspectContact(input.contact);
+  const contact = input.channel === 'email' ? parsed?.email : parsed?.phone;
   if (!contact) return null;
   if (input.channel === 'call') return { href: `tel:${contact}`, label: `Call ${contact}` };
+  if (input.channel !== 'email' && !isRequestMessageNumber(contact)) return null;
 
   // These fields are saved by the rep; control characters must still never reach a URI.
   const fields = [input.prospectName, input.repFullName, input.businessName, input.eventName];

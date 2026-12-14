@@ -62,7 +62,7 @@ export const contactFormSchema = z
       .string()
       .trim()
       .max(200)
-      .default('So {first} can get back to you. Only {first} sees this.'),
+      .default('So {first} can get back to you. Shared with {first} only.'),
     button: z
       .string()
       .trim()
@@ -74,7 +74,7 @@ export const contactFormSchema = z
       .trim()
       .min(1, 'Enter a contact field label.')
       .max(60, 'Keep the contact label to 60 characters or fewer.')
-      .default('Email address or UK mobile'),
+      .default('Email or mobile number'),
     contactRequired: z.literal(true).default(true),
     fields: z
       .object({

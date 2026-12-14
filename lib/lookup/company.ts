@@ -1,5 +1,8 @@
 import type { JevClient } from '@/lib/jev/client';
 import type { SearchFn, SearchResult } from '@/lib/search/types';
+import { candidateDomains, pageNamesCompany } from '@/lib/enrich/domain';
+import { htmlToText } from '@/lib/enrich/html';
+import { decisionText, RESULT_RULE } from './decision';
 
 /**
  * "Which website is theirs?" The rep types the company, we search, Jev judges which
@@ -7,9 +10,13 @@ import type { SearchFn, SearchResult } from '@/lib/search/types';
  * PURE apart from the injected search and Jev.
  */
 
-/** Social profiles and the like are never a company's own site. */
+/** Social, marketplace, reference and aggregator hosts are never a company's own site. */
 const NOT_A_SITE =
-  /(^|\.)(linkedin|facebook|instagram|twitter|x|tiktok|youtube|pinterest|reddit)\.com$/i;
+  /(^|\.)(linkedin|facebook|instagram|twitter|x|tiktok|youtube|pinterest|reddit|mercari|ebay|amazon|etsy|alibaba|aliexpress|walmart|wikipedia|crunchbase|glassdoor|indeed|yelp|trustpilot|zoominfo|bloomberg|opencorporates)\.[a-z.]+$|^(youtu\.be|t\.co)$/i;
+
+/** A path that points at one listing or item, not at a company site. */
+const ITEM_PATH =
+  /\/(item|items|itm|dp|listing|listings|product|products|p|ip|gp)\/|[?&](item|itemid)=/i;
 
 export type SiteCandidate = {
   url: string;
@@ -30,13 +37,59 @@ function homepage(result: SearchResult): { url: string; domain: string } | null 
   try {
     const u = new URL(result.url);
     if (u.protocol !== 'https:' || NOT_A_SITE.test(u.hostname)) return null;
-    return { url: result.url, domain: u.hostname.replace(/^www\./, '') };
+    if (ITEM_PATH.test(u.pathname + u.search)) return null;
+    // Only the root domain is ever suggested, never a deep page.
+    return { url: `${u.origin}/`, domain: u.hostname.replace(/^www\./, '') };
   } catch {
     return null;
   }
 }
 
+/** The first guessed domain whose own homepage names the company (the way research resolves it), or null. */
+async function verifiedGuess(
+  name: string,
+  fetchPage: FetchPage,
+): Promise<{ url: string; domain: string; title: string } | null> {
+  const guesses = candidateDomains(name, 3);
+  const settled = await Promise.all(
+    guesses.map(async (domain) => {
+      try {
+        const page = await fetchPage(`https://${domain}/`);
+        if (!page.ok) return null;
+        const { title, description, text } = htmlToText(page.body);
+        return pageNamesCompany(name, [title, description, text].join(' '))
+          ? { url: `https://${domain}/`, domain, title: title ?? '' }
+          : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return settled.find((g) => g !== null) ?? null;
+}
+
+type FetchPage = (url: string) => Promise<{ ok: boolean; body: string }>;
+
 export async function findCompanySite(input: {
+  search: SearchFn;
+  jev: JevClient | null;
+  name: string;
+  place?: string | null;
+  /** When given, a guessed domain whose homepage names the company is shown first. */
+  fetchPage?: FetchPage;
+}): Promise<SiteLookup> {
+  const [lookup, guess] = await Promise.all([
+    searchSites(input),
+    input.fetchPage ? verifiedGuess(input.name, input.fetchPage) : null,
+  ]);
+  if (!guess) return lookup;
+  const rest = lookup.candidates.filter((c) => c.domain !== guess.domain);
+  const known = lookup.candidates.find((c) => c.domain === guess.domain);
+  const first: SiteCandidate = known ?? { ...guess, snippet: '', score: null };
+  return { ...lookup, candidates: [first, ...rest].slice(0, MAX_CANDIDATES) };
+}
+
+async function searchSites(input: {
   search: SearchFn;
   jev: JevClient | null;
   name: string;
@@ -74,12 +127,19 @@ export async function findCompanySite(input: {
     string
   >;
   const state =
-    `Business named: ${name}${place ? ` (${place})` : ''}. Candidate search results:\n` +
-    candidates.map((c, i) => `${i + 1}. ${c.domain}: ${c.title}. ${c.snippet}`).join('\n');
+    `Business named: ${decisionText(name)}${place ? ` (${decisionText(place)})` : ''}. Candidate search results:\n` +
+    candidates
+      .map(
+        (c, i) =>
+          `<result>${i + 1}. ${c.domain}: ${decisionText(`${c.title}. ${c.snippet}`)}</result>`,
+      )
+      .join('\n');
 
   const pick = await input.jev.pick({
     state,
     question:
+      RESULT_RULE +
+      ' ' +
       'Which candidate is the official primary website of the business named above? Answer with its number label. Directory listings, review sites and similarly named businesses are not the official site.',
     options,
   });

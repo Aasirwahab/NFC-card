@@ -34,7 +34,16 @@ export default async function SignInPage({ searchParams }: PageProps<'/sign-in'>
         ]}
       />
 
-      <p className="text-ink-2 mt-6 text-center text-sm">
+      <p className="mt-4 text-center text-sm">
+        <Link
+          href="/forgot-password"
+          className="text-ink-2 inline-flex min-h-11 items-center font-medium underline underline-offset-2"
+        >
+          Forgot password?
+        </Link>
+      </p>
+
+      <p className="text-ink-2 mt-2 text-center text-sm">
         No account?{' '}
         <Link href="/sign-up" className="text-accent font-medium underline underline-offset-2">
           Create one

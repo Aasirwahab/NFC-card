@@ -29,7 +29,7 @@ describe('failure wording', () => {
     expect(classifyFailure(new TypeError('Failed to fetch'))).toBe('unavailable');
     expect(classifyFailure(new LookupTimeoutError())).toBe('timeout');
     expect(failureText('rate_limited')).toBe('Too many searches. Wait a minute or type it in.');
-    expect(failureText('unavailable')).toBe('Search is not working right now. Type it in.');
+    expect(failureText('unavailable')).toBe('No suggestions. Type it in.');
     expect(failureText('timeout')).toBe('Taking too long. Type it in, or try again.');
   });
 

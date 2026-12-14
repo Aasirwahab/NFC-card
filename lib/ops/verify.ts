@@ -21,7 +21,7 @@ export async function verifyCardTap(
   const db = serviceClient();
   const now = new Date().toISOString();
 
-  const { data } = await db
+  const { data, error } = await db
     .from('cards')
     .update({ verified_at: now })
     .eq('code', code)
@@ -29,8 +29,9 @@ export async function verifyCardTap(
     .is('screen_issued_at', null)
     .is('verified_at', null)
     .select('code');
+  if (error) throw new Error(`card verification failed: ${error.message}`);
   if (!data?.length) {
-    const { data: again } = await db
+    const { data: again, error: readError } = await db
       .from('cards')
       .select('code')
       .eq('code', code)
@@ -38,11 +39,17 @@ export async function verifyCardTap(
       .is('screen_issued_at', null)
       .not('verified_at', 'is', null)
       .maybeSingle();
+    if (readError) throw new Error(`verified card read failed: ${readError.message}`);
     return again ? 'already_verified' : 'not_applicable';
   }
 
   // A tap proves the write, so a card verified without "I wrote it" is also written.
-  await db.from('cards').update({ written_at: now }).eq('code', code).is('written_at', null);
+  const { error: writtenError } = await db
+    .from('cards')
+    .update({ written_at: now })
+    .eq('code', code)
+    .is('written_at', null);
+  if (writtenError) throw new Error(`card written update failed: ${writtenError.message}`);
   await audit({ actor: staffEmail, action: 'mark_verified', code, meta: { by } });
   return 'verified';
 }

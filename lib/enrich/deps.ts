@@ -1,10 +1,13 @@
 import 'server-only';
 import { modelFor } from '@/lib/ai/models';
+import { alert } from '@/lib/alert';
+import { env } from '@/lib/env';
 import type { Json } from '@/lib/db/types';
 import { serviceClient } from '@/lib/db/service';
 import { safeFetch } from '@/lib/http/safe-fetch';
 import type { CommitOutcome, EnrichDeps, RejectOutcome } from './pipeline';
 import { createModelSemaphore, redisResearchCache } from './redis';
+import { personFactsFor } from './person/store';
 
 /**
  * Production wiring for the pipeline: Supabase for the session, safeFetch for
@@ -53,6 +56,14 @@ export function productionEnrichDeps(): EnrichDeps {
     semaphore: createModelSemaphore(),
     researchModel: modelFor('research'),
     pitchModel: modelFor('pitch'),
+    planModel: env.PLAN_PITCH_ENABLED ? modelFor('chat') : undefined,
+    pitchV13: env.PITCH_V13_ENABLED,
+    v13Cap: {
+      perLead: env.PITCH_V13_MAX_CALLS_PER_LEAD,
+      perAccountDay: env.PITCH_V13_MAX_CALLS_PER_ACCOUNT_DAY,
+    },
+    alert,
+    personFacts: personFactsFor,
     log: (event, details) => console.log(JSON.stringify({ event, ...details })),
   };
 }

@@ -34,24 +34,29 @@ function first(name: string | null): string | null {
   return name?.trim().split(/\s+/)[0] || null;
 }
 
+/** The problem as it reads mid-sentence in the note; it is recorded about them, the note speaks to them. */
+export const problemTopic = (problem: string | null): string | null =>
+  problem
+    ?.trim()
+    .replace(/[.!?]+$/, '')
+    .replace(/\btheir\b/gi, 'your')
+    .toLowerCase() ?? null;
+
 export function composeFollowupDraft(input: FollowupInput): string {
   const them = first(input.prospectName);
   const me = first(input.repFullName) ?? input.repFullName;
   const hello = them ? `Hi ${them},` : 'Hi,';
   const where = input.eventName ? ` at ${input.eventName.trim()}` : '';
-  const topic =
-    input.problem
-      ?.trim()
-      .replace(/[.!?]+$/, '')
-      .toLowerCase() ?? null;
+  const topic = problemTopic(input.problem);
 
   if (input.channel === 'linkedin') {
     // Short enough for a connection note.
     return [
       hello,
-      `Good to meet you${where}.`,
+      // Same line as the greeting, so lower-case after the comma.
+      `good to meet you${where}.`,
       topic
-        ? `I've been thinking about what you said on ${topic}. Happy to share how we'd approach it if useful.`
+        ? `I'd be happy to continue our conversation: ${topic}.`
         : 'Happy to pick up where we left off whenever suits you.',
       me,
     ].join(' ');
@@ -62,7 +67,7 @@ export function composeFollowupDraft(input: FollowupInput): string {
     '',
     `Good to meet you${where}.`,
     topic
-      ? `You mentioned ${topic}. I've put down a few thoughts on how we'd approach it, and I'd be glad to walk you through them in fifteen minutes.`
+      ? `I'd be glad to continue our conversation: ${topic}.`
       : "I'd be glad to pick up where we left off. Fifteen minutes would be enough.",
     '',
     'Would one day next week work?',
@@ -71,4 +76,48 @@ export function composeFollowupDraft(input: FollowupInput): string {
   ];
   if (input.businessName) lines.push(input.businessName.trim());
   return lines.join('\n');
+}
+
+/** LinkedIn connection notes are capped at 200 characters. */
+export const CONNECTION_NOTE_MAX = 200;
+
+/**
+ * Fit a draft into a connection note: keep whole sentences when enough survives, otherwise cut at
+ * a word boundary and add an ellipsis. Never ends mid-word.
+ */
+export function fitConnectionNote(text: string, max = CONNECTION_NOTE_MAX): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  let kept = '';
+  for (const sentence of flat.split(/(?<=[.!?])\s+/)) {
+    const next = kept ? `${kept} ${sentence}` : sentence;
+    if (next.length > max) break;
+    kept = next;
+  }
+  if (kept.length >= 40) return kept;
+  const cut = flat.slice(0, max - 1);
+  // The cut fell on a space only if the next character was one; otherwise drop the partial word.
+  const whole = flat[max - 1] === ' ' ? cut : cut.slice(0, Math.max(cut.lastIndexOf(' '), 1));
+  return `${whole.replace(/[\s,;:.-]+$/, '')}…`;
+}
+
+export type ReachDraft = { text: string; subject: string | null };
+
+/**
+ * The follow-up text for one channel, from the same composer as the no-tap draft. Chat apps and
+ * LinkedIn get the short version (LinkedIn also fitted to 200); email gets the longer one.
+ * A call has nothing to prefill. The rep's private note is not an input, so it cannot appear.
+ */
+export function draftForChannel(
+  channel: 'linkedin' | 'whatsapp' | 'email' | 'call' | 'text',
+  input: Omit<FollowupInput, 'channel'>,
+): ReachDraft | null {
+  if (channel === 'call') return null;
+  if (channel === 'email')
+    return {
+      text: composeFollowupDraft({ ...input, channel: 'email' }),
+      subject: 'Good to meet you',
+    };
+  const text = composeFollowupDraft({ ...input, channel: 'linkedin' });
+  return { text: channel === 'linkedin' ? fitConnectionNote(text) : text, subject: null };
 }

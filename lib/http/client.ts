@@ -122,23 +122,39 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   return fetch(path, { cache: 'no-store', ...init });
 }
 
-/** GET a same-origin JSON endpoint. Throws ApiError on a non-2xx response. */
-export async function apiGet<T>(path: string): Promise<T> {
-  const response = await apiFetch(path);
-  if (!response.ok) {
-    throw new ApiError(response.status, `GET ${path} failed with ${response.status}`);
-  }
-  return (await response.json()) as T;
+/** A read that has not answered in this long is not going to: polls must not hang forever. */
+const DEFAULT_GET_TIMEOUT_MS = 20_000;
+
+/**
+ * GET a same-origin JSON endpoint. Throws ApiError on a non-2xx response, and
+ * NetworkError on no signal or a missed deadline (20s unless `timeoutMs` says otherwise).
+ */
+export function apiGet<T>(path: string, options?: RequestOptions): Promise<T> {
+  return withDeadline({ timeoutMs: DEFAULT_GET_TIMEOUT_MS, ...options }, async (signal) => {
+    const response = await apiFetch(path, { signal });
+    if (!response.ok) {
+      throw new ApiError(response.status, `GET ${path} failed with ${response.status}`);
+    }
+    return (await response.json()) as T;
+  });
 }
 
-/** POST, PUT, PATCH or DELETE JSON to a same-origin endpoint. */
+/** A write that has not answered in this long is not going to (callers may pass their own). */
+const DEFAULT_SEND_TIMEOUT_MS = 20_000;
+/** Photos are bigger and cross slow mobile links: they get longer than a JSON write. */
+const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
+
+/**
+ * POST, PUT, PATCH or DELETE JSON to a same-origin endpoint. A missed deadline (20s unless
+ * `timeoutMs` says otherwise) is a NetworkError, like apiGet.
+ */
 export function apiSend<T>(
   path: string,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   body?: unknown,
   options?: RequestOptions,
 ): Promise<T> {
-  return withDeadline(options, async (signal) => {
+  return withDeadline({ timeoutMs: DEFAULT_SEND_TIMEOUT_MS, ...options }, async (signal) => {
     const response = await apiFetch(path, {
       method,
       headers: { 'content-type': 'application/json' },
@@ -160,9 +176,12 @@ export function apiSend<T>(
   });
 }
 
-/** POST a binary body (a photo) to a same-origin endpoint. Throws ApiError on non-2xx. */
+/**
+ * POST a binary body (a photo) to a same-origin endpoint. Throws ApiError on non-2xx, and
+ * NetworkError on no signal or a missed deadline (60s unless `timeoutMs` says otherwise).
+ */
 export function apiUpload<T>(path: string, body: Blob, options?: RequestOptions): Promise<T> {
-  return withDeadline(options, async (signal) => {
+  return withDeadline({ timeoutMs: DEFAULT_UPLOAD_TIMEOUT_MS, ...options }, async (signal) => {
     const response = await apiFetch(path, {
       method: 'POST',
       headers: { 'content-type': body.type || 'application/octet-stream' },

@@ -124,7 +124,7 @@ export function mockPitchModel(): MockLanguageModelV4 {
         services.length > 0
           ? `${doer} on ${services.map(lowerFirst).join(' and ')}, and the honest answer to whether we can help takes about fifteen minutes to give properly.`
           : 'The honest answer to whether we can help takes about fifteen minutes to give properly.',
-        `If it would be useful, a short 15-minute conversation is the quickest way, and I will come with specifics rather than a brochure.\n— ${rep}`,
+        `I will come with specifics rather than a brochure. If it would be useful, is a short 15-minute conversation the quickest way?\n— ${rep}`,
       ];
 
       return reply(paragraphs.join('\n\n'));

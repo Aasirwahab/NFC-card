@@ -1,5 +1,6 @@
 import { parseBookingUrl } from '@/lib/booking/link';
 import { linkedinHref } from './linkedin';
+import { ASCII_CONTROL } from './text';
 
 /** Use the same link gates as the public page, so present means it will be shown. */
 export function publicProfileCheck(
@@ -34,7 +35,7 @@ export function publicProfileCheck(
 /** Public business links accept web URLs only, never credentials or script schemes. */
 export function publicWebsiteHref(value: string | null | undefined): string | null {
   const raw = value?.trim();
-  if (!raw) return null;
+  if (!raw || ASCII_CONTROL.test(raw)) return null;
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
     return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password

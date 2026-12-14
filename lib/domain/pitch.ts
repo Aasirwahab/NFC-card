@@ -16,11 +16,22 @@
  * fallback that the gate would reject is not a fallback.
  */
 
+export const CONVERSATION_REQUIRED =
+  'Add what you talked about or choose a topic to write their pitch.';
+
+export function hasConversation(input: {
+  problems: readonly string[] | null;
+  custom_problems?: string | null;
+}): boolean {
+  return Boolean(input.custom_problems?.trim() || input.problems?.some((topic) => topic.trim()));
+}
+
 export type PitchInput = {
   prospectName: string | null;
   prospectCompany: string | null;
   problems: string[];
   customProblems: string | null;
+  hasTypedConversation?: boolean;
   repName: string;
   businessName: string | null;
   /** From the business profile. Used to say what is actually on offer. */
@@ -123,6 +134,8 @@ export function templatePitch(input: PitchInput): string {
         ? `You mentioned ${midSentence(problem)} at ${company}, and I would like to understand it properly.`
         : `You mentioned ${midSentence(problem)}, and I would like to understand it properly.`,
     );
+  } else if (input.hasTypedConversation) {
+    sentences.push('I’d like to pick up our conversation and hear more about what we discussed.');
   } else if (company) {
     sentences.push(`I wanted to follow up properly rather than leave you with a card.`);
     sentences.push(`I would like to hear what matters most at ${company} right now.`);

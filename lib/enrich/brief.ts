@@ -1,6 +1,7 @@
 import { parseBookingUrl } from '@/lib/booking/link';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { callToAction, primaryProblem, publicEventName } from '@/lib/domain/pitch';
+import { boundedServices } from '@/lib/domain/services';
 import type { Research } from './research';
 import type { Snapshot } from './snapshot';
 
@@ -20,10 +21,9 @@ export type Brief = {
   customProblem: string | null;
   niche: string | null;
   /**
-   * The rep's private note. It is NEVER put in a prompt (decision 2026-09-29,
-   * after an A/B test: with it, half the drafts echoed it and were rejected, and
-   * two of six fell back to the template; without it, none did). It stays here
-   * only so the quality gate can still refuse a note that happens to echo it.
+   * The rep's private note. It is NEVER sent to any model, planner or writer (T-101,
+   * 2026-12-14: the promise on the form). Only the pure gate reads it, to block a rep's
+   * own edit that copies a run of it onto the prospect's page.
    */
   privateNote: string | null;
   /** The rep's style request for this draft. Style only: it never adds a fact or a claim. */
@@ -52,6 +52,8 @@ export type Brief = {
   };
   /** Verified public facts about the prospect's company. */
   facts: string[];
+  /** Verified public facts about the person. Only the plan step reads them. Filled by a later lookup. */
+  personFacts?: string[];
   eventName: string | null;
   cta: string;
 };
@@ -133,7 +135,7 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
     business: {
       name: snapshot.business?.company_name?.trim() || null,
       tagline: snapshot.business?.tagline?.trim() || null,
-      services: (snapshot.business?.services ?? []).map((s) => s.trim()).filter(Boolean),
+      services: boundedServices(snapshot.business?.services ?? []),
       pricing: pricingText(snapshot),
       knowledge: knowledgeText(snapshot),
     },
@@ -141,6 +143,7 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
     // facts wait for the rep's "yes, that's their site" in the preview; until
     // then the pitch is written from the conversation alone.
     facts: research.domainSource === 'guess' ? [] : research.facts,
+    personFacts: [],
     eventName: publicEventName(snapshot.event?.name),
     cta: callToAction({
       problems: session.problems,
@@ -153,7 +156,11 @@ export function composeBrief(snapshot: Snapshot, research: Research): Brief {
   };
 }
 
-/** All the text the pitch may legitimately draw on — the "brief" of "not in the brief". */
+/**
+ * All the text the pitch may legitimately draw on — the "brief" of "not in the brief".
+ * The rep's voice sample (voice.hook) is deliberately absent: it shows how they talk and
+ * is no evidence for a claim, so a credential found only there is unsupported.
+ */
 export function briefText(brief: Brief): string {
   return [
     brief.prospect.company,
@@ -162,7 +169,6 @@ export function briefText(brief: Brief): string {
     brief.niche,
     brief.business.name,
     brief.business.tagline,
-    brief.voice.hook,
     brief.business.services.join(' '),
     brief.business.pricing,
     brief.business.knowledge,

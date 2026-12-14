@@ -6,10 +6,16 @@ import { useRouter } from 'next/navigation';
 import { QrCode } from 'lucide-react';
 import { Button, buttonStyles } from '@/components/ui/button';
 import { keepScreenAwake, pollScreenQr } from '@/lib/browser/screen-qr';
-import type { ScreenQr, ScreenQrStatus } from '@/lib/cards/screen';
+import { thinPageNudge, type ScreenQr, type ScreenQrStatus } from '@/lib/cards/screen';
 import { ApiError, apiGet, apiSend } from '@/lib/http/client';
 
-export function ShowQr() {
+export function ShowQr({
+  label = 'Phone Card',
+  variant = 'primary',
+}: {
+  label?: string;
+  variant?: 'primary' | 'secondary';
+} = {}) {
   const router = useRouter();
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -56,6 +62,8 @@ export function ShowQr() {
     }
   }
 
+  const nudge = thinPageNudge(qr?.gaps);
+
   async function checkAgain() {
     if (!qr) return;
     setBusy(true);
@@ -70,7 +78,8 @@ export function ShowQr() {
     }
   }
 
-  async function close() {
+  // `next`: where to go once the code is retired. A scan that won the race keeps the sheet open on "Add details".
+  async function close(next?: string) {
     if (closing) return;
     setClosing(true);
     try {
@@ -91,7 +100,8 @@ export function ShowQr() {
       }
       lastIssued.current = null;
       setOpen(false);
-      router.refresh();
+      if (next) router.push(next);
+      else router.refresh();
     } catch {
       setError('Could not close this QR code. Try Close again.');
     } finally {
@@ -119,9 +129,9 @@ export function ShowQr() {
 
   return (
     <>
-      <Button type="button" className="shrink-0" onClick={() => void issue()}>
+      <Button type="button" variant={variant} className="shrink-0" onClick={() => void issue()}>
         <QrCode size={18} aria-hidden="true" />
-        Phone Card
+        {label}
       </Button>
       <dialog
         ref={dialog}
@@ -168,6 +178,17 @@ export function ShowQr() {
             ) : null}
           </div>
           <div className="bg-bg sticky bottom-0 flex flex-col gap-2 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            {nudge && !sessionId && !closing ? (
+              <p className="text-sm">
+                <button
+                  type="button"
+                  className="text-left underline underline-offset-2"
+                  onClick={() => void close('/settings/card')}
+                >
+                  {nudge}
+                </button>
+              </p>
+            ) : null}
             {sessionId ? (
               <Link
                 href={`/sessions/${sessionId}/edit`}

@@ -62,13 +62,29 @@ type Relationship = {
  * handful of declarations it replaces.
  */
 const FUNCTIONS = `    {
+      create_rep_lead: {
+        Args: { p_session_id: string; p_rep_id: string };
+        Returns: string;
+      };
+      connect_lead_card: {
+        Args: { p_session_id: string; p_user_id: string; p_code: string };
+        Returns: string;
+      };
       issue_screen_card: {
         Args: { p_user_id: string; p_code: string };
         Returns: { code: string; screen_issued_at: string }[];
       };
       ops_card_stock: {
         Args: Record<string, never>;
-        Returns: { user_id: string; in_stock: number; handed_out: number; lost: number; needs_writing: number; needs_verifying: number; screen_issued: number }[];
+        Returns: {
+          user_id: string;
+          in_stock: number;
+          handed_out: number;
+          lost: number;
+          needs_writing: number;
+          needs_verifying: number;
+          screen_issued: number;
+        }[];
       };
       register_card: {
         Args: {
@@ -93,6 +109,7 @@ const FUNCTIONS = `    {
           p_card_unverified: boolean;
           p_consent_version: string;
           p_notify: boolean;
+          p_visitor_token_hash?: string | null;
         };
         Returns: boolean;
       };
@@ -104,12 +121,76 @@ const FUNCTIONS = `    {
         Args: { p_now?: string };
         Returns: number;
       };
+      queue_request_alerts: {
+        Args: { p_now?: string };
+        Returns: number;
+      };
       save_followup_draft: {
         Args: { p_session_id: string; p_channel: string; p_text: string };
         Returns: boolean;
       };
+      count_booked_sessions: {
+        Args: { p_session_ids: string[] };
+        Returns: number;
+      };
+      mark_session_booked: {
+        Args: { p_session_id: string; p_user_id: string; p_starts_at?: string };
+        Returns: string;
+      };
+      unmark_session_booked: {
+        Args: { p_session_id: string; p_user_id: string; p_booking_id: string };
+        Returns: boolean;
+      };
       mark_followup_sent: {
         Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      mark_met_in_person: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      followup_save_version: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_channel: string;
+          p_origin: string;
+          p_body: string;
+          p_subject: string;
+          p_gate_status: string;
+        };
+        Returns: string | null;
+      };
+      followup_record: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_kind: string;
+          p_version_id: string | null;
+          p_handoff_id?: string | null;
+        };
+        Returns: string | null;
+      };
+      followup_handoff_open: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: string | null;
+      };
+      followup_set_reminder: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_version_id: string;
+          p_due_at: string;
+          p_timezone: string;
+        };
+        Returns: string | null;
+      };
+      followup_cancel_reminder: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      set_preferred_channel: {
+        Args: { p_session_id: string; p_user_id: string; p_channel: string | null };
         Returns: boolean;
       };
       replace_prospect_request: {
@@ -125,6 +206,15 @@ const FUNCTIONS = `    {
         };
         Returns: Database['public']['Tables']['prospect_requests']['Row'];
       };
+      withdraw_prospect_request: {
+        Args: {
+          p_session_id: string;
+          p_request_id: string;
+          p_requester_token_hash: string | null;
+          p_answer_token_hash: string | null;
+        };
+        Returns: Database['public']['Tables']['prospect_requests']['Row'] | null;
+      };
       mark_prospect_request_done: {
         Args: { p_session_id: string; p_request_id: string; p_user_id: string };
         Returns: boolean;
@@ -133,9 +223,26 @@ const FUNCTIONS = `    {
         Args: { p_session_id: string; p_user_id: string };
         Returns: boolean;
       };
-      purge_expired_sessions: {
+      prospect_remove_session: {
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_proof: string;
+          p_visitor_token_hash?: string;
+        };
+        Returns: boolean;
+      };
+      restore_prospect_removal: {
+        Args: { p_removal_id: string; p_user_id: string };
+        Returns: boolean;
+      };
+      purge_backlog_exists: {
         Args: { p_months: number; p_now?: string };
-        Returns: number;
+        Returns: boolean;
+      };
+      purge_expired_sessions: {
+        Args: { p_months: number; p_now?: string; p_limit?: number };
+        Returns: number | null;
       };
       pick_event: {
         Args: { p_user_id: string };
@@ -151,6 +258,10 @@ const FUNCTIONS = `    {
       };
       mark_card_lost: {
         Args: { p_code: string; p_user_id: string };
+        Returns: undefined;
+      };
+      record_staff_alert: {
+        Args: { p_event: string; p_key: string; p_details: Json };
         Returns: undefined;
       };
       ops_reassign_card: {
@@ -239,12 +350,21 @@ const FUNCTIONS = `    {
         };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
+      enable_review_before_live: {
+        Args: { p_user_id: string };
+        Returns: number;
+      };
       set_rep_pitch: {
         Args: { p_session_id: string; p_user_id: string; p_text: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
       };
       rate_pitch: {
-        Args: { p_session_id: string; p_user_id: string; p_rating: number; p_reason: string | null };
+        Args: {
+          p_session_id: string;
+          p_user_id: string;
+          p_rating: number;
+          p_reason: string | null;
+        };
         Returns: Database['public']['Tables']['pitch_ratings']['Row'];
       };
       claim_chat_response: {
@@ -277,6 +397,14 @@ const FUNCTIONS = `    {
           p_source_topics?: string[];
         };
         Returns: undefined;
+      };
+      record_chat_unanswered: {
+        Args: { p_session_id: string; p_question: string };
+        Returns: boolean;
+      };
+      dismiss_chat_question: {
+        Args: { p_id: number; p_user_id: string };
+        Returns: boolean;
       };
       answer_chat_question: {
         Args: {
@@ -316,6 +444,14 @@ const FUNCTIONS = `    {
       requeue_enrichment: {
         Args: { p_session_id: string; p_user_id: string; p_guidance?: string | null };
         Returns: Database['public']['Tables']['sessions']['Row'];
+      };
+      enqueue_profile_fetch: {
+        Args: { p_session_id: string; p_user_id: string; p_url: string };
+        Returns: boolean;
+      };
+      remove_lead_profile: {
+        Args: { p_session_id: string; p_user_id: string };
+        Returns: boolean;
       };
       colour_for_sequence: {
         Args: { p_sequence: number };

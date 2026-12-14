@@ -1,5 +1,6 @@
 import type { JevClient } from '@/lib/jev/client';
 import { SearchUnavailableError, type SearchFn } from '@/lib/search/types';
+import { decisionText, RESULT_RULE } from './decision';
 
 /**
  * "Which LinkedIn profile is theirs?" Search-result text only: we NEVER load
@@ -101,9 +102,14 @@ function sameFirst(a: string, b: string): 'same' | 'alias' | 'close' | 'differen
 /** How the typed name relates to the name at the start of a result title. Deterministic. */
 export function nameRelation(typed: string, candidateName: string): NameRelation {
   // "Sarah Jones, CPA" -> "Sarah Jones"; apostrophes dropped so O'Neill = ONeill.
+  // "Li, Wei" (one word, comma, a given name that is not a credential) is "Wei Li": at most "close".
+  const lastFirst = candidateName.match(/^\s*([^\s,]+),\s*([^,]+?)\s*$/);
+  const swapped = !!lastFirst && !/^[A-Z.]{2,}$/.test(lastFirst[2]!);
+  const rawName = swapped ? `${lastFirst![2]} ${lastFirst![1]}` : candidateName.split(',')[0]!;
   const t = normaliseName(typed.replace(/'/g, ''));
-  const c = normaliseName(candidateName.split(',')[0]!.replace(/'/g, ''));
+  const c = normaliseName(rawName.replace(/'/g, ''));
   if (t.length === 0 || c.length === 0) return 'different';
+  if (swapped) return nameRelation(typed, rawName) === 'different' ? 'different' : 'close';
   const tFirst = t[0]!;
   const tLast = t[t.length - 1]!;
   const cFirst = c[0]!;
@@ -154,6 +160,8 @@ const MAX_CANDIDATES = 5;
 const POOL = 15;
 /** Per search wave; two waves stay well inside the route's 30s. A cut-off wave never yields "Likely". */
 const WAVE_MS = 12_000;
+/** Both waves together stay inside this; the looser wave gets whatever the first one left. */
+const TOTAL_MS = 20_000;
 
 type Settled<T> = PromiseSettledResult<T> | { status: 'timeout' };
 
@@ -248,13 +256,15 @@ export async function findLinkedInProfile(input: {
   // company the profile does not mention, or a different spelling of it): ask looser
   // questions at once. One drops the company; the other keeps only the surname exact, so Tom
   // finds Thomas and Zaid finds Zaidh. Skipped when the first wave was already slow: the
-  // route stops at 30s and searches cost money.
+  // route stops at 30s. A slow first wave no longer skips it: it just gets the time left
+  // of TOTAL_MS (a slow vendor is exactly when the loose search finds Zaid -> Zaidh).
   const nameFound = results.some((r) => {
     if (!profileUrl(r.url)) return false;
     const rel = relationTo(splitHeadline(r.title).name);
     return rel === 'same' || rel === 'alias';
   });
-  if (!nameFound && Date.now() - startedAt < 9_000) {
+  const looseMs = Math.min(waveMs, TOTAL_MS - (Date.now() - startedAt));
+  if (!nameFound && looseMs > 0) {
     const nameTokens = normaliseName(input.name.replace(/'/g, ''));
     const first = nameTokens[0];
     const last = nameTokens.length > 1 ? nameTokens[nameTokens.length - 1] : null;
@@ -279,7 +289,7 @@ export async function findLinkedInProfile(input: {
       }
     }
     const settled = await Promise.all(
-      loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+      loose.map((q) => settleWithin(input.search(q, { count: 10 }), looseMs)),
     );
     if (settled.some((r) => r.status !== 'fulfilled')) incomplete = true;
     results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
@@ -322,10 +332,12 @@ export async function findLinkedInProfile(input: {
   // crowded out; then profiles bearing the person's name go first (stable) and the pool is cut.
   const rank: Record<NameRelation, number> = { same: 0, alias: 0, close: 1, different: 2 };
   const ordered = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]);
-  const pool = ordered.slice(0, POOL);
+  // Only profiles bearing the typed name are shown: a stranger is never "Is this them?".
+  const named = ordered.filter((p) => p.relation !== 'different');
+  const pool = named.slice(0, POOL);
   // A profile bearing the person's name that did not fit in the pool was never judged, so
   // it could be the other half of a tie: no recommendation then (the rep picks).
-  if (ordered.slice(POOL).some((p) => p.relation !== 'different')) incomplete = true;
+  if (named.length > POOL) incomplete = true;
 
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {
@@ -473,8 +485,10 @@ async function companyRelation(
 
   const pick = await jev.pick({
     // The person's name is blanked out here on purpose: Jev judges the employer text only.
-    state: `Target company: ${company}. Text from a search result about a person (name removed): ${text || '(nothing)'}`,
+    state: `Target company: ${decisionText(company)}. Text from a search result about a person (name removed): <result>${decisionText(text || '(nothing)')}</result>`,
     question:
+      RESULT_RULE +
+      ' ' +
       'Does the text say the person CURRENTLY works for the target company? Choose same_company only if the current employer named is that company (a past employer does not count); similar_name_different_company if a differently named but similar company is named; different_company if another company is the current employer; not_stated if no current employer is named.',
     options: {
       same_company: 'The current employer named is the target company',
@@ -503,8 +517,10 @@ export async function industryFit(
   const problems = (context?.problems ?? []).filter(Boolean).slice(0, 5);
   if (!jev || (!niche && problems.length === 0) || !text.trim()) return null;
   return jev.yes({
-    state: `Industry: ${niche || 'not stated'}. Problems raised: ${problems.join('; ') || 'none'}. Text from a search result about a person (name removed): ${text}`,
+    state: `Industry: ${decisionText(niche || 'not stated')}. Problems raised: ${decisionText(problems.join('; ') || 'none')}. Text from a search result about a person (name removed): <result>${decisionText(text)}</result>`,
     question:
+      RESULT_RULE +
+      ' ' +
       'Does the text suggest this person works in that industry or in a role that deals with those problems?',
   });
 }

@@ -2,6 +2,7 @@ import 'server-only';
 import { createGateway, type LanguageModel } from 'ai';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { env } from '@/lib/env';
+import { reportAiProviderFailure } from './provider-alert';
 import { mockChatModel, mockPitchModel, mockResearchModel } from './mock';
 
 /**
@@ -21,6 +22,27 @@ export type ResolvedModel = {
   id: string;
   model: LanguageModel;
 };
+
+/** Capture only provider status metadata; model inputs and provider error bodies stay private. */
+function withProviderAlerts(model: LanguageModel, id: string): LanguageModel {
+  const target = model as Exclude<LanguageModel, string>;
+  return new Proxy(target, {
+    get(target, property, receiver) {
+      const method = Reflect.get(target, property, receiver);
+      if ((property !== 'doGenerate' && property !== 'doStream') || typeof method !== 'function') {
+        return method;
+      }
+      return async (...args: unknown[]) => {
+        try {
+          return await method.apply(target, args);
+        } catch (error) {
+          reportAiProviderFailure(error, id);
+          throw error;
+        }
+      };
+    },
+  }) as LanguageModel;
+}
 
 const gateway = env.MODEL_API_KEY
   ? env.MODEL_PROVIDER === 'openrouter'
@@ -56,12 +78,21 @@ export function modelFor(role: ModelRole): ResolvedModel {
     throw new Error(`MODEL_API_KEY is required to use model "${id}"`);
   }
 
-  return { id, model: gateway(id) as LanguageModel };
+  return { id, model: withProviderAlerts(gateway(id) as LanguageModel, id) };
 }
 
 /** True when the pitch would be written by the offline mock rather than a real model. */
 export function pitchUsesMock(): boolean {
   return idFor('pitch') === 'mock';
+}
+
+/**
+ * True when no pitch will ever be written: production with the offline mock. The enrich
+ * handler is not registered then (lib/jobs/handlers.ts), so nothing may queue an enrich
+ * job: it would never be claimed and the prospect's page would wait on it for good.
+ */
+export function enrichmentDisabled(): boolean {
+  return env.VERCEL_ENV === 'production' && pitchUsesMock();
 }
 
 /** True when the chat model (note reading, playbook drafting) is the offline mock. */
@@ -73,5 +104,5 @@ export function chatUsesMock(): boolean {
 export function visionModel(): ResolvedModel | null {
   const id = env.MODEL_VISION;
   if (!id || id === 'mock' || !gateway) return null;
-  return { id, model: gateway(id) as LanguageModel };
+  return { id, model: withProviderAlerts(gateway(id) as LanguageModel, id) };
 }

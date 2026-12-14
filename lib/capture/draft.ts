@@ -8,6 +8,8 @@ export type CaptureDraft = {
   niche: string;
   problems: string[];
   customProblems: string;
+  /** The rep's own private note about the conversation: kept on this phone only. */
+  memorable: string;
 };
 
 const FIELD_KEYS = [
@@ -20,6 +22,7 @@ const FIELD_KEYS = [
   'niche',
   'problems',
   'customProblems',
+  'memorable',
 ] as const;
 type FieldKey = (typeof FIELD_KEYS)[number];
 
@@ -29,7 +32,7 @@ const sameField = (a: unknown, b: unknown) =>
     : a === b;
 
 /**
- * Only these fields may be kept on the phone; never the private note. Only the fields the rep
+ * Only these fields may be kept on the phone (the private note is the rep's own, on their own phone). Only the fields the rep
  * changed are kept, each with the value it had before (`base`): a draft is "these edits on top
  * of that", so it can later be checked against the server field by field, with no clocks.
  */
@@ -57,6 +60,7 @@ const KEYS = [
   'linkedin',
   'niche',
   'customProblems',
+  'memorable',
 ] as const;
 
 /** Do two drafts hold the same form values? PURE. */
@@ -73,8 +77,9 @@ export function sameDraft(a: CaptureDraft, b: CaptureDraft): boolean {
  * showed before). An older draft kept the quick note apart as `line`: it is folded into the note. PURE.
  */
 export function draftValues(d: Record<string, unknown>, base: CaptureDraft): CaptureDraft {
-  const text = (k: 'name' | 'company' | 'website' | 'email' | 'phone' | 'linkedin') =>
-    typeof d[k] === 'string' ? (d[k] as string) : base[k];
+  const text = (
+    k: 'name' | 'company' | 'website' | 'email' | 'phone' | 'linkedin' | 'memorable',
+  ) => (typeof d[k] === 'string' ? (d[k] as string) : base[k]);
   const kept = [d.customProblems, d.line].filter(
     (x): x is string => typeof x === 'string' && x.trim() !== '',
   );
@@ -85,6 +90,7 @@ export function draftValues(d: Record<string, unknown>, base: CaptureDraft): Cap
     email: text('email'),
     phone: text('phone'),
     linkedin: text('linkedin'),
+    memorable: text('memorable'),
     niche: typeof d.niche === 'string' && d.niche ? d.niche : base.niche,
     problems: Array.isArray(d.problems)
       ? d.problems.filter((p): p is string => typeof p === 'string')

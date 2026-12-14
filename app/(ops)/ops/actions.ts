@@ -11,6 +11,7 @@ import { issueBatch } from '@/lib/cards/issue-batch';
 import { profileSchema } from '@/lib/schemas/profile';
 import { audit } from '@/lib/ops/audit';
 import { verifyCardTap } from '@/lib/ops/verify';
+import { resolveAlert } from '@/lib/ops/alerts';
 
 /**
  * Operator actions. Each one re-checks the staff gate itself: a server action is
@@ -225,4 +226,23 @@ export async function reassignCardAction(formData: FormData): Promise<void> {
   });
   revalidatePath(`/ops/cards/${code}`);
   redirect(`/ops/cards/${code}?done=reassigned`);
+}
+
+// ------------------------------------------------------------------ system alerts
+
+/** Staff mark a system alert as dealt with. It reopens by itself if it fires again. */
+export async function resolveAlertAction(formData: FormData): Promise<void> {
+  const staff = await requireStaff();
+  const parsed = z.coerce.number().int().positive().safeParse(formData.get('id'));
+  if (!parsed.success) return;
+  const result = await resolveAlert(parsed.data, staff.email);
+  if (result === 'failed') redirect('/ops?error=alert_resolve_failed');
+  if (result === 'resolved') {
+    await audit({
+      actor: staff.email,
+      action: 'resolve_alert',
+      meta: { alertId: parsed.data },
+    });
+  }
+  revalidatePath('/ops');
 }

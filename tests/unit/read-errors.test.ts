@@ -7,9 +7,15 @@ let tables: Record<string, Result> = {};
 let userResult: { data: { user: { email: string } | null }; error: { message: string } | null };
 
 function builder(table: string) {
-  const result = tables[table] ?? { data: null, error: null };
+  let result = tables[table] ?? { data: null, error: null };
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'in', 'order']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'in', 'order', 'is', 'range']) b[m] = () => b;
+  b.not = (column: string, operator: string, value: unknown) => {
+    if (operator === 'is' && value === null && Array.isArray(result.data)) {
+      result = { ...result, data: result.data.filter((row) => row[column] != null) };
+    }
+    return b;
+  };
   b.maybeSingle = () => Promise.resolve(result);
   b.then = (resolve: (r: Result) => unknown) => Promise.resolve(result).then(resolve);
   return b;
@@ -18,6 +24,7 @@ function builder(table: string) {
 vi.mock('@/lib/db/service', () => ({
   serviceClient: () => ({
     from: builder,
+    rpc: (name: string) => Promise.resolve(tables[name] ?? { data: 0, error: null }),
     auth: { admin: { getUserById: async () => userResult } },
   }),
 }));
@@ -95,12 +102,35 @@ describe('follow-up and alert jobs: a failed read throws so the queue retries', 
     await expect(deps.load('e', 'u')).rejects.toBeInstanceOf(DbReadError);
     tables = {
       events: ok({ name: 'Expo' }),
-      sessions: ok([{ id: 's1', first_viewed_at: null, details_completed_at: null }]),
-      bookings: failed,
+      sessions: ok([
+        { id: 's1', card_id: 'c1', first_viewed_at: null, details_completed_at: null },
+      ]),
+      count_booked_sessions: failed,
     };
     await expect(deps.load('e', 'u')).rejects.toBeInstanceOf(DbReadError);
+    // The count comes from the database, which counts distinct booked leads.
+    tables = {
+      events: ok({ name: 'Expo' }),
+      sessions: ok([{ ...SESSION_ROW, id: 's1', card_id: 'c1' }]),
+      count_booked_sessions: ok(1),
+    };
+    await expect(deps.load('e', 'u')).resolves.toMatchObject({ booked: 1 });
     tables = { events: ok(null) };
     await expect(deps.load('e', 'u')).resolves.toBeNull();
+  });
+
+  it('event digest: excludes card-free leads from handed-out totals and the card list', async () => {
+    tables = {
+      events: ok({ name: 'Expo' }),
+      sessions: ok([
+        { ...SESSION_ROW, id: 's1', card_id: 'c1', event_sequence_number: 3, colour_tag: 'red' },
+        { ...SESSION_ROW, id: 's2', card_id: null, event_sequence_number: 4, prospect_name: 'Ana' },
+      ]),
+    };
+    await expect(productionEventDigestDeps().load('e', 'u')).resolves.toMatchObject({
+      handedOut: 1,
+      needsDetails: [{ sequence: 3, colour: 'red', firstName: 'Tom' }],
+    });
   });
 });
 
@@ -138,7 +168,7 @@ describe('the prospect page: a failed read is temporary, not "not found"', () =>
 describe('the event leads CSV export fails loudly', () => {
   const call = () =>
     exportLeads(new Request('https://x.test/api/events/e1/export'), {
-      params: Promise.resolve({ id: 'e1' }),
+      params: Promise.resolve({ id: '44444444-4444-4444-8444-444444444444' }),
     });
 
   it('answers 500, not a partial file, when the sessions read fails', async () => {

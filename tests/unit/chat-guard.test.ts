@@ -139,6 +139,10 @@ const context = chatContext(
 );
 
 describe('prompt leak check', () => {
+  it('detects the canary after normalising both the reply and the original token', () => {
+    expect(leaksPrompt('rеf-аbсԁеfоiеаsт', 'ref-abcdef013457')).toBe(true);
+  });
+
   it('puts the canary in the instructions', () => {
     const canary = newCanary();
     expect(chatInstructions(context, canary)).toContain(

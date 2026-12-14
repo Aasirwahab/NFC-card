@@ -8,16 +8,20 @@ import type { RepRequest } from '@/lib/db/requests';
 import { channelLabels, bestTimeLabels } from '@/lib/domain/prospect-requests-view';
 import { requestReplyLink } from '@/lib/domain/prospect-request-reply';
 import { pollRequests } from '@/lib/browser/request-poll';
+import { recheckRequest } from '@/lib/browser/request-recheck';
 import { apiGet, apiSend } from '@/lib/http/client';
 
 export function ProspectRequestInbox({
   initial,
   sessionId,
   eventId,
+  showAbove = 0,
 }: {
   initial: RepRequest[];
   sessionId?: string;
   eventId?: string;
+  /** The list shows only above this many open requests; polling runs at every count. */
+  showAbove?: number;
 }) {
   const [requests, setRequests] = useState(initial);
   const [error, setError] = useState('');
@@ -30,14 +34,19 @@ export function ProspectRequestInbox({
       : '/api/requests';
   useEffect(
     () =>
-      pollRequests<{ requests: RepRequest[] }>(path, (value) => {
-        setRequests(value.requests);
-        const ids = value.requests.map((r) => r.id).join(',');
-        if (lastIds.current !== ids) {
-          lastIds.current = ids;
-          router.refresh();
-        }
-      }),
+      pollRequests<{ requests: RepRequest[] }>(
+        path,
+        (value) => {
+          setRequests(value.requests);
+          const ids = value.requests.map((r) => r.id).join(',');
+          if (lastIds.current !== ids) {
+            lastIds.current = ids;
+            router.refresh();
+          }
+        },
+        // The server rendered `initial`: no read on mount, then a slow, backing-off poll.
+        { intervalMs: 30_000, immediate: false, backoff: 1.5, maxMs: 120_000 },
+      ),
     [path, router],
   );
 
@@ -63,7 +72,7 @@ export function ProspectRequestInbox({
       await refresh();
     }
   }
-  if (!requests.length && !error) return null;
+  if (requests.length <= showAbove && !error) return null;
   return (
     <section aria-label="Contact requests" className="mt-4 min-w-0">
       <h2 className="text-ink font-semibold">Contact requests</h2>
@@ -105,11 +114,8 @@ function RequestRow({
     setError('');
     try {
       // A cached row is not permission: recheck this exact request and channel.
-      const current = await apiGet<{ requests: RepRequest[] }>(
-        `/api/requests?contact=${encodeURIComponent(row.sessionId)}`,
-      );
-      const fresh = current.requests.find((request) => request.id === row.id);
-      if (!fresh || fresh.channel !== row.channel || fresh.contact !== row.contact) {
+      const fresh = await recheckRequest(row);
+      if (!fresh) {
         setOpened(false);
         setError('This request has changed or was cancelled. Refreshing the list.');
         onStale();
@@ -143,12 +149,15 @@ function RequestRow({
           href={`/sessions/${encodeURIComponent(row.sessionId)}/edit`}
           className="underline-offset-4 hover:underline"
         >
-          {name}
+          <bdi dir="auto">{name}</bdi>
         </Link>
-        {row.kind === 'call' ? ' asked you to call them' : ' asked you to send the details'}
+        {row.kind === 'call'
+          ? ' asked you to call them'
+          : row.channel === 'linkedin'
+            ? ' asked you to message them'
+            : ' asked you to send the details'}
         <span className="text-ink-2 font-normal">
-          {' '}
-          · {channelLabels[row.channel]}
+          {'\u00A0'}· {channelLabels[row.channel]}
           {row.bestTime ? ` · ${bestTimeLabels[row.bestTime].toLowerCase()}` : ''}
         </span>
       </p>
@@ -167,8 +176,10 @@ function RequestRow({
               ? 'Email'
               : row.channel === 'whatsapp'
                 ? 'WhatsApp'
-                : 'Text'}{' '}
-          {row.contact}
+                : row.channel === 'linkedin'
+                  ? 'Open LinkedIn profile'
+                  : 'Text'}{' '}
+          {row.channel === 'linkedin' ? '' : row.contact}
         </button>
         {opened ? (
           <Button

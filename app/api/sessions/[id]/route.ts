@@ -1,10 +1,56 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { fail, json, readJson, withRep } from '@/lib/api';
+import { enrichmentDisabled } from '@/lib/ai/models';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { kickWorkers } from '@/lib/jobs/kick';
+import { liveRepSession } from '@/lib/db/rep';
 import { serviceClient } from '@/lib/db/service';
-import { failedOnlyOnLinks, grandfatherLinks, sessionDetailsSchema } from '@/lib/schemas/sessions';
+import {
+  failedOnlyOnLinks,
+  grandfatherLinks,
+  sessionDetailsSchema,
+  type SessionDetails,
+} from '@/lib/schemas/sessions';
+import { CONVERSATION_REQUIRED, hasConversation } from '@/lib/domain/pitch';
+import { isUuid } from '@/lib/domain/ids';
+import { personEnrichOn } from '@/lib/enrich/person/flag';
+
+function kickEnrichmentAfterResponse(sessionId: string) {
+  // The minute-by-minute cron handles jobs if the after() kick is missed.
+  after(async () => {
+    try {
+      await kickWorkers();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'kick_failed',
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  });
+}
+
+function queueProfileAfterResponse(userId: string, sessionId: string, linkedinUrl: string | null) {
+  if (!personEnrichOn()) return;
+  after(async () => {
+    try {
+      // Loaded here so the save route does not pull the lookup's server code in at import time.
+      const { enqueueProfileFetch } = await import('@/lib/enrich/person/deps');
+      if (await enqueueProfileFetch(userId, sessionId, linkedinUrl)) await kickWorkers();
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'profile_kick_failed',
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  });
+}
 
 /**
  * PATCH /api/sessions/[id] — add or edit details (spec §15.2).
@@ -36,38 +82,96 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
       if (rowError) throw new Error(`session lookup failed: ${rowError.message}`);
       details = grandfatherLinks(body, row);
     }
-    if (!details) {
+  }
+  if (!details) {
+    return fail('invalid_request', 400, {
+      issues: parsed.error?.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+
+  // A malformed id must not spend the budget.
+  if (!isUuid(id)) return fail('invalid_request', 400);
+
+  const conversational = hasConversation(details);
+  if (!conversational) {
+    const live = await liveRepSession(rep.userId, id);
+    if (!live) return fail('session_not_found', 404);
+    if (live.card_id !== null) {
       return fail('invalid_request', 400, {
-        issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
       });
     }
   }
 
-  // A malformed id must not spend the budget.
-  if (!z.string().uuid().safeParse(id).success) return fail('invalid_request', 400);
+  let enqueue = false;
+  if (conversational && !enrichmentDisabled()) {
+    // A session pending removal (or voided, or another rep's) is refused before the paid
+    // budget is spent; save_session_details refuses it again under the row lock.
+    const { data: live, error: liveError } = await db
+      .from('sessions')
+      .select('id')
+      .eq('id', id)
+      .eq('user_id', rep.userId)
+      .eq('status', 'active')
+      .is('erasure_requested_at', null)
+      .maybeSingle();
+    if (liveError) throw new Error(`session lookup failed: ${liveError.message}`);
+    if (!live) return fail('session_not_found', 404);
 
-  // Saving a lead always succeeds. The enrichment budget gates only the job: over
-  // budget, the details are saved and the page falls back to the template pitch.
-  // A job already queued or running has paid; a new pitch after an edit pays again.
-  const { data: existing, error: existingError } = await db
-    .from('jobs')
-    .select('id')
-    .eq('session_id', id)
-    .eq('type', 'enrich')
-    .in('status', ['queued', 'running'])
-    .limit(1);
-  if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
-  const enqueue =
-    existing.length > 0 || (await spendDailyBudget(rep.userId, 'enrichment')) === null;
+    // Read the job and the rep's session in one query. An identical retry of
+    // a paid revision needs no write, so it cannot race an edit into a free revision.
+    const { data: existing, error: existingError } = await db
+      .from('jobs')
+      .select(
+        // Only what the identical-retry check compares, not the row (it carries the research blob).
+        'payload_revision:payload->details_revision, sessions!inner(id, details_completed_at, details_revision, prospect_name, prospect_company, prospect_email, prospect_phone, prospect_website, linkedin_url, niche, problems, custom_problems, memorable_info)',
+      )
+      .eq('session_id', id)
+      .eq('type', 'enrich')
+      .in('status', ['queued', 'running'])
+      .eq('sessions.user_id', rep.userId)
+      .eq('sessions.status', 'active')
+      .is('sessions.erasure_requested_at', null)
+      .limit(1);
+    if (existingError) throw new Error(`enrich job lookup failed: ${existingError.message}`);
 
-  const { data: session, error } = await db.rpc('save_session_details', {
-    p_session_id: id,
-    p_user_id: rep.userId,
-    p_details: details,
-    p_enqueue: enqueue,
-  });
+    const liveJob = existing[0];
+    const saved = liveJob?.sessions;
+    if (
+      saved?.details_completed_at &&
+      liveJob?.payload_revision === saved.details_revision &&
+      Object.entries(details).every(
+        ([key, value]) =>
+          JSON.stringify(value) === JSON.stringify(saved[key as keyof SessionDetails]),
+      )
+    ) {
+      kickEnrichmentAfterResponse(id);
+      return json({ session: saved });
+    }
+
+    // A denial still saves the details and lets the page fall back to its template.
+    enqueue = (await spendDailyBudget(rep.userId, 'enrichment')) === null;
+  }
+
+  const saveDetails = () =>
+    db.rpc('save_session_details', {
+      p_session_id: id,
+      p_user_id: rep.userId,
+      p_details: details,
+      p_enqueue: enqueue,
+    });
+  let result = await saveDetails();
+  if (result.error?.code === '40001' && result.error.message === 'session_card_changed') {
+    result = await saveDetails();
+  }
+  const { data: session, error } = result;
 
   if (error) {
+    if (error.code === 'P0001' && error.message === 'details_missing') {
+      return fail('invalid_request', 400, {
+        issues: [{ path: 'custom_problems', message: CONVERSATION_REQUIRED }],
+      });
+    }
     if ((error.message ?? '').includes('session_not_found')) {
       // Also covers a voided session and another rep's session: the RPC scopes
       // by user_id, so there is nothing to distinguish for the caller.
@@ -76,25 +180,9 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
     throw new Error(`save_session_details failed: ${error.message}`);
   }
 
-  // The fast path (§13): start a worker once the response has gone back to the
-  // rep, so the save never waits on it. The minute-by-minute cron is the safety
-  // net if this is missed — a missed kick costs at most sixty seconds.
-  if (!enqueue) return json({ session });
-
-  after(async () => {
-    try {
-      await kickWorkers();
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: 'kick_failed',
-          sessionId: id,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
-  });
-
+  if (enqueue) kickEnrichmentAfterResponse(id);
+  // T-068: the LinkedIn facts are fetched off the save's critical path and never block it.
+  queueProfileAfterResponse(rep.userId, id, details.linkedin_url);
   return json({ session });
 });
 
@@ -109,6 +197,7 @@ export const PATCH = withRep(async (rep, request, context: { params: Promise<{ i
 export const DELETE = withRep(
   async (rep, _request, context: { params: Promise<{ id: string }> }) => {
     const { id } = await context.params;
+    if (!isUuid(id)) return fail('not_found', 404);
     const { data, error } = await serviceClient().rpc('delete_session', {
       p_session_id: id,
       p_user_id: rep.userId,

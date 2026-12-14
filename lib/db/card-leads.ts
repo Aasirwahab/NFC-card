@@ -17,22 +17,28 @@ export type SharedDetails = {
 export async function listCardLeads(userId: string): Promise<SharedDetails[]> {
   const { data } = await serviceClient()
     .from('card_leads')
-    .select('id, name, email, phone, company, note, card_unverified, created_at, cards(code)')
+    .select(
+      'id, name, email, phone, company, note, card_unverified, created_at, cards(code), sessions(erasure_requested_at)',
+    )
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(200)
     .throwOnError();
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    phone: row.phone,
-    company: row.company,
-    note: row.note,
-    cardCode: row.cards?.code ?? null,
-    cardUnverified: row.card_unverified,
-    createdAt: row.created_at,
-  }));
+  // A lead tied to a session with a pending removal is hidden with that session until it
+  // is restored (or erased with it). Unlinked leads have no session and always show.
+  return (data ?? [])
+    .filter((row) => !row.sessions?.erasure_requested_at)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      phone: row.phone,
+      company: row.company,
+      note: row.note,
+      cardCode: row.cards?.code ?? null,
+      cardUnverified: row.card_unverified,
+      createdAt: row.created_at,
+    }));
 }
 
 /** Deletes a rep-owned lead and cascades to its notification job. */

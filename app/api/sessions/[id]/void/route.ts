@@ -1,5 +1,6 @@
 import { fail, json, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * POST /api/sessions/[id]/void (spec §15.2, §10.1).
@@ -12,6 +13,7 @@ import { serviceClient } from '@/lib/db/service';
  */
 export const POST = withRep(async (rep, _request, context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
 
   const { data: session, error } = await serviceClient().rpc('void_session', {
     p_session_id: id,

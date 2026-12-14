@@ -2,7 +2,9 @@ import { requireStaff } from '@/lib/auth/staff';
 import Link from 'next/link';
 import { listReps, type OpsRep } from '@/lib/ops/data';
 import { env } from '@/lib/env';
+import { listOpenAlerts } from '@/lib/ops/alerts';
 import { CodeSearch } from './code-search';
+import { AlertsCard } from './alerts-card';
 
 export const metadata = { title: 'Operator console' };
 
@@ -17,7 +19,7 @@ function todo(rep: OpsRep): string[] {
 export default async function OpsHome({ searchParams }: PageProps<'/ops'>) {
   await requireStaff();
   const { error } = await searchParams;
-  const reps = await listReps();
+  const [reps, alerts] = await Promise.all([listReps(), listOpenAlerts()]);
   const systemChecks: [string, boolean][] = [
     ['Pitch model', Boolean(env.MODEL_API_KEY && env.MODEL_PITCH !== 'mock')],
     ['Chat model', Boolean(env.MODEL_API_KEY && env.MODEL_CHAT !== 'mock')],
@@ -30,6 +32,8 @@ export default async function OpsHome({ searchParams }: PageProps<'/ops'>) {
 
   return (
     <div>
+      <AlertsCard alerts={alerts} />
+
       <h1 className="font-display text-ink text-2xl font-bold tracking-tight">Reps and stock</h1>
       <p className="text-ink-3 mt-1 text-[13px]">
         <Link href="/ops/scorecard" className="underline underline-offset-2">
@@ -39,7 +43,11 @@ export default async function OpsHome({ searchParams }: PageProps<'/ops'>) {
 
       {error ? (
         <p className="text-crit mt-3 text-[13px]" role="alert">
-          {error === 'user_not_found' ? 'That user does not exist.' : 'Check the batch details.'}
+          {error === 'user_not_found'
+            ? 'That user does not exist.'
+            : error === 'alert_resolve_failed'
+              ? 'Could not resolve that alert. Try again.'
+              : 'Check the batch details.'}
         </p>
       ) : null}
 

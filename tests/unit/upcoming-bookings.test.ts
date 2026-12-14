@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatLondon, upcomingBookings } from '@/lib/booking/upcoming';
+import { formatInZone, upcomingBookings } from '@/lib/booking/upcoming';
 
 const now = new Date('2026-12-08T09:00:00Z');
 const row = (id: string, over: Record<string, unknown> = {}) => ({
@@ -32,9 +32,15 @@ describe('upcomingBookings', () => {
   });
 });
 
-describe('formatLondon', () => {
-  it('uses UK time in winter and summer', () => {
-    expect(formatLondon('2026-12-08T14:30:00Z')).toContain('14:30');
-    expect(formatLondon('2026-07-01T12:30:00Z')).toContain('13:30');
+describe('formatInZone', () => {
+  it('uses the rep zone and names it', () => {
+    expect(formatInZone('2026-12-08T14:30:00Z', 'Europe/London')).toMatch(/14:30 GMT/);
+    expect(formatInZone('2026-07-01T12:30:00Z', 'Europe/London')).toMatch(/13:30 (BST|GMT\+1)/);
+    expect(formatInZone('2026-12-08T14:30:00Z', 'America/New_York')).toContain('09:30');
+    expect(formatInZone('2026-12-08T14:30:00Z', 'Asia/Dubai')).toContain('18:30');
+  });
+  it('falls back to UTC for a missing or unknown zone', () => {
+    expect(formatInZone('2026-12-08T14:30:00Z', null)).toMatch(/14:30 UTC/);
+    expect(formatInZone('2026-12-08T14:30:00Z', 'Not/AZone')).toMatch(/14:30 UTC/);
   });
 });

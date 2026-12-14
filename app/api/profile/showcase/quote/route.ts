@@ -1,9 +1,10 @@
-import { fail, json, readJson, withRep } from '@/lib/api';
+import { fail, json, readJson } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
 import { quoteBodySchema } from '@/lib/profile/showcase-schemas';
+import { withProfileWrite } from '@/lib/profile/write';
 
 /** PUT /api/profile/showcase/quote: the rep's one customer quote (replaces any earlier). */
-export const PUT = withRep(async (rep, request) => {
+export const PUT = withProfileWrite(async (rep, request) => {
   const parsed = quoteBodySchema.safeParse(await readJson(request));
   if (!parsed.success) return fail('invalid_request', 400);
   const { quote, name, role, company } = parsed.data;
@@ -25,7 +26,7 @@ export const PUT = withRep(async (rep, request) => {
 });
 
 /** DELETE /api/profile/showcase/quote */
-export const DELETE = withRep(async (rep) => {
+export const DELETE = withProfileWrite(async (rep) => {
   const { error } = await serviceClient().from('showcase_quote').delete().eq('user_id', rep.userId);
   if (error) throw new Error(`showcase quote delete failed: ${error.message}`);
   return json({ ok: true });

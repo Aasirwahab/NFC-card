@@ -122,7 +122,7 @@ export function ProspectContactForm({
         })}
         <p id={`${prefix}-consent`} className={`${styles.hint} wrap-anywhere`}>
           By tapping the button you agree {first} may contact you using these details. They are kept
-          only to follow up with you and handled under UK GDPR; see the{' '}
+          only to follow up with you and handled under data protection law (including GDPR); see the{' '}
           {preview ? <span>privacy notice</span> : <Link href="/privacy">privacy notice</Link>}. Use
           “Remove my details” at the bottom of the page to delete what you shared.
         </p>

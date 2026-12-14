@@ -12,6 +12,8 @@
  * | pending    | a warm generic page; honest, still useful                |
  */
 
+import { hasConversation } from '@/lib/domain/pitch';
+
 export type ProspectView =
   | { state: 'completed'; pitch: string }
   | { state: 'crafting' }
@@ -54,6 +56,43 @@ export function isHeld(
   },
 ): boolean {
   return !session.rep_pitch?.trim() && heldForReview(reviewBeforeLive, session);
+}
+
+/**
+ * What a prospect's tap gets for a lead that has a card: no page yet (details not saved, or no
+ * conversation), the holding page (the rep has not approved), or the page itself. The landing
+ * loader and the rep's progress bar both read this, so "Live" can never mean more than the page.
+ */
+export function pageAvailability(
+  session: {
+    details_completed_at: string | null;
+    problems: readonly string[] | null;
+    custom_problems?: string | null;
+    rep_pitch?: string | null;
+    enrichment_status: string;
+    details_revision: number;
+    pitch_approved_revision: number | null;
+  },
+  reviewBeforeLive: boolean,
+): 'no_details' | 'held' | 'ready' {
+  if (!session.details_completed_at || !hasConversation(session)) return 'no_details';
+  return isHeld(reviewBeforeLive, session) ? 'held' : 'ready';
+}
+
+/**
+ * Whether a card can show its page at all (the pure part of the landing page's card checks):
+ * the prospect's details have not been removed, and a written sticker is verified. The browser
+ * binding of a Phone Card is checked per tap and cannot be known here.
+ */
+export function cardServesPage(card: {
+  status: string;
+  written_at: string | null;
+  verified_at: string | null;
+  screen_issued_at: string | null;
+  prospect_details_removed: boolean;
+}): boolean {
+  if (card.prospect_details_removed) return false;
+  return Boolean(card.screen_issued_at) || !isUnverifiedSticker(card);
 }
 
 /**

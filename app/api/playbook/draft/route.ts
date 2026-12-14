@@ -3,6 +3,7 @@ import { fail, json, readJson, withRep } from '@/lib/api';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { chatUsesMock, modelFor } from '@/lib/ai/models';
 import { serviceClient } from '@/lib/db/service';
+import { boundedServices } from '@/lib/domain/services';
 import { draftPlaybook } from '@/lib/playbook/draft';
 import { checkRateLimit } from '@/lib/security/rate-limit';
 
@@ -31,7 +32,7 @@ export const POST = withRep(async (rep, request) => {
   ]);
   const notes = [
     business
-      ? `Business: ${business.company_name}. ${business.tagline ?? ''} Services: ${business.services.join('; ')}`
+      ? `Business: ${business.company_name}. ${business.tagline ?? ''} Services: ${boundedServices(business.services).join('; ')}`
       : '',
     ...(knowledge ?? [])
       .filter((k) => k.topic !== 'pricing')

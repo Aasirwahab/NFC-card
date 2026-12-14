@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PageAction, PageActionId } from '@/lib/landing/actions';
 import { primaryProblem } from '@/lib/domain/pitch';
+import { boundedServices } from '@/lib/domain/services';
 import { claimFailures } from '@/lib/enrich/gate';
 import type { GateFailure } from '@/lib/enrich/gate';
 import type { Snapshot } from '@/lib/enrich/snapshot';
@@ -43,7 +44,7 @@ export function chatContext(snapshot: Snapshot, actions: PageAction[]): ChatCont
     repFirstName: repFullName.split(/\s+/)[0] ?? repFullName,
     businessName: snapshot.business?.company_name?.trim() || null,
     tagline: snapshot.business?.tagline?.trim() || null,
-    services: (snapshot.business?.services ?? []).map((s) => s.trim()).filter(Boolean),
+    services: boundedServices(snapshot.business?.services ?? []),
     pricing: pricingParts.length > 0 ? pricingParts.join('\n') : null,
     knowledge: snapshot.knowledge
       .filter((k) => k.topic !== 'pricing' && k.content.trim())
@@ -227,6 +228,9 @@ export function checkReply(
       outcome: 'injection',
       failures: [],
     };
+  }
+  if (value.outcome === 'injection') {
+    return { ok: true, text: fallbackReply(context, 'injection'), outcome: 'injection' };
   }
   // Plain text only: no tags, markdown links or URLs ever reach the page.
   const text = stripMarkup(value.reply).slice(0, MAX_ANSWER_CHARS);

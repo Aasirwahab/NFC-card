@@ -54,7 +54,7 @@ export function pgliteJobStore(db: TestDb): JobStore {
         [jobId, worker, error, retryInSeconds],
       );
       const status = rows[0]?.status ?? null;
-      return status === 'queued' || status === 'dead' ? status : null;
+      return status === 'queued' || status === 'dead' || status === 'cancelled' ? status : null;
     },
 
     async stats(types): Promise<QueueStats> {
@@ -81,7 +81,7 @@ export function pgliteJobStore(db: TestDb): JobStore {
       return rows.map((r) => ({
         jobId: r.job_id,
         jobType: r.job_type,
-        outcome: r.outcome === 'dead' ? 'dead' : 'queued',
+        outcome: r.outcome === 'dead' ? 'dead' : r.outcome === 'cancelled' ? 'cancelled' : 'queued',
       }));
     },
   };

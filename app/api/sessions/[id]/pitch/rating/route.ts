@@ -1,6 +1,7 @@
 import { fail, json, readJson, withRep } from '@/lib/api';
 import { serviceClient } from '@/lib/db/service';
 import { pitchRatingSchema } from '@/lib/schemas/sessions';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * POST /api/sessions/[id]/pitch/rating — thumbs up or down (spec §14.5).
@@ -15,6 +16,7 @@ import { pitchRatingSchema } from '@/lib/schemas/sessions';
  */
 export const POST = withRep(async (rep, request, context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
 
   const parsed = pitchRatingSchema.safeParse(await readJson(request));
   if (!parsed.success) {

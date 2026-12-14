@@ -14,6 +14,8 @@ export type RepRequest = {
   businessName: string | null;
   eventName: string | null;
   pagePath: string;
+  /** When the prospect asked (ISO). */
+  createdAt: string;
 };
 
 /** Scope the parent before loading any recipient, even with the service role. */
@@ -26,10 +28,11 @@ export async function listProspectRequests(
   let query = db
     .from('sessions')
     .select(
-      'id, prospect_name, cards(code), events(name), prospect_requests!inner(id, kind, channel, contact_value, best_time)',
+      'id, prospect_name, cards(code), events(name), prospect_requests!inner(id, kind, channel, contact_value, best_time, created_at)',
     )
     .eq('user_id', userId)
     .eq('status', 'active')
+    .is('erasure_requested_at', null)
     .eq('prospect_requests.status', 'open')
     .order('registered_at', { ascending: false });
   if (sessionId) query = query.eq('id', sessionId);
@@ -60,6 +63,7 @@ export async function listProspectRequests(
       businessName: business?.company_name ?? null,
       eventName: s.events?.name ?? null,
       pagePath: `/c/${encodeURIComponent(card.code)}`,
+      createdAt: r.created_at,
     }));
   });
 }

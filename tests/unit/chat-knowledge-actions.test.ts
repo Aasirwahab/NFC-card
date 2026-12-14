@@ -79,33 +79,20 @@ describe('answering from the knowledge save action', () => {
 });
 
 describe('dismissing an unanswered question', () => {
-  it('scopes the update to an open row owned by the authenticated rep', async () => {
-    const query = {
-      update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      is: vi.fn().mockReturnThis(),
-      select: vi.fn().mockResolvedValue({ data: [{ id: 42 }], error: null }),
-    };
-    mocks.from.mockReturnValue(query);
+  it('goes through the session-locking function for the authenticated rep', async () => {
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
     expect(await dismissUnansweredAction({}, answer())).toEqual({ saved: true });
-    expect(mocks.from).toHaveBeenCalledWith('chat_unanswered');
-    expect(query.update).toHaveBeenCalledWith({ resolved_at: expect.any(String) });
-    expect(query.eq).toHaveBeenCalledWith('id', 42);
-    expect(query.eq).toHaveBeenCalledWith('user_id', 'rep-id');
-    expect(query.is).toHaveBeenCalledWith('resolved_at', null);
+    expect(mocks.rpc).toHaveBeenCalledWith('dismiss_chat_question', {
+      p_id: 42,
+      p_user_id: 'rep-id',
+    });
   });
 
   it.each([
-    { data: [], error: null },
+    { data: false, error: null },
     { data: null, error: { message: 'failed' } },
-  ])('reports missing rows or failed updates', async (result) => {
-    const query = {
-      update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      is: vi.fn().mockReturnThis(),
-      select: vi.fn().mockResolvedValue(result),
-    };
-    mocks.from.mockReturnValue(query);
+  ])('reports a hidden or missing question, or a failed call', async (result) => {
+    mocks.rpc.mockResolvedValue(result);
     expect(await dismissUnansweredAction({}, answer())).toHaveProperty('error');
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });

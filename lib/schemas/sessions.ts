@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CODE_ALPHABET, CODE_LENGTH } from '@/lib/domain/codes';
 import { isPlausibleEmail } from '@/lib/capture/card-fields';
-import { linkedinHref } from '@/lib/domain/linkedin';
+import { linkedinProfileHref } from '@/lib/domain/linkedin';
 import { domainFromWebsite } from '@/lib/enrich/domain';
 
 /**
@@ -125,8 +125,7 @@ const optionalLinkedin = optionalUrl
   .refine(
     (value) => {
       if (value === null) return true;
-      if (!linkedinHref(value)) return false;
-      return /^\/in\/[^/]+/i.test(new URL(value).pathname);
+      return linkedinProfileHref(value) !== null;
     },
     { message: 'Enter their LinkedIn profile, like linkedin.com/in/their-name' },
   );

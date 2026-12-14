@@ -43,7 +43,9 @@ export const serverEnvSchema = z
     CRON_SECRET: required.min(24, 'use at least 24 characters'),
 
     // Rate limits, concurrency semaphore, research cache (§25.3).
-    // Optional: Redis fails open by design (§24.3), so the app still boots without it.
+    // Optional locally and in CI, where limits are simply not enforced. Required in
+    // production (superRefine below): rate limits, spend budgets and the once-a-day
+    // claim all depend on it, and booting without it would leave them off.
     UPSTASH_REDIS_REST_URL: blankAsUnset(z.string().url().optional()),
     UPSTASH_REDIS_REST_TOKEN: blankAsUnset(z.string().optional()),
 
@@ -77,6 +79,43 @@ export const serverEnvSchema = z
         .enum(['true', 'false'])
         .default('true')
         .transform((v) => v === 'true'),
+    ),
+    /** Plan-first pitch (pitch-v9): read the conversation into a plan before the note. Off = pitch-v8 as before. */
+    PLAN_PITCH_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
+    /**
+     * Pitch v13 (plan-v4 + pitch-v13: recall, one useful action, one question, a fact only when it
+     * changes the advice). Needs PLAN_PITCH_ENABLED too. Off = pitch-v12 exactly as before.
+     */
+    PITCH_V13_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
+    /** v13 spend cap: model calls (plan, draft, rewrite, fallback) per lead. Over it, the v12 path runs. */
+    PITCH_V13_MAX_CALLS_PER_LEAD: blankAsUnset(z.coerce.number().int().min(1).max(100).default(8)),
+    /** v13 spend cap: model calls per account per UTC day. Over it, the v12 path runs. */
+    PITCH_V13_MAX_CALLS_PER_ACCOUNT_DAY: blankAsUnset(
+      z.coerce.number().int().min(1).max(100000).default(300),
+    ),
+    /** v0.4 follow-up composer (drafts per channel, outcomes, Remind me). Off = the v0.3 Reach by dock. */
+    FOLLOWUP_COMPOSER_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
+    /** Follow-up rewrites a rep may spend per day, and all reps together. Each rewrite is a paid model call. */
+    FOLLOWUP_REFINE_DAILY_PER_REP: blankAsUnset(
+      z.coerce.number().int().min(0).max(1000).default(30),
+    ),
+    FOLLOWUP_REFINE_DAILY_ACCOUNT: blankAsUnset(
+      z.coerce.number().int().min(0).max(100000).default(300),
     ),
     /** Pinned, because an alias like ~typesafe/jev-latest can change behaviour under us. */
     JEV_MODEL: blankAsUnset(z.string().default('typesafe/jev-1.13')),
@@ -114,11 +153,55 @@ export const serverEnvSchema = z
         ),
     ),
 
+    /**
+     * Extra origins allowed to POST to the prospect-page routes (visit, remove), as a
+     * comma-separated list of https URLs. The app's own origin and its www/apex twin are
+     * always allowed; add a custom domain here. Optional.
+     */
+    ALLOWED_ORIGINS: blankAsUnset(
+      z
+        .string()
+        .default('')
+        .transform((v, ctx) => {
+          const origins: string[] = [];
+          for (const raw of v.split(',').map((e) => e.trim())) {
+            if (!raw) continue;
+            try {
+              const url = new URL(raw);
+              if (url.protocol !== 'https:') throw new Error('not https');
+              origins.push(url.origin);
+            } catch {
+              ctx.addIssue({ code: 'custom', message: `"${raw}" is not an https URL` });
+              return z.NEVER;
+            }
+          }
+          return origins;
+        }),
+    ),
+
     // Phase 5 — email and booking.
     RESEND_API_KEY: blankAsUnset(z.string().optional()),
     /** The sender, e.g. "INSIGNAR <alerts@taplead.app>". Required with a Resend key. */
     EMAIL_FROM: blankAsUnset(z.string().optional()),
     CAL_WEBHOOK_SECRET: blankAsUnset(z.string().optional()),
+
+    // T-068 — LinkedIn profile facts through Apify. Off when the token is unset.
+    APIFY_TOKEN: blankAsUnset(z.string().optional()),
+    /** Actor id, "owner/name". Unset = the default in lib/enrich/person/apify.ts. */
+    APIFY_PROFILE_ACTOR: blankAsUnset(
+      z
+        .string()
+        .regex(/^[\w.-]+[/~][\w.-]+$/)
+        .optional(),
+    ),
+
+    /** T-068 master switch. Off (default): nothing is looked up, queued, stored or shown. */
+    PERSON_ENRICH_ENABLED: blankAsUnset(
+      z
+        .enum(['true', 'false'])
+        .default('false')
+        .transform((v) => v === 'true'),
+    ),
 
     // Queue tuning, changeable without a code change (§25.3).
     JOB_CONCURRENCY: blankAsUnset(z.coerce.number().int().min(1).max(50).default(4)),
@@ -172,6 +255,20 @@ export const serverEnvSchema = z
       });
     }
 
+    if (vars.VERCEL_ENV === 'production') {
+      for (const key of ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'] as const) {
+        if (!vars[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'required in production: rate limits and spend budgets depend on Redis',
+          });
+        }
+      }
+      // The model rules for production are a build gate (productionModelIssues), not part
+      // of this schema: a misconfigured runtime must still serve /api/health and /remove.
+    }
+
     if (vars.RESEND_API_KEY && !vars.EMAIL_FROM) {
       ctx.addIssue({
         code: 'custom',
@@ -180,6 +277,32 @@ export const serverEnvSchema = z
       });
     }
   });
+
+/** The model settings a production deploy refuses, checked at build time (scripts/check-env.ts). */
+export const PRODUCTION_MOCK_MODELS = ['MODEL_PITCH', 'MODEL_CHAT', 'MODEL_RESEARCH'] as const;
+
+/**
+ * Why this environment must not be built for production, or [] when it may. Real prospects
+ * never get canned mock text, and their details only reach models through OpenRouter with
+ * zero data retention (lib/ai/models.ts). Local, test and preview may mock. Kept out of
+ * serverEnvSchema on purpose: there it would also run at runtime, and a misconfigured
+ * production would answer 500 on every route, /api/health and /remove included.
+ */
+export function productionModelIssues(vars: Record<string, string | undefined>): string[] {
+  if (vars.VERCEL_ENV?.trim() !== 'production') return [];
+  const issues: string[] = [];
+  for (const key of PRODUCTION_MOCK_MODELS) {
+    const value = vars[key]?.trim();
+    // MODEL_RESEARCH may be unset (it follows MODEL_CHAT); the others default to the mock.
+    if (value === 'mock' || (!value && key !== 'MODEL_RESEARCH')) {
+      issues.push(`${key}: must be a real model id in production, not "mock"`);
+    }
+  }
+  if (vars.MODEL_PROVIDER?.trim() !== 'openrouter') {
+    issues.push('MODEL_PROVIDER: must be "openrouter" in production (zero data retention routing)');
+  }
+  return issues;
+}
 
 /**
  * Client-visible configuration. Every value here is compiled into the browser bundle,

@@ -4,6 +4,7 @@ import { serviceClient } from '@/lib/db/service';
 import { printedCode } from '@/lib/cards/issue-batch';
 import { env } from '@/lib/env';
 import { qrUrl, tagUrl } from '@/lib/cards/urls';
+import { isUuid } from '@/lib/domain/ids';
 
 /**
  * GET /api/cards/batch/[id]/export — CSV of code + full URL (spec §15.2).
@@ -15,6 +16,7 @@ import { qrUrl, tagUrl } from '@/lib/cards/urls';
  */
 export const GET = withRep(async (rep, _request, context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
+  if (!isUuid(id)) return fail('not_found', 404);
   const db = serviceClient();
 
   // A failed read throws, so withRep answers 500 rather than a short list of tags.

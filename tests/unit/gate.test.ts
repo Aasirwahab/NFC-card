@@ -4,7 +4,12 @@ import { mockPitchModel } from '@/lib/ai/mock';
 import { templatePitch } from '@/lib/domain/pitch';
 import type { Brief } from '@/lib/enrich/brief';
 import { qualityGate, type GateCheck } from '@/lib/enrich/gate';
-import { pitchPrompt } from '@/lib/enrich/prompts';
+import {
+  PITCH_PROMPT_VERSION,
+  PLAN_PROMPT_VERSION,
+  pitchPrompt,
+  planPrompt,
+} from '@/lib/enrich/prompts';
 
 /**
  * The quality gate (§14.2). "It can be unit-tested; a prompt cannot." So every
@@ -48,12 +53,16 @@ const GOOD = [
   'thing it surfaced was not idle time at all but double-booked transport.',
   '',
   'The honest answer to whether the same applies to you takes about fifteen minutes to give',
-  'properly. If it is useful, book 15 minutes below and I will come with specifics.',
+  'properly. If it is useful, book 15 minutes below and I will come with specifics. Shall we?',
   '— Zaid',
 ].join('\n');
 
-function checks(body: string, b: Brief = brief()): GateCheck[] {
-  return qualityGate(body, b).failures.map((f) => f.check);
+function checks(
+  body: string,
+  b: Brief = brief(),
+  plan: { never_mention: string[] } | null = null,
+): GateCheck[] {
+  return qualityGate(body, b, plan).failures.map((f) => f.check);
 }
 
 describe('the baseline', () => {
@@ -62,6 +71,14 @@ describe('the baseline', () => {
     expect(result.failures).toEqual([]);
     expect(result.pass).toBe(true);
   });
+
+  it.each(['Hi ,', 'Hi undefined,', 'Dear null,'])(
+    'rejects a broken greeting on a nameless pitch (%s)',
+    (greeting) => {
+      const noIdentity = brief({ prospect: { firstName: null, company: null } });
+      expect(checks(`${greeting} ${GOOD}`, noIdentity)).toContain('placeholder_or_tell');
+    },
+  );
 
   it('rejects an empty pitch', () => {
     expect(checks('   ')).toEqual(['empty']);
@@ -104,19 +121,71 @@ describe('1. references the stated problem', () => {
 });
 
 describe('2. never echoes the private note', () => {
-  it.each([
-    ['How are the kids? ', 'kids'],
-    ['Hope Arsenal are treating you well. ', 'arsenal'],
-    ['I know you hate spreadsheets. ', 'spreadsheet'],
-  ])('fails: %s', (leak) => {
-    expect(checks(leak + GOOD)).toContain('echoes_note');
+  const noted = brief({
+    privateNote: 'Works mornings only, mention the Arsenal season tickets, hates spreadsheets',
+  });
+  const plan = { never_mention: ['Arsenal season tickets', 'two young kids'] };
+
+  it('passes a pitch that shares only common words with the note', () => {
+    // "work", "morning", "mention" are ordinary words, not an echo.
+    const common = GOOD.replace(
+      'It was good to meet you',
+      'It was good to meet you. Mornings are when most of this work happens, so I will keep it brief',
+    );
+    expect(checks(common, noted)).not.toContain('echoes_note');
+    expect(checks(common, noted, plan)).not.toContain('echoes_note');
   });
 
-  it('allows a word the note shares with the legitimate context', () => {
-    // The note mentions spreadsheets; if the services did too, using the word
-    // about the services would not be an echo.
+  it('fails a pitch that names a never_mention detail', () => {
+    expect(checks(`Hope the Arsenal season is going well. ${GOOD}`, noted, plan)).toContain(
+      'echoes_note',
+    );
+    expect(checks(`How are your two young kids? ${GOOD}`, noted, plan)).toContain('echoes_note');
+  });
+
+  it('reports fixed messages: no matched word ever reaches a retry prompt or a stored reason', () => {
+    const details = [
+      ...qualityGate(`Hope the Arsenal season is going well. ${GOOD}`, noted, plan).failures,
+      ...qualityGate(
+        `Mention the Arsenal season tickets. ${GOOD}`,
+        brief({ privateNote: 'mention the Arsenal season tickets, hates spreadsheets' }),
+      ).failures,
+    ]
+      .filter((f) => f.check === 'echoes_note')
+      .map((f) => f.detail);
+    expect(new Set(details)).toEqual(
+      new Set(['names a private detail from the note', 'copies the note']),
+    );
+    expect(details.join(' ')).not.toMatch(/arsenal|season|tickets/i);
+  });
+
+  it('fails a pitch that copies a 6-word run of the note', () => {
+    const copied = `Just to mention the Arsenal season tickets hates. ${GOOD}`;
+    const b = brief({ privateNote: 'mention the Arsenal season tickets, hates spreadsheets' });
+    expect(checks(copied, b)).toContain('echoes_note');
+    expect(checks(`Mention the Arsenal season tickets. ${GOOD}`, b)).toContain('echoes_note'); // 5 words
+  });
+
+  it('passes a 4-word overlap with no plan', () => {
+    expect(checks(`Mention the Arsenal season. ${GOOD}`, noted)).not.toContain('echoes_note');
+  });
+
+  it('matches a never_mention item as a whole even when one word is in the brief', () => {
+    const b = brief({
+      prospect: { firstName: 'Tom', company: 'Arsenal Plant' },
+      privateNote: null,
+    });
+    const keep = { never_mention: ['Arsenal season tickets'] };
+    const withCompany = GOOD.replace('BuildRite Plant', 'Arsenal Plant');
+    expect(checks(withCompany, b, keep)).not.toContain('echoes_note');
+    expect(checks(`How are the season tickets? ${withCompany}`, b, keep)).toContain('echoes_note');
+  });
+
+  it('allows a never_mention word the legitimate context also uses', () => {
     const b = brief({ business: { ...brief().business, knowledge: 'We replace spreadsheets.' } });
-    expect(checks(`We replace spreadsheets. ${GOOD}`, b)).not.toContain('echoes_note');
+    expect(
+      checks(`We replace spreadsheets. ${GOOD}`, b, { never_mention: ['hates spreadsheets'] }),
+    ).not.toContain('echoes_note');
   });
 });
 
@@ -251,7 +320,11 @@ describe('the fallbacks must pass the gate too', () => {
       services: b.business.services,
       eventName: b.eventName,
     });
-    expect(qualityGate(body, b).failures).toEqual([]);
+    // The template is a statement by design (it is the last resort, shown unretried): only the
+    // closing-question check is waived.
+    expect(qualityGate(body, b).failures.filter((f) => f.check !== 'no_closing_question')).toEqual(
+      [],
+    );
   });
 
   it('passes the offline mock model’s pitch, so local runs exercise the happy path', async () => {
@@ -271,14 +344,31 @@ describe("the rep's pitch voice", () => {
     expect(result.failures.map((f) => f.check)).toContain('avoided_phrase');
   });
 
-  it("treats the rep's own hook as supported content, and parses the avoid list", async () => {
+  it("does not treat the rep's own hook as evidence, and parses the avoid list", async () => {
     const { briefText, parseAvoid } = await import('@/lib/enrich/brief');
     const b = brief({
       voice: { tone: 'warm', hook: 'We install telematics in a day.', avoid: [] },
     });
-    expect(briefText(b)).toContain('telematics in a day');
+    expect(briefText(b)).not.toContain('telematics in a day');
     expect(parseAvoid('cheap, jargon\nsynergy; x')).toEqual(['cheap', 'jargon', 'synergy']);
     expect(parseAvoid(null)).toEqual([]);
+  });
+
+  it('rejects a credential mentioned only in the rep voice sample', () => {
+    const b = brief({
+      voice: { tone: 'warm', hook: 'We are an ISO 27001 certified team.', avoid: [] },
+    });
+    const body = GOOD.replace(
+      'Across seven depots,',
+      'As an ISO 27001 certified team, across seven depots,',
+    );
+    expect(checks(body, b)).toContain('unsupported_claim');
+    // The same credential in the business data is fine.
+    const supported = brief({
+      voice: b.voice,
+      business: { ...b.business, knowledge: 'about: We are an ISO 27001 certified team.' },
+    });
+    expect(checks(body, supported)).not.toContain('unsupported_claim');
   });
 
   it('puts tone, own line and never_say in the prompt, and keeps the private note out', async () => {
@@ -319,7 +409,7 @@ describe('no problem chosen: nothing is attributed to the prospect', () => {
     'take less of the week. It would be useful to hear how things work for you today before',
     'saying anything about whether any of it fits, and that is a conversation worth having.',
     '',
-    'If it is useful, have a short conversation with me and we can take it from there.',
+    'If it is useful, could we have a short conversation and take it from there?',
     '— Zaid',
   ].join('\n');
 
@@ -387,5 +477,201 @@ describe('no LinkedIn invitation without a LinkedIn button', () => {
     const saveOnly = brief({ cta: 'Save my details to talk about idle machine tracking' });
     const body = GOOD.replace('book 15 minutes below and', 'connect with me on LinkedIn and');
     expect(qualityGate(body, saveOnly).failures.map((f) => f.check)).toContain('promises_booking');
+  });
+});
+
+describe('5. never repeats the rep inputs word for word (T-062)', () => {
+  const PROBLEM =
+    'Our drivers lose two hours every day waiting for depot paperwork to be signed off by a supervisor';
+  const withProblem = (customProblem: string | null) => brief({ customProblem });
+  const withGuidance = (guidance: string | null) => brief({ guidance });
+  const withHook = (hook: string | null) => brief({ voice: { tone: 'warm', hook, avoid: [] } });
+  const echoes = (body: string, b: Brief) => checks(body, b).includes('echoes_input');
+
+  it('fails on an eight-word run of what they said', () => {
+    const body = `${GOOD}\nI know your drivers lose two hours every day waiting for paperwork.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(true);
+  });
+
+  it('ignores case, punctuation and curly apostrophes when comparing', () => {
+    const body = `${GOOD}\n"Our Drivers lose two hours -- every day, waiting for depot paperwork!"`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(true);
+    expect(echoes(`${GOOD}\nIt’s a driver’s day.`, withGuidance("It's a driver's day."))).toBe(
+      true,
+    );
+  });
+
+  it('passes a paraphrase of what they said', () => {
+    const body = `${GOOD}\nDrivers sit at the depot for hours while a supervisor signs paperwork off.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(false);
+  });
+
+  it('passes a seven-word overlap, one short of the threshold', () => {
+    const body = `${GOOD}\nYes, lose two hours every day waiting for a lift.`;
+    expect(echoes(body, withProblem(PROBLEM))).toBe(false);
+  });
+
+  it('allows a short problem topic, which the pitch is meant to name', () => {
+    expect(
+      echoes(
+        `${GOOD}\nBack to manual timesheet entry again.`,
+        withProblem('manual timesheet entry'),
+      ),
+    ).toBe(false);
+    expect(echoes(GOOD, withProblem('idle machine tracking'))).toBe(false);
+    expect(echoes(`${GOOD}\nDowntime costs add up.`, withProblem('downtime costs'))).toBe(false);
+    expect(echoes(`${GOOD}\nDowntime is the cost.`, withProblem('downtime'))).toBe(false);
+  });
+
+  it('allows a company name, even one typed into the problem or profile line', () => {
+    const company = 'BuildRite Plant Hire';
+    const body = `${GOOD}\nAt BuildRite Plant Hire the fleet is big.`;
+    expect(echoes(body, withProblem(company))).toBe(false);
+    expect(
+      echoes(
+        body,
+        brief({
+          prospect: { firstName: 'Tom', company },
+          voice: { tone: 'warm', hook: company, avoid: [] },
+        }),
+      ),
+    ).toBe(false);
+    // Eight or more words from a long problem still count, name or not.
+    expect(
+      echoes(
+        `${GOOD}\nAt BuildRite Plant Hire our drivers lose two hours every day waiting for paperwork.`,
+        withProblem(PROBLEM),
+      ),
+    ).toBe(true);
+  });
+
+  it('allows a short hook to come back, but not an eight-word run of a long one', () => {
+    expect(echoes(`${GOOD}\nWe cut idle time.`, withHook('We cut idle time.'))).toBe(false);
+  });
+
+  it('fails when a tone instruction appears in the note', () => {
+    expect(echoes(`${GOOD}\nI will keep it formal.`, withGuidance('keep it formal'))).toBe(true);
+    expect(echoes(`${GOOD}\nSo, be warm about it.`, withGuidance('be warm'))).toBe(true);
+  });
+
+  it('passes when a tone instruction is followed rather than quoted', () => {
+    const formal = GOOD.replace('It was good to meet you', 'It was a pleasure to meet you');
+    expect(echoes(formal, withGuidance('keep it formal'))).toBe(false);
+    expect(echoes(GOOD, withGuidance('formal'))).toBe(false);
+  });
+
+  it('fails on an eight-word run of a long style request', () => {
+    const g = 'write short sentences and avoid jargon wherever you can, please';
+    expect(
+      echoes(
+        `${GOOD}\nI write short sentences and avoid jargon wherever you can.`,
+        withGuidance(g),
+      ),
+    ).toBe(true);
+  });
+
+  it('fails when the rep profile line is copied in a long run', () => {
+    const hook = 'We help plant hire firms see every machine, every hour, without chasing anyone';
+    const body = `${GOOD}\nWe help plant hire firms see every machine, every hour, every day.`;
+    expect(echoes(body, withHook(hook))).toBe(true);
+  });
+
+  it('passes when the profile line is only paraphrased', () => {
+    const hook = 'We help plant hire firms see every machine, every hour, without chasing anyone';
+    expect(echoes(`${GOOD}\nWe give hire firms a live view of their fleet.`, withHook(hook))).toBe(
+      false,
+    );
+  });
+
+  it('is silent when the brief has none of the inputs', () => {
+    expect(echoes(GOOD, brief())).toBe(false);
+  });
+});
+
+describe('prompt: rep inputs are references, not copy (T-062)', () => {
+  const { instructions } = pitchPrompt(
+    brief({ voice: { tone: 'warm', hook: 'We cut idle time.', avoid: [] } }),
+    [],
+  );
+
+  it('treats the profile line as a voice reference only', () => {
+    expect(instructions).toContain('voice reference');
+    expect(instructions).not.toContain('close to as written');
+  });
+
+  it('forbids quoting what they said or the style request', () => {
+    expect(instructions).toMatch(/in_their_words[^]*never quote it/);
+    expect(instructions).toMatch(/Never quote it, repeat its/);
+  });
+
+  it('tells the writer how to follow up without prospect identity', () => {
+    const { instructions } = pitchPrompt(brief({ prospect: { firstName: null, company: null } }));
+    expect(instructions).toContain('If their name or company is missing, leave it out');
+  });
+
+  it('is recorded under a new prompt version', async () => {
+    const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
+  });
+
+  it('requires a closing question and asks for the role or company once', () => {
+    const { instructions } = pitchPrompt(brief(), [], {} as never);
+    expect(instructions).toMatch(/ONE short question/);
+    expect(instructions).toMatch(/use it ONCE/);
+  });
+});
+
+describe('closing question', () => {
+  const statement = GOOD.replace('Shall we?', 'Talk soon.');
+
+  it('rejects a plan-first pitch that ends on a statement, with a fixed message', () => {
+    const result = qualityGate(statement, brief(), { never_mention: [] });
+    expect(result.failures.map((f) => f.check)).toContain('no_closing_question');
+    expect(JSON.stringify(result.failures)).not.toContain('Talk soon');
+  });
+
+  it('does not hold no-plan pitches or rep edits to the closing question', () => {
+    expect(qualityGate(statement, brief()).failures.map((f) => f.check)).not.toContain(
+      'no_closing_question',
+    );
+  });
+
+  it('accepts a question before the sign-off line, and a question with no sign-off', () => {
+    expect(checks(GOOD)).not.toContain('no_closing_question');
+    expect(checks(GOOD.replace('\n— Zaid', ''))).not.toContain('no_closing_question');
+  });
+});
+
+describe('T-101: the private note never reaches a model, and retry text never quotes a draft', () => {
+  const NOTE = 'Zorblaxian quintessa 4471 at Vexmoor, Q3 budget';
+  const noted = brief({ privateNote: NOTE });
+
+  it('neither the plan nor the pitch prompt carries the note', () => {
+    const plan = planPrompt(noted);
+    const pitch = pitchPrompt(noted, [], null);
+    const all = JSON.stringify([plan, pitch, pitchPrompt(noted, [], {} as never)]);
+    for (const token of ['Zorblax', 'quintessa', '4471', 'Vexmoor'])
+      expect(all).not.toContain(token);
+    expect(all).not.toMatch(/private/i);
+  });
+
+  it('bumps the plan and pitch prompt versions so v9/v10 checkpoints are not reused', () => {
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
+    expect(PLAN_PROMPT_VERSION).toBe('plan-v3');
+  });
+
+  it('failure details name the check, never the rejected draft text', () => {
+    const draft =
+      'Hi Bob, for £4471 a month we cut costs by 73%. We are award-winning. Ask Priya. ' + GOOD;
+    const { failures } = qualityGate(draft, noted);
+    expect(failures.map((f) => f.check)).toEqual(
+      expect.arrayContaining(['unsupported_price', 'unsupported_claim', 'wrong_name']),
+    );
+    const text = failures.map((f) => f.detail).join(' ');
+    for (const token of ['Bob', '4471', '73', 'award', 'Priya']) expect(text).not.toContain(token);
+    // The retry prompt carries only those fixed details.
+    const retry = pitchPrompt(noted, failures).instructions.split('REJECTED')[1]!;
+    for (const token of ['Bob', '4471', '73%', 'award', 'Priya'])
+      expect(retry).not.toContain(token);
   });
 });

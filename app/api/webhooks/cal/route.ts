@@ -3,11 +3,12 @@ import { readCalWebhook } from '@/lib/booking/cal';
 import { verifyCalSignature } from '@/lib/booking/signature';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
+import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 
 /**
  * POST /api/webhooks/cal — Cal.com booking webhook (spec §19.1).
  *
- *   - The signature is verified before anything else, against the RAW body.
+ *   - Rate limited per IP first, then the signature is verified, against the RAW body.
  *   - Idempotent on (provider, provider_event_id): a replayed delivery updates
  *     rather than duplicates (record_booking).
  *   - Cancellations and reschedules update status rather than deleting the row.
@@ -19,10 +20,28 @@ import { env } from '@/lib/env';
  */
 export const dynamic = 'force-dynamic';
 
+/** A booking payload is a few KB. Anything near this is not Cal.com. */
+const MAX_BODY_BYTES = 256 * 1024;
+
 export async function POST(request: Request) {
   if (!env.CAL_WEBHOOK_SECRET) return fail('webhook_not_configured', 503);
 
+  // Before reading the body or computing an HMAC: anyone can post here.
+  const limit = await checkRateLimit('calWebhook', clientIp(request.headers));
+  if (!limit.allowed) {
+    return json(
+      { error: 'rate_limited' },
+      { status: 429, headers: { 'retry-after': String(Math.max(1, limit.retryAfter)) } },
+    );
+  }
+
+  // Refuse before buffering when the sender says it is big; check again after, because the
+  // header is only a claim.
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) {
+    return fail('payload_too_large', 413);
+  }
   const rawBody = await request.text();
+  if (rawBody.length > MAX_BODY_BYTES) return fail('payload_too_large', 413);
   if (
     !verifyCalSignature(rawBody, request.headers.get('x-cal-signature-256'), env.CAL_WEBHOOK_SECRET)
   ) {

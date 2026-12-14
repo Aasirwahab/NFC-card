@@ -35,7 +35,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
   const booking = parseBookingUrl(rep.bookingUrl);
   const website = publicWebsiteHref(business?.website);
   const links = contactLinks({
-    phone: rep.phone,
+    phone: rep.callPhone,
     contactEmail: rep.contactEmail,
     linkedinUrl: rep.linkedinUrl,
     website: business?.website,
@@ -95,16 +95,29 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
           <StickyAction>
             {booking ? (
               // A plain link, not the embed: there is no session to attach a
-              // booking to, and the rep's Cal.com page stands on its own.
-              <a
-                href={`${booking.calOrigin}/${booking.calLink}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={styles.primaryAction}
-              >
-                <CalendarDays className="h-4 w-4" aria-hidden="true" />
-                {bookLabel(booking.calLink, first)}
-              </a>
+              // booking to, and the rep's booking page stands on its own.
+              <>
+                <a
+                  href={
+                    booking.kind === 'cal'
+                      ? `${booking.calOrigin}/${booking.calLink}`
+                      : booking.href
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.primaryAction}
+                >
+                  <CalendarDays className="h-4 w-4" aria-hidden="true" />
+                  {booking.kind === 'cal'
+                    ? bookLabel(booking.calLink, first)
+                    : `Book a call with ${first}`}
+                </a>
+                {booking.kind === 'external' ? (
+                  <p className="text-ink-3 mt-1 text-center text-[12px] wrap-anywhere">
+                    Opens {booking.host}
+                  </p>
+                ) : null}
+              </>
             ) : (
               <SaveContact code={code} repName={first} primary />
             )}
@@ -163,7 +176,7 @@ export function OwnerCard({ resolved }: { resolved: OwnerResolved }) {
         ) : null}
       </main>
 
-      <Footer removeCode={resolved.screenQr ? code : undefined} />
+      <Footer removeCode={resolved.screenQr || resolved.sessionId ? code : undefined} />
     </div>
   );
 }

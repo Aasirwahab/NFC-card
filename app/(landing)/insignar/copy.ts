@@ -100,43 +100,21 @@ export const card = {
 
 export const page = {
   title: 'This is what lands on their phone.',
-  lead: 'A page about the problem they raised, with your proposed next step.',
+  lead: 'A personal note about your conversation, with a way to book a call or ask you to get in touch.',
   figs: 'Example page for Daniel at Northwind',
-  header: 'For Daniel, Northwind',
   example: 'Example',
-  initial: 'D',
   time: '07:58',
   url: 'Private page for Daniel',
-  hint: 'Scroll the phone to read the whole page.',
-  one: {
-    h: 'Your problem',
-    q: '“Tickets double after every release.”',
-    by: 'You, at the event',
-  },
-  two: {
-    h: 'What it costs your team',
-    range: '£38k to £92k a year',
-    sources: ['Built from your figures and public data. You confirm it.'],
-    confirmed: 'Rep confirmed by Maya Okafor',
-  },
-  three: { h: 'What we checked', q: 'Northwind ships every two weeks, so the pattern repeats.' },
-  four: {
-    h: 'A team like yours',
-    p: 'A support team of 40 with the same pattern. One case, not a logo wall.',
-  },
-  five: {
-    h: 'How we fix it',
-    steps: [
-      'Find the cause in your release notes.',
-      'Fix it with your team.',
-      'Check the next release together.',
-    ],
-    book: 'Book 20 minutes',
-    forward: 'Forward to your team',
-    remove: 'Remove my details',
-    ai: '',
-  },
-  concept: 'CONCEPT',
+  rep: { initials: 'MO', name: 'Maya Okafor', first: 'Maya', company: 'Fieldwork' },
+  event: 'Great meeting you at Support Summit',
+  greeting: 'Hi Daniel',
+  topic: 'About the spike in support tickets after releases',
+  company: 'Northwind',
+  note: [
+    'You mentioned tickets double after every release. I’d start by looking at the questions your customers asked after the last one.',
+    'If you’re up for it, we can pick one recurring issue and talk through what to try before the next release.',
+  ],
+  book: 'Book a call',
   trust: [
     { h: 'They can request removal.', p: 'The page lets them request removal of their details.' },
     {

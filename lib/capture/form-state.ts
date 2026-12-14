@@ -1,6 +1,6 @@
 import type { Niche } from '@/lib/db/rep';
 import { NetworkError, SAVE_OFFLINE_MESSAGE, SAVE_SLOW_MESSAGE } from '@/lib/http/client';
-import { chipProblemsAllAreas, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/capture/chips';
+import { chipProblemsForAll, keepVisible, MAX_TICKED_PROBLEMS } from '@/lib/capture/chips';
 
 /**
  * Small decisions the capture form makes, kept out of the component so they can be tested.
@@ -44,7 +44,7 @@ export function resyncForEvent(
   const next = kept.length > 0 ? kept : niches[0] ? [niches[0].name] : [];
   return {
     selected: next,
-    problems: keepVisible(problems, chipProblemsAllAreas(niches, next, fallback)).slice(
+    problems: keepVisible(problems, chipProblemsForAll(niches, next, fallback)).slice(
       0,
       MAX_TICKED_PROBLEMS,
     ),
@@ -66,4 +66,44 @@ export function mergeNoteProblems(
     MAX_TICKED_PROBLEMS,
   );
   return { problems, added: problems.filter((p) => !current.includes(p)).length };
+}
+
+export type SaveStatus = {
+  /** What the rep reads beside the Save button; null when there is nothing to say. */
+  label: string | null;
+  /** "Next card" is offered only once the server has confirmed the save. */
+  canMoveOn: boolean;
+};
+
+/**
+ * The state of a save, in words. A lost connection (`offline`) keeps the rep on this screen:
+ * the automatic retry lives here, so moving on would strand the lead. PURE.
+ */
+export function saveStatus(input: {
+  saving: boolean;
+  saved: boolean;
+  offline: boolean;
+}): SaveStatus {
+  if (input.saving) return { label: 'Saving…', canMoveOn: false };
+  if (input.saved) return { label: 'Saved', canMoveOn: true };
+  if (input.offline)
+    return {
+      label: 'Not saved yet. Stay on this screen: we will retry when you are back online.',
+      canMoveOn: false,
+    };
+  return { label: null, canMoveOn: false };
+}
+
+/**
+ * After a save fails for lack of signal, write the sent snapshot as the draft only when
+ * nothing newer exists: this form has not changed since it was sent, and no other tab has
+ * written the shared draft key since the save started.
+ */
+export function mayWriteFailedDraft(
+  formNow: string,
+  sent: string,
+  storedNow: string | null,
+  storedAtStart: string | null,
+): boolean {
+  return formNow === sent && storedNow === storedAtStart;
 }

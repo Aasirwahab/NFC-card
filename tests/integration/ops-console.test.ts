@@ -203,3 +203,42 @@ describe('tag serial numbers', () => {
     }
   });
 });
+
+describe('record_staff_alert', () => {
+  it('increments one row per (event, reason), keeps others separate, reopens after resolve', async () => {
+    const ev = `ev_${crypto.randomUUID().slice(0, 8)}`;
+    const rec = (key: string) =>
+      db.query(`select public.record_staff_alert($1, $2, '{"n":1}'::jsonb)`, [ev, key]);
+    await rec('a');
+    await rec('a');
+    await rec('b');
+    const rows = await db.query<{ reason_key: string; count: number }>(
+      `select reason_key, count from public.staff_alerts where event = $1 order by reason_key`,
+      [ev],
+    );
+    expect(rows.rows).toEqual([
+      { reason_key: 'a', count: 2 },
+      { reason_key: 'b', count: 1 },
+    ]);
+
+    await db.query(
+      `update public.staff_alerts set resolved_at = now(), resolved_by = 's@x.com'
+        where event = $1 and reason_key = 'a'`,
+      [ev],
+    );
+    await rec('a');
+    const again = await db.query<{ count: number; resolved_at: string | null }>(
+      `select count, resolved_at from public.staff_alerts where event = $1 and reason_key = 'a'`,
+      [ev],
+    );
+    expect(again.rows[0]).toEqual({ count: 1, resolved_at: null });
+  });
+
+  it('is closed to the API roles', async () => {
+    const r = await db.query<{ t: boolean; f: boolean }>(
+      `select has_table_privilege('authenticated', 'public.staff_alerts', 'select') as t,
+              has_function_privilege('authenticated', 'public.record_staff_alert(text,text,jsonb)', 'execute') as f`,
+    );
+    expect(r.rows[0]).toEqual({ t: false, f: false });
+  });
+});

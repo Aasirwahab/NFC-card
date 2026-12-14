@@ -11,6 +11,8 @@ export type ContactAlertInput = {
   prospectName: string | null;
   email: string | null;
   phone: string | null;
+  /** A LinkedIn request carries the prospect's profile link instead of a number or address. */
+  linkedin?: string | null;
   answers: ContactFormAnswer[];
   sessionUrl: string;
   request?: { kind: RequestKind; channel: RequestChannel };
@@ -37,6 +39,7 @@ export function contactAlertEmail(input: ContactAlertInput): Email {
     ...(input.request ? [`Requested channel: ${channelLabels[input.request.channel]}`] : []),
     input.email,
     input.phone,
+    input.linkedin,
     ...input.answers.map(answerLine),
   ].filter((line): line is string => Boolean(line));
   return {

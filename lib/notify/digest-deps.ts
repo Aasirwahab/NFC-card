@@ -2,6 +2,7 @@ import 'server-only';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { sendEmail } from '@/lib/email/mailer';
+import { hasConversation } from '@/lib/domain/pitch';
 import { env } from '@/lib/env';
 import type { EventDigestData, EventDigestDeps } from './digest';
 
@@ -27,29 +28,29 @@ export function productionEventDigestDeps(): EventDigestDeps {
         await db
           .from('sessions')
           .select(
-            'id, event_sequence_number, colour_tag, prospect_name, details_completed_at, first_viewed_at, linkedin_url, prospect_email',
+            'id, event_sequence_number, colour_tag, prospect_name, problems, custom_problems, first_viewed_at, linkedin_url, prospect_email',
           )
           .eq('event_id', eventId)
           .eq('user_id', userId)
           .eq('status', 'active')
+          .is('erasure_requested_at', null)
+          .not('card_id', 'is', null)
           .order('event_sequence_number', { ascending: true }),
       );
 
       const ids = rows.map((s) => s.id);
       const [bookedRes, profileRes, userRes] = await Promise.all([
+        // Counted in SQL as distinct booked leads, so duplicate rows cannot inflate it or hit
+        // the API row limit.
         ids.length
-          ? db
-              .from('bookings')
-              .select('id', { count: 'exact', head: true })
-              .in('session_id', ids)
-              .eq('status', 'confirmed')
-          : Promise.resolve({ count: 0, error: null }),
+          ? db.rpc('count_booked_sessions', { p_session_ids: ids })
+          : Promise.resolve({ data: 0, error: null }),
         db.from('profiles').select('full_name').eq('id', userId).maybeSingle(),
         // The rep's own sign-in address: the digest is private to them.
         db.auth.admin.getUserById(userId),
       ]);
       if (bookedRes.error) throw new DbReadError('digest bookings read', bookedRes.error.message);
-      const booked = bookedRes.count;
+      const booked = bookedRes.data ?? 0;
       const profile = readOne('digest profile read', profileRes);
       const user = readOne('digest user read', userRes);
 
@@ -63,15 +64,14 @@ export function productionEventDigestDeps(): EventDigestDeps {
         opened: rows.filter((s) => s.first_viewed_at).length,
         booked: booked ?? 0,
         needsDetails: rows
-          .filter((s) => !s.details_completed_at)
+          .filter((s) => !hasConversation(s))
           .map((s) => ({
             sequence: s.event_sequence_number,
             colour: s.colour_tag,
             firstName: s.prospect_name?.trim().split(/\s+/)[0] ?? null,
           })),
-        noChannel: rows.filter(
-          (s) => s.details_completed_at && !s.linkedin_url && !s.prospect_email,
-        ).length,
+        noChannel: rows.filter((s) => hasConversation(s) && !s.linkedin_url && !s.prospect_email)
+          .length,
       };
     },
     send: sendEmail,

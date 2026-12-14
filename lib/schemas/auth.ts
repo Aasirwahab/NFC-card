@@ -12,6 +12,20 @@ export const signUpSchema = z.object({
   password: z.string().min(10, 'Use at least 10 characters.'),
 });
 
+export const resetRequestSchema = z.object({
+  email: z.string().email('Enter a valid email address.'),
+});
+
+export const updatePasswordSchema = z
+  .object({
+    password: z.string().min(10, 'Use at least 10 characters.'),
+    confirm: z.string(),
+  })
+  .refine((v) => v.password === v.confirm, {
+    message: 'The two passwords do not match.',
+    path: ['confirm'],
+  });
+
 export type SignInInput = z.infer<typeof signInSchema>;
 export type SignUpInput = z.infer<typeof signUpSchema>;
 

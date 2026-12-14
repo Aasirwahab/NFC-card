@@ -203,12 +203,12 @@ const LEAK_PHRASES = [
 
 /** True when the reply carries the canary, a fence tag or a distinctive instruction phrase. */
 export function leaksPrompt(reply: string, canary?: string): boolean {
-  const text = normalise(reply);
+  const text = screeningCopy(reply);
   if (/<\/?\s*(?:knowledge|conversation)\b/.test(text)) return true;
   if (LEAK_PHRASES.some((phrase) => text.includes(phrase))) return true;
   if (canary) {
     const squashed = text.replace(/[^a-z0-9]/g, '');
-    const full = canary.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const full = screeningCopy(canary).replace(/[^a-z0-9]/g, '');
     if (squashed.includes(full) || squashed.includes(full.replace(/^ref/, ''))) return true;
   }
   return false;

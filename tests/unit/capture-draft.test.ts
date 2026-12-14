@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasConversation } from '@/lib/domain/pitch';
 
 describe('capture drafts', () => {
   const draft = {
@@ -11,6 +12,7 @@ describe('capture drafts', () => {
     niche: 'Property developers',
     problems: ['Deals stall waiting on funding'],
     customProblems: '',
+    memorable: '',
   };
 
   const empty = { ...draft, name: '', company: '', niche: '', problems: [] };
@@ -30,21 +32,34 @@ describe('capture drafts', () => {
     expect(stored.savedAt).toBeLessThanOrEqual(Date.now());
   });
 
-  it('excludes private notes and any other fields from local storage', () => {
-    const withPrivateNote = { ...draft, memorable: 'Private', memorable_info: 'Private' };
-    const text = serializeCaptureDraft(withPrivateNote, empty);
+  it('restores a draft that can make a pitch from the conversation alone', () => {
+    const conversation = { ...empty, customProblems: 'They raised delivery delays' };
+    const stored = JSON.parse(serializeCaptureDraft(conversation, empty));
+    const restored = restorableDraft(stored, empty, Date.now());
+    expect(restored).toEqual(conversation);
+    expect(
+      hasConversation({ problems: restored!.problems, custom_problems: restored!.customProblems }),
+    ).toBe(true);
+  });
 
-    expect(text).not.toContain('memorable');
-    expect(text).not.toContain('Private');
+  it('keeps the private note on the phone, and nothing outside the known fields', () => {
+    const text = serializeCaptureDraft(
+      { ...draft, memorable: 'Met at the bar', memorable_info: 'x' } as typeof draft,
+      empty,
+    );
+    expect(JSON.parse(text).fields.memorable).toBe('Met at the bar');
+    expect(text).not.toContain('memorable_info');
+  });
+
+  it('brings a private note back after a reload', () => {
+    const stored = JSON.parse(
+      serializeCaptureDraft({ ...empty, memorable: 'Dog called Max' }, empty),
+    );
+    expect(restorableDraft(stored, empty, Date.now())?.memorable).toBe('Dog called Max');
   });
 });
 
-import {
-  chipProblemsAllAreas,
-  chipProblemsForAll,
-  joinNiches,
-  parseNicheList,
-} from '@/lib/capture/chips';
+import { chipProblemsForAll, joinNiches, parseNicheList } from '@/lib/capture/chips';
 
 describe('several areas at once', () => {
   const niches = [
@@ -107,26 +122,20 @@ describe('niche storage limit', () => {
   });
 });
 
-describe('chipProblemsAllAreas', () => {
+it('offers plant hire problems without maritime suggestions', () => {
   const niches = [
-    { name: 'Clinics', problems: ['No-shows', 'Old website'] },
-    { name: 'Trades', problems: ['Slow quotes', 'Old website'] },
+    {
+      name: 'Maritime',
+      problems: [
+        'IMO reporting deadlines',
+        'Port state control prep',
+        'Crew certification tracking',
+      ],
+    },
+    { name: 'Plant hire', problems: ['Machine availability'] },
   ];
-  it('lists every area, the ticked ones first, without repeats', () => {
-    expect(chipProblemsAllAreas(niches, ['Trades'], [])).toEqual([
-      'Slow quotes',
-      'Old website',
-      'No-shows',
-    ]);
-    expect(chipProblemsAllAreas(niches, [], [])).toEqual([
-      'No-shows',
-      'Old website',
-      'Slow quotes',
-    ]);
-  });
-  it('falls back to the playbook when the event has no problems', () => {
-    expect(chipProblemsAllAreas([{ name: 'A', problems: [] }], [], ['Common'])).toEqual(['Common']);
-  });
+  expect(chipProblemsForAll(niches, ['Plant hire'], [])).toEqual(['Machine availability']);
+  expect(chipProblemsForAll(niches, ['Maritime', 'Plant hire'], [])).toHaveLength(4);
 });
 
 import {
@@ -150,6 +159,7 @@ describe('drafts follow unsaved changes', () => {
     niche: 'Property',
     problems: ['A'],
     customProblems: 'old note',
+    memorable: '',
   };
   const now = Date.parse('2026-12-04T12:00:00Z');
   const edit = (over: Partial<CaptureDraft>, at = now - 1000) => ({

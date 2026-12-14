@@ -1,13 +1,19 @@
+import { emailHref, whatsappHref } from './contact-links';
 import { publicWebsiteHref } from '@/lib/domain/public-profile';
 
-/**
- * What the prospect page leads with. PURE and dependency-light: the prospect page's
- * browser bundle imports it, and the page has a two-second budget.
- *
- * One dominant action. A calendar, when the rep has one, beats everything; with none,
- * saving the rep's contact is the action. LinkedIn, sharing details and email are
- * secondary and never compete with it.
- */
+/** Direct contact takes priority when the rep has no booking link. */
+export function directReplyAction(
+  rep: { phone?: string | null; contactEmail?: string | null },
+  first: string,
+) {
+  const phone = whatsappHref(rep.phone);
+  if (phone) return { href: phone, label: 'Reply on WhatsApp' };
+  const email = emailHref(rep.contactEmail);
+  return email ? { href: email, label: `Email ${first}` } : null;
+}
+
+export const BOOK_MEETING_LABEL = 'Book a meeting';
+
 export type PrimaryCta = 'book' | 'reply' | 'save';
 
 /**
@@ -24,12 +30,9 @@ export function choosePrimaryCta({
   return hasBooking ? 'book' : canReply ? 'reply' : 'save';
 }
 
+/** The one follow-up action: opens the request sheet, where the prospect picks how. */
 export function replyLabel(first: string): string {
-  return `Reply to ${first}`;
-}
-
-export function replyInsteadLabel(first: string): string {
-  return `Or just reply to ${first}`;
+  return `Ask ${first} to message you`;
 }
 
 /**
@@ -69,8 +72,8 @@ export function trustItems({
   website: string | null | undefined;
 }): TrustItem[] {
   const items: TrustItem[] = [
-    { kind: 'private', text: `Your details stay private to ${first}` },
-    { kind: 'privacy', text: 'Privacy', href: '/privacy' },
+    { kind: 'private', text: `Shared with ${first} only. Stored securely.` },
+    { kind: 'privacy', text: 'See Privacy', href: '/privacy' },
   ];
   const href = publicWebsiteHref(website);
   if (href) {

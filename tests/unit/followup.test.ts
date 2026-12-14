@@ -33,6 +33,23 @@ describe('the no-tap follow-up draft (§19.3)', () => {
     expect(composeFollowupDraft({ ...base, channel: 'linkedin' }).length).toBeLessThanOrEqual(300);
   });
 
+  it('does not capitalise after the comma in the one-line version', () => {
+    const line = composeFollowupDraft({ ...base, channel: 'linkedin' });
+    expect(line).toMatch(/^Hi Tom, good to meet you at Property Nexus\./);
+    // The email draft puts the greeting on its own line, so it keeps the capital.
+    expect(composeFollowupDraft({ ...base, channel: 'email' })).toContain('\nGood to meet you');
+  });
+
+  it('frames free-form topics without treating them as a grammatical clause', () => {
+    const draft = composeFollowupDraft({
+      ...base,
+      channel: 'email',
+      problem: 'asked about pricing for a small team',
+    });
+    expect(draft).toContain('conversation: asked about pricing for a small team.');
+    expect(draft).not.toContain("I've put down a few thoughts");
+  });
+
   it('still reads well with nothing but a name', () => {
     const draft = composeFollowupDraft({
       ...base,
@@ -102,30 +119,39 @@ describe('leads CSV', () => {
   });
 
   it('writes one row per lead and never a private note column', () => {
-    const csv = leadsCsv([
-      {
-        event_sequence_number: 3,
-        colour_tag: 'Blue',
-        prospect_name: 'Tom',
-        prospect_company: 'BuildRite',
-        prospect_email: null,
-        prospect_phone: null,
-        linkedin_url: null,
-        prospect_website: 'buildrite.co.uk',
-        problems: ['Idle machine tracking'],
-        custom_problems: null,
-        registered_at: '2026-10-05T18:00:00Z',
-        first_viewed_at: null,
-        booked: true,
-        prospect_submitted_email: 'tom@example.com',
-        prospect_submitted_phone: '=+447700900123',
-      },
-    ]);
-    const [header, row] = csv.split('\r\n');
+    const lead = {
+      card_id: 'card-id',
+      event_sequence_number: 3,
+      colour_tag: 'Blue',
+      prospect_name: 'Tom',
+      prospect_company: 'BuildRite',
+      prospect_email: null,
+      prospect_phone: null,
+      linkedin_url: null,
+      prospect_website: 'buildrite.co.uk',
+      problems: ['Idle machine tracking'],
+      custom_problems: null,
+      registered_at: '2026-10-05T18:00:00Z',
+      first_viewed_at: null,
+      booked: true,
+      prospect_submitted_email: 'tom@example.com',
+      prospect_submitted_phone: '=+447700900123',
+      event_name: null,
+      niche: null,
+      prospect_form_answers: null,
+      preferred_channel: null,
+      followup_sent_at: null,
+      followup_outcome: null,
+      request: null,
+    };
+    const [header, row, memory] = leadsCsv([lead, { ...lead, card_id: null }]).split('\r\n');
     expect(header).not.toMatch(/memorable|note/);
     expect(row).toBe(
-      "3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes,tom@example.com,'=+447700900123",
+      "3,Blue,Tom,BuildRite,,,,buildrite.co.uk,Idle machine tracking,2026-10-05T18:00:00Z,,yes,tom@example.com,'=+447700900123,,,,,,,,,",
     );
-    expect(header).toMatch(/prospect_submitted_email,prospect_submitted_phone$/);
+    expect(header).toMatch(
+      /prospect_submitted_email,prospect_submitted_phone,event,category,prospect_answers,preferred_channel,followup_sent_at,followup_outcome,request,request_best_time,request_contact$/,
+    );
+    expect(memory).toBe(row?.replace(/^3,Blue,/, ',,'));
   });
 });

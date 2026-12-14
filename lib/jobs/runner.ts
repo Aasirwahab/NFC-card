@@ -139,6 +139,7 @@ export async function runNext(deps: RunnerDeps): Promise<RunOutcome> {
     const status = await deps.store.fail(job.id, deps.worker, message, retryIn);
 
     if (status === null) return { kind: 'lost_lock', ...base };
+    if (status === 'cancelled') return { kind: 'cancelled', ...base };
 
     if (status === 'dead') {
       deps.alert('job_dead', {

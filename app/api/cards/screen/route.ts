@@ -6,17 +6,28 @@ import { generateCode } from '@/lib/domain/codes';
 import { serviceClient } from '@/lib/db/service';
 import { env } from '@/lib/env';
 import { tagUrl } from '@/lib/cards/urls';
+import { checkRateLimit } from '@/lib/security/rate-limit';
 import { screenQrExpiresAt, type ScreenQr } from '@/lib/cards/screen';
+import { parseBookingUrl } from '@/lib/booking/link';
+import { parseFollowupPrefs } from '@/lib/domain/followup-prefs';
+import { emailHref, phoneHref } from '@/lib/landing/contact-links';
 
 const requestSchema = z.strictObject({});
 
 export const POST = withRep(async (rep, request) => {
+  const limit = await checkRateLimit('screenIssue', rep.userId);
+  if (!limit.allowed) {
+    return json(
+      { error: 'rate_limited' },
+      { status: 429, headers: { 'retry-after': String(Math.max(1, limit.retryAfter)) } },
+    );
+  }
   if (!requestSchema.safeParse(await readJson(request)).success)
     return fail('invalid_request', 400);
   const db = serviceClient();
   const { data: profile, error: profileError } = await db
     .from('profiles')
-    .select('full_name')
+    .select('full_name, title, photo_url, phone, contact_email, booking_url, followup_prefs')
     .eq('id', rep.userId)
     .maybeSingle();
   if (profileError) return fail('temporarily_unavailable', 503);
@@ -46,6 +57,17 @@ export const POST = withRep(async (rep, request) => {
         url,
         svg,
         expiresAt: new Date(screenQrExpiresAt(card.screen_issued_at)).toISOString(),
+        gaps: {
+          photo: !profile.photo_url,
+          title: !profile.title?.trim(),
+          // What a visitor can actually use, with the same rules as the public page.
+          contact:
+            !(parseFollowupPrefs(profile.followup_prefs).phone_off
+              ? null
+              : phoneHref(profile.phone)) &&
+            !emailHref(profile.contact_email) &&
+            !parseBookingUrl(profile.booking_url),
+        },
       },
       { headers: { 'cache-control': 'no-store' } },
     );

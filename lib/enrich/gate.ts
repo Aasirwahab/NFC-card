@@ -1,5 +1,6 @@
 import { greeting } from '@/lib/domain/pitch';
 import { briefText, type Brief } from './brief';
+import type { Plan, PlanV13 } from './plan';
 
 /**
  * Step 6: the quality gate (spec §14.2). PURE and DETERMINISTIC.
@@ -24,6 +25,7 @@ export type GateCheck =
   | 'empty'
   | 'references_problem'
   | 'echoes_note'
+  | 'echoes_input'
   | 'placeholder_or_tell'
   | 'competitor_framing'
   | 'reveals_research'
@@ -31,10 +33,16 @@ export type GateCheck =
   | 'unsupported_claim'
   | 'length'
   | 'no_call_to_action'
+  | 'no_closing_question'
   | 'promises_booking'
   | 'wrong_name'
   | 'invented_statement'
-  | 'avoided_phrase';
+  | 'avoided_phrase'
+  | 'fact_unused'
+  | 'quotes_source'
+  | 'tracking_hint'
+  | 'unjustified_fact'
+  | 'invented_detail';
 
 export type GateFailure = { check: GateCheck; detail: string };
 
@@ -97,6 +105,8 @@ const TELLS: readonly [RegExp, string][] = [
     'placeholder text',
   ],
   [/\b(?:TBD|TODO|XXX)\b/, 'placeholder text'],
+  // A plain "Hi," is a valid greeting. A blank name slot or literal null is not.
+  [/\b(?:hi|hello|dear)[ \t]+(?:(?:null|undefined)\b|[,!])/i, 'unfilled greeting'],
   // Salesy or presumptuous phrasing (pitch-v2). A closer who reads it should not
   // cringe: nothing that assumes the reader's situation or shouts about the seller.
   [
@@ -287,7 +297,7 @@ export function claimFailures(
     (pricing ?? '').match(PRICE)?.map(amountValue) ?? numbers(pricing ?? '').map(amountValue);
   for (const price of text.match(PRICE) ?? []) {
     if (!amounts.includes(amountValue(price))) {
-      fail('unsupported_price', `quotes ${price.trim()}, which is not in the pricing`);
+      fail('unsupported_price', 'quotes a price that is not in the pricing');
     }
   }
   // The amount may exist, but the billing must match: "£299 one-time" is not "£299 a month".
@@ -306,7 +316,7 @@ export function claimFailures(
   for (const percent of text.match(PERCENT) ?? []) {
     const digits = numbers(percent)[0]!;
     if (!contextDigits.includes(digits)) {
-      fail('unsupported_claim', `states ${percent.trim()}, which nothing in the brief supports`);
+      fail('unsupported_claim', 'states a percentage that nothing in the brief supports');
     }
   }
   if (knowledge !== undefined) {
@@ -318,17 +328,91 @@ export function claimFailures(
   const lowerContext = context.toLowerCase();
   for (const claim of text.match(CLAIMS) ?? []) {
     if (!lowerContext.includes(claim.toLowerCase())) {
-      fail('unsupported_claim', `claims "${claim}", which the business profile does not`);
+      fail(
+        'unsupported_claim',
+        'claims a credential or result the business profile does not state',
+      );
     }
   }
 
   return failures;
 }
 
+// ------------------------------------------------- verbatim echo of rep inputs
+
+/** Lower-case words with punctuation, apostrophes and dashes folded away. */
+function normWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[\u2019']/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+/**
+ * True when `body` repeats `source` word for word (after normalising case and
+ * punctuation): any run of `run` (8) consecutive words of a source that long. A
+ * shorter source is a topic, a name or a short instruction, and a pitch is meant to
+ * use those: it is only an echo when `wholeIfShort` is set (the style request) and
+ * the entire text comes back as one phrase, at least `minWords` words long.
+ */
+export function echoesVerbatim(
+  body: string,
+  source: string,
+  { run = 8, wholeIfShort = false, minWords = 2 } = {},
+): boolean {
+  const src = normWords(source);
+  const hay = ` ${normWords(body).join(' ')} `;
+  if (src.length < run) {
+    return wholeIfShort && src.length >= minWords && hay.includes(` ${src.join(' ')} `);
+  }
+  for (let i = 0; i + run <= src.length; i++) {
+    if (hay.includes(` ${src.slice(i, i + run).join(' ')} `)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `text` names a never_mention item: the whole phrase, or two or more of its
+ * distinctive words. A single-word item counts only when `contextStems` (the legitimate brief)
+ * does not use that word too (e.g. the company is called "Arsenal Plant"); omit it to be strict.
+ */
+export function mentionsPrivateItem(
+  text: string,
+  item: string,
+  contextStems?: Set<string>,
+): boolean {
+  const phrase = normWords(item).join(' ');
+  if (!phrase) return false;
+  const itemStems = [...stems(item)];
+  const textStems = stems(text);
+  const hit = itemStems.filter((s) => textStems.has(s));
+  const whole = phrase.includes(' ') && ` ${normWords(text).join(' ')} `.includes(` ${phrase} `);
+  const single =
+    itemStems.length === 1 && hit.length === 1 && !(contextStems?.has(hit[0]!) ?? false);
+  return whole || hit.length >= 2 || single;
+}
+
 // ----------------------------------------------------------------- the gate
 
-export function qualityGate(body: string, brief: Brief): GateResult {
+/** A run of this many words copied from the private note is an echo, however it is framed. */
+export const NOTE_RUN = 5;
+
+export function qualityGate(
+  body: string,
+  brief: Brief,
+  plan: Pick<Plan, 'never_mention'> | null = null,
+): GateResult {
   const failures: GateFailure[] = [];
+  if (/\bI (?:often hear|hear [^.!?]{0,35}often) (?:in|among|across)\b/i.test(body)) {
+    failures.push({
+      check: 'unsupported_claim',
+      detail: 'generalises about an industry instead of discussing their issue',
+    });
+  }
+
   const fail = (check: GateCheck, detail: string) => failures.push({ check, detail });
 
   const trimmed = body.trim();
@@ -336,6 +420,36 @@ export function qualityGate(body: string, brief: Brief): GateResult {
 
   if (!trimmed) {
     return { pass: false, failures: [{ check: 'empty', detail: 'the pitch is empty' }], words: 0 };
+  }
+
+  const areas =
+    brief.niche
+      ?.split('|')
+      .map(normWords)
+      .filter((area) => area.length > 0) ?? [];
+  if (areas.length) {
+    const evidence = ` ${normWords(
+      [brief.prospect.company, brief.customProblem, ...brief.problems, ...brief.facts]
+        .filter(Boolean)
+        .join(' '),
+    ).join(' ')} `;
+    let copy = ` ${normWords(trimmed).join(' ')} `;
+    // Names of the meeting and the rep's stated services do not identify the prospect's sector.
+    for (const label of [brief.eventName, brief.business.tagline, ...brief.business.services]) {
+      const phrase = label ? normWords(label).join(' ') : '';
+      if (phrase) copy = copy.replaceAll(` ${phrase} `, ' ');
+    }
+    if (
+      areas.some((area) => {
+        const name = ` ${area.join(' ')} `;
+        return copy.includes(name) && !evidence.includes(name);
+      })
+    ) {
+      fail(
+        'unsupported_claim',
+        'uses the event area without support from their company or conversation',
+      );
+    }
   }
 
   // What the prospect reads: the page's greeting, then this body.
@@ -363,13 +477,50 @@ export function qualityGate(body: string, brief: Brief): GateResult {
   }
 
   // 2. Does not echo the note. "You mentioned you support Arsenal" reads as
-  //    surveillance. Words the note shares with the legitimate context (the
-  //    problem, the company, the services) are not evidence of an echo.
-  if (brief.privateNote) {
-    const distinctive = [...stems(brief.privateNote)].filter((s) => !contextStems.has(s));
-    const echoed = distinctive.filter((s) => bodyStems.has(s));
-    if (echoed.length > 0) {
-      fail('echoes_note', `repeats the private note (${echoed.join(', ')})`);
+  //    surveillance. Two checks, neither a bare shared word (common words like "work" or
+  //    "morning" are no evidence of an echo): (a) a detail the plan marked never_mention shows
+  //    up, by its distinctive words; (b) a run of 5+ words is copied from the note.
+  if (brief.privateNote && echoesVerbatim(trimmed, brief.privateNote, { run: NOTE_RUN })) {
+    fail('echoes_note', 'copies the note');
+  }
+  //     Each item is matched as a whole, wherever else its words appear in the brief: the whole
+  //     phrase, or two or more of its distinctive words. A single-word item is exempt only when
+  //     the legitimate context uses that word too (e.g. the company is called "Arsenal Plant").
+  for (const item of plan?.never_mention ?? []) {
+    if (mentionsPrivateItem(trimmed, item, contextStems)) {
+      // Fixed text only: the matched words must never reach a retry prompt, a log or the database.
+      fail('echoes_note', 'names a private detail from the note');
+    }
+  }
+
+  // 2b. Rep inputs are for meaning, tone and voice, never for quoting: an eight-word run of
+  //     the prospect's typed problem or the rep's profile line must not come back word for
+  //     word. A short topic or name is meant to be used, so only the style request is also
+  //     refused when repeated whole ("keep it formal"). Names held in structured fields
+  //     (company, business, people) are never an echo.
+  const names = new Set(
+    [
+      brief.prospect.company,
+      brief.business.name,
+      brief.prospect.firstName,
+      brief.rep.firstName,
+      brief.rep.fullName,
+    ]
+      .filter(Boolean)
+      .map((n) => normWords(n!).join(' ')),
+  );
+  const inputs: Array<[string, string | null, boolean]> = [
+    ['what they said in their own words', brief.customProblem, false],
+    ['the salesperson style request', brief.guidance, true],
+    ['the salesperson profile line', brief.voice.hook, false],
+  ];
+  for (const [label, text, wholeIfShort] of inputs) {
+    if (!text || names.has(normWords(text).join(' '))) continue;
+    if (echoesVerbatim(trimmed, text, { wholeIfShort })) {
+      fail(
+        'echoes_input',
+        `repeats ${label} word for word: use it for meaning and tone, and put it in different words`,
+      );
     }
   }
 
@@ -394,6 +545,12 @@ export function qualityGate(body: string, brief: Brief): GateResult {
   if (!CALL_TO_ACTION.test(trimmed)) {
     fail('no_call_to_action', 'does not invite them to a short conversation');
   }
+  // The last sentence (before the sign-off line) is one short question. Fixed message: never quotes the note.
+  // Only plan-first pitches are told to end on a question; the no-plan prompt and rep edits are not held to it.
+  const closing = trimmed.replace(/\n\s*[—–-]\s*[^\n]{1,60}$/, '').trimEnd();
+  if (plan && !/\?["'”’)]*$/.test(closing)) {
+    fail('no_closing_question', 'does not end with one short question inviting a reply');
+  }
   // No booking button on the page: nothing may send them looking for one.
   if (!brief.cta.startsWith('Book') && BOOKING_PROMISE.test(trimmed)) {
     fail('promises_booking', 'invites a booking, but the page has no booking button');
@@ -411,7 +568,8 @@ export function qualityGate(body: string, brief: Brief): GateResult {
 
   const salutations = [...trimmed.matchAll(/\b(?:hi|hello|hey|dear)\s+([A-Z][a-z]+)/g)];
   for (const [, name] of salutations) {
-    if (!allowed.has(name!.toLowerCase())) fail('wrong_name', `addresses "${name}"`);
+    if (!allowed.has(name!.toLowerCase()))
+      fail('wrong_name', 'addresses someone other than the prospect');
   }
 
   for (const token of trimmed.match(/\b[A-Z][a-z]+\b/g) ?? []) {
@@ -420,7 +578,7 @@ export function qualityGate(body: string, brief: Brief): GateResult {
       !allowed.has(token.toLowerCase()) &&
       !lowerContext.includes(token.toLowerCase())
     ) {
-      fail('wrong_name', `names "${token}", who is not the prospect`);
+      fail('wrong_name', 'names a person who is not the prospect or the salesperson');
     }
   }
 
@@ -434,4 +592,164 @@ export function qualityGate(body: string, brief: Brief): GateResult {
   );
 
   return { pass: unique.length === 0, failures: unique, words: count };
+}
+
+// --------------------------------------------------------------- pitch-v13
+
+export const MIN_WORDS_V13 = 60;
+export const MAX_WORDS_V13 = 90;
+
+/**
+ * Wording that shows we watched them online. Broader than REVEALS_RESEARCH, and v13 only, so the
+ * v12 gate is unchanged while the switch is off.
+ */
+const TRACKING_HINT = new RegExp(
+  [
+    String.raw`\b(?:i|we)\s+(?:saw|noticed|spotted|read|came across|found)\b`,
+    String.raw`\b(?:i|we)(?:['’]ve| have)\s+(?:seen|noticed|spotted|read|been (?:following|reading|watching))\b`,
+    String.raw`\bon your (?:site|blog|page|profile|feed|channel|careers page)\b`,
+    String.raw`\byour (?:recent |latest )?(?:post|posts|blog|article|press release|announcement|job (?:ad|advert|posting)s?)\b`,
+    String.raw`\baccording to\b`,
+  ].join('|'),
+  'i',
+);
+
+/** A quoted span of four or more words: a source being quoted, not a note being written. */
+const QUOTED_SPAN = /["“”][^"“”\n]*?\S+\s+\S+\s+\S+\s+\S+[^"“”\n]*["“”]/;
+
+/** Words a fact uses that say nothing specific about the company. */
+const FACT_FILLER = stems(
+  'across around through within based include including operate operates offer offers provide provides company business',
+);
+
+/**
+ * A fact's key terms: its content words and numbers, minus filler and minus every word the note
+ * could use without the fact (names, the services, the problem, the event). Using those proves
+ * nothing about the fact.
+ */
+function factTerms(fact: string, brief: Brief): string[] {
+  const without = stems(
+    [
+      brief.prospect.company,
+      brief.business.name,
+      brief.business.tagline,
+      ...brief.business.services,
+      ...brief.problems,
+      brief.customProblem,
+      brief.eventName,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  );
+  const numbers = fact.match(/\b\d[\d,.]*\b/g)?.map((n) => n.replace(/[,.]+$/, '')) ?? [];
+  const words = [...stems(fact)].filter((s) => !without.has(s) && !FACT_FILLER.has(s));
+  return [...new Set([...words, ...numbers])];
+}
+
+/**
+ * True when some sentence of `body` depends on `fact`: it carries at least two of the fact's key
+ * terms (one, when the fact has only one). Deterministic, and not a verbatim check: the writer
+ * is told to put the fact in its own words.
+ */
+export function usesFact(body: string, fact: string, brief: Brief): boolean {
+  const key = factTerms(fact, brief);
+  if (key.length === 0) return false;
+  const need = Math.min(2, key.length);
+  return body.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const s = stems(sentence);
+    const nums = new Set(sentence.match(/\b\d[\d,.]*\b/g)?.map((n) => n.replace(/[,.]+$/, '')));
+    return key.filter((k) => s.has(k) || nums.has(k)).length >= need;
+  });
+}
+
+const WEEKDAYS = 'monday tuesday wednesday thursday friday saturday sunday uk us eu ai'.split(' ');
+const MONTH =
+  'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?';
+/** A capitalised month used as a date: "in March", "on May", "March 3", "3rd of March". */
+const DATE_LIKE = new RegExp(
+  String.raw`\b(?:(?:[Ii]n|[Oo]n|[Bb]y|[Bb]efore|[Uu]ntil|[Ss]ince|[Ff]rom)\s+(${MONTH})\b|(${MONTH})\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})\b)`,
+  'g',
+);
+
+/**
+ * Named specifics in the note that appear nowhere it may draw on: digits, a month name, or a
+ * capitalised word inside a sentence (a product, tool or person). Allowed: anything in the
+ * conversation, the rep's profile and business, or the one verified fact the plan chose.
+ * Weekdays and a few acronyms are ordinary advice. Pure.
+ */
+export function inventedDetails(body: string, brief: Brief, fact: string | null): string[] {
+  const { privateNote: _p, personFacts: _f, facts: _x, guidance: _g, ...allowed } = brief; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const source = `${JSON.stringify(allowed)} ${fact ?? ''}`;
+  const seenWords = new Set(source.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const seenNumbers = new Set(source.match(/\d[\d,.]*/g)?.map((n) => n.replace(/[,.]+$/, '')));
+  const out: string[] = [];
+  for (const n of body.match(/\d[\d,.]*/g) ?? []) {
+    if (!seenNumbers.has(n.replace(/[,.]+$/, ''))) out.push(n);
+  }
+  for (const m of body.matchAll(DATE_LIKE)) {
+    const month = m[1] ?? m[2] ?? m[3]!;
+    if (!seenWords.has(month.toLowerCase())) out.push(month);
+  }
+  for (const sentence of body.split(/(?<=[.!?])\s+|\n+/)) {
+    (sentence.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).slice(1).forEach((w) => {
+      const lower = w.toLowerCase();
+      if (/^\p{Lu}/u.test(w) && w !== 'I' && !/^I['’]/.test(w) && !WEEKDAYS.includes(lower)) {
+        if (!seenWords.has(lower) && !seenWords.has(lower.replace(/['’]s$/, ''))) out.push(w);
+      }
+    });
+  }
+  return out;
+}
+
+/**
+ * The v13 gate: every v12 check (privacy, claims, names, tells, closing question), with v13's
+ * length (60–90 words) and no call-to-action wording required (the page has the buttons; the
+ * note ends on a question). Plus: when the plan names a fact, a sentence must depend on it; the
+ * fact is never quoted; no quoted spans; no hint that we tracked them online. Pure.
+ *
+ * Every failure detail is fixed text: it goes into the retry's instructions, and must never
+ * carry website text (untrusted) or anything from the note.
+ */
+export function qualityGateV13(
+  body: string,
+  brief: Brief,
+  plan: Pick<PlanV13, 'never_mention'>,
+  fact: string | null,
+): GateResult {
+  const base = qualityGate(body, brief, plan);
+  if (!body.trim()) return base;
+  const failures = base.failures.filter(
+    (f) => f.check !== 'length' && f.check !== 'no_call_to_action',
+  );
+  const fail = (check: GateCheck, detail: string) => failures.push({ check, detail });
+  const trimmed = body.trim();
+
+  if (base.words < MIN_WORDS_V13 || base.words > MAX_WORDS_V13) {
+    fail('length', `${base.words} words; must be ${MIN_WORDS_V13}-${MAX_WORDS_V13}`);
+  }
+  if (TRACKING_HINT.test(trimmed)) {
+    fail('tracking_hint', 'hints that we looked them up or watched them online');
+  }
+  if (QUOTED_SPAN.test(trimmed)) {
+    fail('quotes_source', 'quotes something in quotation marks: say it in your own words');
+  }
+  if (inventedDetails(trimmed, brief, fact).length > 0) {
+    fail('invented_detail', 'names a number, date, product or person that was not given');
+  }
+  if (brief.facts.some((f) => f !== fact && usesFact(trimmed, f, brief))) {
+    fail('unjustified_fact', 'uses a company fact the plan did not choose');
+  }
+  if (fact) {
+    if (echoesVerbatim(trimmed, fact, { run: 6 })) {
+      fail('quotes_source', 'copies the company fact word for word: say it in your own words');
+    }
+    if (!usesFact(trimmed, fact, brief)) {
+      fail('fact_unused', 'the advice must use the company fact the plan chose, in your own words');
+    }
+  }
+
+  const unique = failures.filter(
+    (f, i) => failures.findIndex((g) => g.check === f.check && g.detail === f.detail) === i,
+  );
+  return { pass: unique.length === 0, failures: unique, words: base.words };
 }

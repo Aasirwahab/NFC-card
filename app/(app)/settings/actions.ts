@@ -8,6 +8,7 @@ import { requireRep } from '@/lib/db/server';
 import { blank, bookingUrlSchema, profileSchema } from '@/lib/schemas/profile';
 import { checkBookingLink } from '@/lib/booking/check';
 import { serviceClient } from '@/lib/db/service';
+import { buildFollowupPrefs } from '@/lib/domain/followup-prefs';
 
 /**
  * Business setup (spec §5.2, §6).
@@ -23,7 +24,12 @@ import { serviceClient } from '@/lib/db/service';
  * 'url_import' and 'pdf_import' as valid values.
  */
 
-export type SettingsState = { error?: string; saved?: boolean };
+export type SettingsState = {
+  error?: string;
+  saved?: boolean;
+  /** What the rep typed, handed back on an error so the form keeps it (client-added). */
+  values?: Record<string, string>;
+};
 
 const pitchVoiceSchema = z.object({
   pitch_tone: z.enum(['warm', 'direct', 'formal']).default('warm'),
@@ -46,17 +52,36 @@ export async function savePitchVoiceAction(
   const parsed = pitchVoiceSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: firstIssue(parsed.error) };
 
-  // Update, not upsert: a rep with no profile yet has nothing to attach a voice to.
-  const { data, error } = await serviceClient()
+  const db = serviceClient();
+  const { data: before } = await db
     .from('profiles')
-    .update(parsed.data)
+    .select('review_before_live')
     .eq('id', rep.userId)
-    .select('id');
+    .maybeSingle();
+
+  // Turning review ON must not pull pages that are already live back to the holding page,
+  // so the switch happens inside enable_review_before_live (approve what is live and set
+  // the flag in one transaction). Here only the voice is saved.
+  const turningOn = parsed.data.review_before_live && !!before && !before.review_before_live;
+  const { review_before_live: _wanted, ...voice } = parsed.data;
+  const row = turningOn ? voice : parsed.data;
+
+  // Update, not upsert: a rep with no profile yet has nothing to attach a voice to.
+  const { data, error } = await db.from('profiles').update(row).eq('id', rep.userId).select('id');
 
   if (error) return { error: 'Could not save your pitch voice.' };
   if (!data?.length) return { error: 'Save your name first, then set your voice.' };
 
+  if (turningOn) {
+    const { error: enableError } = await db.rpc('enable_review_before_live', {
+      p_user_id: rep.userId,
+    });
+    if (enableError) return { error: 'Could not turn review on. Nothing changed; try again.' };
+  }
+
   revalidatePath('/settings');
+  revalidatePath('/settings/privacy');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -81,6 +106,39 @@ function firstIssue(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Check the form and try again.';
 }
 
+/**
+ * The booking link a form submitted, checked once for every form that carries one: unchanged
+ * (or absent) means no change, so a saved link is never re-checked or lost by an unrelated save.
+ */
+async function bookingChange(
+  db: ReturnType<typeof serviceClient>,
+  userId: string,
+  submitted: FormDataEntryValue | null,
+): Promise<{ error: string } | { bookingUrl: string | null | undefined }> {
+  if (submitted === null) return { bookingUrl: undefined };
+  const { data: stored, error } = await db
+    .from('profiles')
+    .select('booking_url')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) return { error: 'Could not save your profile.' };
+  if (submitted === (stored?.booking_url ?? '')) return { bookingUrl: undefined };
+
+  const booking = bookingUrlSchema.safeParse(submitted);
+  if (!booking.success) return { error: firstIssue(booking.error) };
+  const bookingUrl = booking.data;
+  const reach = bookingUrl ? await checkBookingLink(bookingUrl) : 'ok';
+  if (reach === 'own')
+    return { error: 'That link ends up back on this app. Paste your booking page link.' };
+  if (reach === 'missing') {
+    return {
+      error:
+        'That booking link does not open a page. Copy it again from your booking tool, then save.',
+    };
+  }
+  return { bookingUrl };
+}
+
 const settingsProfileSchema = profileSchema.omit({ booking_url: true });
 
 export async function saveProfileAction(
@@ -93,28 +151,9 @@ export async function saveProfileAction(
   if (!parsed.success) return { error: firstIssue(parsed.error) };
 
   const db = serviceClient();
-  const submitted = formData.get('booking_url');
-  let bookingUrl: string | null | undefined;
-  if (submitted !== null) {
-    const { data: stored, error } = await db
-      .from('profiles')
-      .select('booking_url')
-      .eq('id', rep.userId)
-      .maybeSingle();
-    if (error) return { error: 'Could not save your profile.' };
-
-    if (submitted !== (stored?.booking_url ?? '')) {
-      const booking = bookingUrlSchema.safeParse(submitted);
-      if (!booking.success) return { error: firstIssue(booking.error) };
-      bookingUrl = booking.data;
-      if (bookingUrl && (await checkBookingLink(bookingUrl)) === 'missing') {
-        return {
-          error:
-            'That booking link does not open a calendar. Copy it again from Cal.com, then save.',
-        };
-      }
-    }
-  }
+  const booking = await bookingChange(db, rep.userId, formData.get('booking_url'));
+  if ('error' in booking) return { error: booking.error };
+  const bookingUrl = booking.bookingUrl;
 
   const { error } = await db.from('profiles').upsert(
     {
@@ -128,6 +167,8 @@ export async function saveProfileAction(
   if (error) return { error: 'Could not save your profile.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -147,6 +188,8 @@ export async function saveBusinessAction(
   if (error) return { error: 'Could not save your business profile.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -194,6 +237,7 @@ export async function saveKnowledgeAction(
       };
     }
     revalidatePath('/settings');
+    revalidatePath('/settings/portfolio');
     return { saved: true };
   }
 
@@ -214,6 +258,7 @@ export async function saveKnowledgeAction(
   if (error) return { error: 'Could not save that.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -225,16 +270,15 @@ export async function dismissUnansweredAction(
   const id = unansweredId.safeParse(formData.get('unanswered_id'));
   if (!id.success) return { error: 'Invalid question.' };
 
-  const { data, error } = await serviceClient()
-    .from('chat_unanswered')
-    .update({ resolved_at: new Date().toISOString() })
-    .eq('id', id.data)
-    .eq('user_id', rep.userId)
-    .is('resolved_at', null)
-    .select('id');
-  if (error || !data?.length) return { error: 'Could not dismiss that question. Try refreshing.' };
+  // Locks the parent session and refuses one that is pending removal or gone.
+  const { data, error } = await serviceClient().rpc('dismiss_chat_question', {
+    p_id: id.data,
+    p_user_id: rep.userId,
+  });
+  if (error || !data) return { error: 'Could not dismiss that question. Try refreshing.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -291,6 +335,7 @@ export async function savePlaybookAction(
   if (error) return { error: 'Could not save that.' };
 
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
   return { saved: true };
 }
 
@@ -304,6 +349,7 @@ export async function deletePlaybookAction(formData: FormData): Promise<void> {
     .eq('id', id.data)
     .eq('user_id', rep.userId);
   revalidatePath('/settings');
+  revalidatePath('/settings/portfolio');
 }
 
 /** Each rep owns the optional form shown on their prospect note page. */
@@ -328,5 +374,38 @@ export async function saveContactFormAction(
   if (error) return { error: 'Could not save your contact form.' };
   if (!data?.length) return { error: 'Save your name first, then set your contact form.' };
   revalidatePath('/settings');
+  revalidatePath('/settings/card');
+  return { saved: true };
+}
+
+/** "How I follow up": the booking link (same checks as the profile) and up to 3 ordered channels. */
+export async function saveFollowupAction(
+  _previous: SettingsState,
+  formData: FormData,
+): Promise<SettingsState> {
+  const rep = await requireRep();
+  const picked = String(formData.get('channels') ?? '')
+    .split(',')
+    .filter(Boolean);
+  const prefs = buildFollowupPrefs(picked);
+  if (!prefs) return { error: 'Pick between 1 and 3 ways for people to reach you.' };
+
+  const db = serviceClient();
+  const booking = await bookingChange(db, rep.userId, formData.get('booking_url'));
+  if ('error' in booking) return { error: booking.error };
+
+  const { data, error } = await db
+    .from('profiles')
+    .update({
+      followup_prefs: prefs,
+      ...(booking.bookingUrl !== undefined ? { booking_url: booking.bookingUrl } : {}),
+    })
+    .eq('id', rep.userId)
+    .select('id');
+  if (error) return { error: 'Could not save how you follow up.' };
+  if (!data?.length) return { error: 'Save your name first, then set how you follow up.' };
+  revalidatePath('/settings');
+  revalidatePath('/settings/follow-up');
+  revalidatePath('/settings/card');
   return { saved: true };
 }

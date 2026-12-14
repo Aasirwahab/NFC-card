@@ -12,6 +12,8 @@ export function safeNextPath(value: unknown, fallback = '/dashboard'): string {
   try {
     const parsed = new URL(value, 'http://app.invalid');
     if (parsed.origin !== 'http://app.invalid') return fallback;
+    // `/.//evil.com` survives the checks above but normalises to `//evil.com`.
+    if (parsed.pathname.startsWith('//')) return fallback;
   } catch {
     return fallback;
   }

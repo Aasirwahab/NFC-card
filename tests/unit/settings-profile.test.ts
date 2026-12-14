@@ -47,13 +47,13 @@ it.each(['https://legacy.example/book', 'https://cal.com/rep/removed'])(
   },
 );
 
-it('still rejects changed unsupported or missing calendars', async () => {
-  expect(await save('https://other.example/book')).toEqual({
-    error: expect.stringContaining('Only cal.com and app.cal.com'),
+it('still rejects changed invalid or missing calendars', async () => {
+  expect(await save('http://other.example/book')).toEqual({
+    error: expect.stringContaining('full https link'),
   });
   expect(mocks.checkBookingLink).not.toHaveBeenCalled();
   expect(await save('https://cal.com/rep/removed')).toEqual({
-    error: expect.stringContaining('does not open a calendar'),
+    error: expect.stringContaining('does not open a page'),
   });
   expect(mocks.upsert).not.toHaveBeenCalled();
 });

@@ -35,6 +35,15 @@ describe('consent-bound request reply links', () => {
     });
   });
 
+  it('uses international recipients in text and WhatsApp links', () => {
+    expect(requestReplyLink({ ...input, contact: '+14155550123' })?.href).toBe(
+      `sms:+14155550123?body=${encodeURIComponent(body)}`,
+    );
+    expect(
+      requestReplyLink({ ...input, channel: 'whatsapp', contact: '+971501234567' })?.href,
+    ).toBe(`https://wa.me/971501234567?text=${encodeURIComponent(body)}`);
+  });
+
   it('opens Email with the lower-cased, encoded recipient and fixed body', () => {
     expect(
       requestReplyLink({ ...input, channel: 'email', contact: 'Tom+Expo@Example.com' }),
@@ -50,23 +59,20 @@ describe('consent-bound request reply links', () => {
     );
   });
 
-  it.each(['call', 'text', 'whatsapp'] as const)(
-    'refuses hostile or non-UK mobile recipients for %s',
-    (channel) => {
-      for (const contact of [
-        '+447700900123?body=bad',
-        '+447700900123&bcc=other',
-        '+447700900123\r\n',
-        '+447700900123;123',
-        '+447700900123,123',
-        ...(channel === 'call' ? [] : ['+14155552671', '020 7946 0123']),
-        'tom@example.com',
-        'javascript:alert(1)',
-      ]) {
-        expect(requestReplyLink({ ...input, channel, contact })).toBeNull();
-      }
-    },
-  );
+  it.each(['call', 'text', 'whatsapp'] as const)('refuses hostile recipients for %s', (channel) => {
+    for (const contact of [
+      '+447700900123?body=bad',
+      '+447700900123&bcc=other',
+      '+447700900123\r\n',
+      '+447700900123;123',
+      '+447700900123,123',
+      ...(channel === 'call' ? [] : ['+442079460123']),
+      'tom@example.com',
+      'javascript:alert(1)',
+    ]) {
+      expect(requestReplyLink({ ...input, channel, contact })).toBeNull();
+    }
+  });
 
   it.each([
     'tom@example.com?bcc=other@example.com',

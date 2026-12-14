@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isSaved,
+  mayWriteFailedDraft,
   mergeNoteProblems,
   resyncForEvent,
   saveFailureMessage,
@@ -98,5 +99,40 @@ describe('mergeNoteProblems', () => {
     const r = mergeNoteProblems(['a', 'b', 'c', 'd'], ['e', 'f', 'g'], visible);
     expect(r.problems).toHaveLength(5);
     expect(r.added).toBe(1);
+  });
+});
+
+import { saveStatus } from '@/lib/capture/form-state';
+
+describe('saveStatus', () => {
+  const idle = { saving: false, saved: false, offline: false };
+  it('says Saving, then Saved, and offers Next card only once the server has confirmed', () => {
+    expect(saveStatus({ ...idle, saving: true })).toEqual({ label: 'Saving…', canMoveOn: false });
+    expect(saveStatus({ ...idle, saved: true })).toEqual({ label: 'Saved', canMoveOn: true });
+  });
+  it('offline: keeps the rep here, because the retry only runs on this screen', () => {
+    expect(saveStatus({ ...idle, offline: true })).toEqual({
+      label: 'Not saved yet. Stay on this screen: we will retry when you are back online.',
+      canMoveOn: false,
+    });
+  });
+  it('is quiet when nothing is pending', () => {
+    expect(saveStatus(idle)).toEqual({ label: null, canMoveOn: false });
+  });
+});
+
+describe('mayWriteFailedDraft', () => {
+  it('writes the sent snapshot when nothing changed during the save', () => {
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd0', 'd0')).toBe(true);
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', null, null)).toBe(true);
+  });
+
+  it('leaves a newer edit in this tab to the autosave', () => {
+    expect(mayWriteFailedDraft('{"a":2}', '{"a":1}', 'd0', 'd0')).toBe(false);
+  });
+
+  it('never overwrites a draft another tab wrote while the save was in flight', () => {
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd1', 'd0')).toBe(false);
+    expect(mayWriteFailedDraft('{"a":1}', '{"a":1}', 'd1', null)).toBe(false);
   });
 });

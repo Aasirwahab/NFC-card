@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { pollDelay } from '@/lib/browser/poll-delay';
 import { apiGet } from '@/lib/http/client';
+import { craftingStep } from '@/lib/domain/crafting-steps';
 
 /**
  * The `queued` / `processing` render state (spec §16).
@@ -22,19 +24,33 @@ import { apiGet } from '@/lib/http/client';
  * status-only route returns one string and no personal data (§16).
  */
 
-const POLL_INTERVAL_MS = 3_000;
+// Fast while the pitch is most likely about to land, slower as the wait drags on (3s, 5s, 8s).
+const POLL_STEPS = [
+  [0, 3_000],
+  [15_000, 5_000],
+  [45_000, 8_000],
+] as const;
 const GIVE_UP_MS = 90_000;
 
 export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch: string }) {
   const router = useRouter();
   const [gaveUp, setGaveUp] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    const startedAt = Date.now();
+    const tick = setInterval(() => setElapsed(Date.now() - startedAt), 5_000);
 
-    const poll = setInterval(async () => {
+    let poll: ReturnType<typeof setTimeout>;
+    const next = () => {
+      if (cancelled) return;
+      poll = setTimeout(() => void check(), pollDelay(Date.now() - startedAt, POLL_STEPS));
+    };
+    const check = async () => {
       // A backgrounded tab does not need the answer yet; the next tick after it returns will.
-      if (cancelled || document.visibilityState === 'hidden') return;
+      if (cancelled) return;
+      if (document.visibilityState === 'hidden') return next();
 
       try {
         // Same-origin, status only: { status: "queued" | "completed" | ... }.
@@ -44,27 +60,34 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
         );
 
         if (status === 'completed' || status === 'failed' || status === 'held') {
-          clearInterval(poll);
           // Re-render on the server, which reads the freshly committed pitch.
           router.refresh();
+          return;
         }
       } catch {
         // Offline, or the poll was refused. Keep waiting; the give-up timer is
         // the backstop and the prospect sees no error either way.
       }
-    }, POLL_INTERVAL_MS);
+      next();
+    };
+    next();
 
     // The give-up timer owns the deadline on its own — no elapsed-time maths in
     // the poll, and nothing impure during render.
     const giveUp = setTimeout(() => {
-      clearInterval(poll);
-      if (!cancelled) setGaveUp(true);
+      // Also stops a read still in flight from scheduling another.
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(poll);
+      clearInterval(tick);
+      setGaveUp(true);
     }, GIVE_UP_MS);
 
     return () => {
       cancelled = true;
       clearTimeout(giveUp);
-      clearInterval(poll);
+      clearTimeout(poll);
+      clearInterval(tick);
     };
   }, [code, router]);
 
@@ -102,13 +125,19 @@ export function Crafting({ code, fallbackPitch }: { code: string; fallbackPitch:
             />
           ))}
         </span>
-        Adding the finishing touches for you
+        {craftingStep(elapsed)}
       </div>
+      <p className="text-ink-3 mt-1.5 text-[13px]">
+        Usually under 2 minutes. This page updates by itself.
+      </p>
 
       <style>{`
         @keyframes insignar-pulse {
           0%, 100% { opacity: 0.3; transform: scale(0.85); }
           50%      { opacity: 1;   transform: scale(1); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          [style*="insignar-pulse"] { animation: none !important; opacity: 0.7; }
         }
       `}</style>
     </div>

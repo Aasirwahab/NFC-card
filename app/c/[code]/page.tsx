@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { cookies, headers } from 'next/headers';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { VIEW_DEDUPE_SECONDS, viewDedupeKey } from '@/lib/domain/bots';
 import { REP_DEVICE_COOKIE, shouldRecordTap, viewSource } from '@/lib/domain/audience';
 import { isValidCode, normaliseCode } from '@/lib/domain/codes';
@@ -11,6 +11,7 @@ import { serviceClient } from '@/lib/db/service';
 import { checkRateLimit, clientIp } from '@/lib/security/rate-limit';
 import { claimOnce } from '@/lib/security/once';
 import { kickWorkers } from '@/lib/jobs/kick';
+import { canonicalCardPath } from '@/lib/landing/canonical';
 import { recordOwnerCardTap } from '@/lib/landing/owner-tap';
 import { getStaff } from '@/lib/auth/staff';
 import { decideStaffTap } from '@/lib/ops/staff-tap';
@@ -21,6 +22,8 @@ import { RepView } from './rep-view';
 import { Programmed, StaffTapBanner } from './programmed';
 import { OtherBrowser } from './other-browser';
 import { Unavailable } from './unavailable';
+import { CodeExpired } from './code-expired';
+import { RemovedCard } from './removed-card';
 
 /**
  * The dual-audience route (spec §8).
@@ -47,8 +50,12 @@ export const metadata = {
 
 export default async function CardPage({ params, searchParams }: PageProps<'/c/[code]'>) {
   const { code: raw } = await params;
-  const { src } = await searchParams;
+  const query = await searchParams;
+  const { src } = query;
   const code = normaliseCode(raw);
+
+  const canonical = canonicalCardPath(raw, query);
+  if (canonical) redirect(canonical);
 
   const requestHeaders = await headers();
   const ip = clientIp(requestHeaders);
@@ -112,7 +119,11 @@ export default async function CardPage({ params, searchParams }: PageProps<'/c/[
     return <Unavailable />;
   }
 
+  if (resolved.audience === 'removed') return <RemovedCard />;
+
   if (resolved.audience === 'missing' && resolved.otherBrowser) return <OtherBrowser />;
+  if (resolved.audience === 'missing' && resolved.expired)
+    return <CodeExpired first={resolved.expired.repFirstName} />;
 
   if (resolved.audience === 'missing') {
     // Byte-identical to an unknown code: nothing distinguishes "no such card"
