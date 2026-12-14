@@ -144,7 +144,13 @@ describe('refine', () => {
     expect(revisionFailures('Hi Sam, sorry about the divorce. Zaid', input, priv)).toContain(
       'private_item',
     );
-    expect(revisionFailures('Hi Sam, good to meet you at the Expo. Zaid', input, priv)).toEqual([]);
+    expect(
+      revisionFailures(
+        'Hi Sam, good to meet you at the Expo. Zaid',
+        { ...input, kind: 'friendlier' },
+        priv,
+      ),
+    ).toEqual([]);
   });
 
   it('rejects a shorter rewrite that collapses the message', () => {
@@ -161,11 +167,24 @@ describe('refine', () => {
     });
     expect(down).toEqual({ ok: false, reason: 'unavailable' });
     const good = await refineDraft(
-      input,
+      { ...input, kind: 'friendlier' },
       priv,
       async () => '"Hi Sam, good to meet you at the Expo. Zaid"',
     );
     expect(good).toEqual({ ok: true, text: 'Hi Sam, good to meet you at the Expo. Zaid' });
+  });
+
+  it('enforces both the 120 character and 60 percent floors', () => {
+    const longer = { ...input, draft: 'Hi Sam, ' + 'words '.repeat(45) + 'Zaid' };
+    expect(revisionFailures('Hi Sam, ' + 'words '.repeat(19) + 'Zaid', longer, priv)).toContain(
+      'already_short',
+    );
+    expect(revisionFailures('Hi Sam, ' + 'words '.repeat(30) + 'Zaid', longer, priv)).not.toContain(
+      'already_short',
+    );
+    expect(revisionFailures('Hi Sam, ' + 'words '.repeat(16) + 'Zaid', input, priv)).toContain(
+      'already_short',
+    );
   });
 
   it('refuses Mention without an approved point, without calling the model', async () => {

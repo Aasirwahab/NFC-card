@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   saveVersion: vi.fn(),
   recordEvent: vi.fn(),
   setReminder: vi.fn(),
+  undoReplied: vi.fn(),
   generateText: vi.fn(),
   handoffOpen: vi.fn(),
   facts: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@/lib/followup/store', () => ({
   saveVersion: m.saveVersion,
   recordEvent: m.recordEvent,
   setReminder: m.setReminder,
+  undoReplied: m.undoReplied,
   handoffOpen: m.handoffOpen,
   cancelReminder: vi.fn(),
 }));
@@ -362,6 +364,12 @@ describe('refine safety and spend', () => {
 });
 
 describe('reminders and ownership', () => {
+  it('undoes replied only through the owned-lead operation', async () => {
+    m.undoReplied.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect((await call({ action: 'undo_replied' })).status).toBe(200);
+    expect(m.undoReplied).toHaveBeenCalledWith(id, 'u');
+    expect((await call({ action: 'undo_replied' })).status).toBe(409);
+  });
   it('validates the reminder time and zone, and reports a closed lead', async () => {
     const soon = new Date(Date.now() + 3_600_000).toISOString();
     expect(

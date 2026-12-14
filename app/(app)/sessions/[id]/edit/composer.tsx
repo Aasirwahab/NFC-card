@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import signal from '../../../signal.module.css';
@@ -28,6 +28,39 @@ import type { ComposerState, HistoryItem } from '@/lib/followup/store';
 
 type Ai = { body: string; subject: string | null; versionId: string | null };
 type Refine = 'shorter' | 'friendlier' | 'mention';
+const isPast = (date: Date) => date.getTime() <= Date.now();
+
+function storageKey(sessionId: string, channel: ComposerChannel) {
+  return `followup-own:${sessionId}:${channel}`;
+}
+
+function readOwn(
+  sessionId: string,
+  channel: ComposerChannel,
+): { body: string; subject: string } | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(storageKey(sessionId, channel)) ?? 'null');
+    return value && typeof value.body === 'string' && typeof value.subject === 'string'
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeOwn(
+  sessionId: string,
+  channel: ComposerChannel,
+  value: { body: string; subject: string } | null,
+) {
+  try {
+    const key = storageKey(sessionId, channel);
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+}
 
 const historyLabel: Record<HistoryItem['kind'], string> = {
   handed_off: 'Opened',
@@ -115,6 +148,16 @@ export function Composer({
   const [subject, setSubject] = useState(
     ownStart ? (ownStart.subject ?? '') : (initialAi.email.subject ?? ''),
   );
+  useEffect(() => {
+    const saved = readOwn(sessionId, initialChannel);
+    if (saved) {
+      // Restore after hydration, without replacing the server-rendered markup.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setOwn(saved.body);
+      setSubject(saved.subject);
+      setMode('own');
+    }
+  }, [sessionId, initialChannel]);
   const ownSaved = useRef<{ key: string; id: string } | null>(
     pinnedOwnKey(
       ownStart
@@ -148,17 +191,19 @@ export function Composer({
       const status = caught instanceof ApiError ? caught.status : 0;
       setReady(null);
       setMessage(
-        status === 409
-          ? 'This follow-up could not be updated. It may be closed; refresh and try again.'
-          : status === 429 && caught instanceof ApiError
-            ? caught.message
-            : status === 422 && caught instanceof ApiError && channel === 'linkedin'
-              ? 'LinkedIn needs a confirmed profile. Confirm it in Details first.'
-              : status === 422 &&
-                  caught instanceof ApiError &&
-                  caught.message === 'contact_unavailable'
-                ? 'The contact detail is no longer available. Update it in Details.'
-                : 'Could not save. Try again.',
+        caught instanceof ApiError && caught.message === 'past_reminder'
+          ? 'Pick a time in the future.'
+          : status === 409
+            ? 'This follow-up could not be updated. It may be closed; refresh and try again.'
+            : status === 429 && caught instanceof ApiError
+              ? caught.message
+              : status === 422 && caught instanceof ApiError && channel === 'linkedin'
+                ? 'LinkedIn needs a confirmed profile. Confirm it in Details first.'
+                : status === 422 &&
+                    caught instanceof ApiError &&
+                    caught.message === 'contact_unavailable'
+                  ? 'The contact detail is no longer available. Update it in Details.'
+                  : 'Could not save. Try again.',
       );
       return null;
     } finally {
@@ -191,6 +236,7 @@ export function Composer({
       ...(channel === 'email' ? { subject: subj } : {}),
     });
     ownSaved.current = { key, id: saved.version };
+    writeOwn(sessionId, channel, null);
     return saved.version;
   }
 
@@ -258,6 +304,7 @@ export function Composer({
         kind: sent ? 'marked_sent' : 'not_sent',
         handoffId: asked.handoffId,
       });
+      if (sent) writeOwn(sessionId, asked.channel, null);
       // An open ask from the prospect is completed by the send, as before.
       if (sent && request)
         await apiSend(followupPath(sessionId, 'sent', request.id), 'POST').catch(() => undefined);
@@ -296,7 +343,11 @@ export function Composer({
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 422) {
           setReady(null);
-          setMessage('Could not rewrite that safely. Kept the last version.');
+          setMessage(
+            caught.message === 'already_short'
+              ? 'Already short.'
+              : 'Could not rewrite that safely. Kept the last version.',
+          );
           return;
         }
         throw caught;
@@ -307,6 +358,7 @@ export function Composer({
   async function remind() {
     const when = new Date(due);
     if (!due || Number.isNaN(when.getTime())) return setMessage('Pick a date and time.');
+    if (isPast(when)) return setMessage('Pick a time in the future.');
     await run('remind', async () => {
       const id = await version();
       await apiSend(api, 'POST', {
@@ -406,7 +458,10 @@ export function Composer({
                 <input
                   value={subject}
                   maxLength={EMAIL_SUBJECT_MAX}
-                  onChange={(e) => setSubject(e.target.value)}
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    writeOwn(sessionId, channel, { body: own, subject: e.target.value });
+                  }}
                   className="border-line text-ink mt-1 min-h-11 w-full rounded-lg border bg-transparent px-3 text-base"
                 />
               ) : (
@@ -432,7 +487,10 @@ export function Composer({
                 dir="auto"
                 rows={5}
                 value={own}
-                onChange={(e) => setOwn(e.target.value)}
+                onChange={(e) => {
+                  setOwn(e.target.value);
+                  writeOwn(sessionId, channel, { body: e.target.value, subject });
+                }}
                 placeholder={`Write to ${them} in your own words`}
                 className="border-line text-ink mt-1 [field-sizing:content] min-h-32 w-full resize-none rounded-lg border bg-transparent p-3 text-base"
               />
@@ -562,6 +620,21 @@ export function Composer({
               ? 'This lead opted out.'
               : 'Booking confirmed.'}{' '}
           No more reminders for this lead.
+          {closed === 'replied' ? (
+            <button
+              type="button"
+              className={`${quiet} ml-3`}
+              disabled={busy !== null}
+              onClick={() =>
+                void run('undo-replied', async () => {
+                  await apiSend(api, 'POST', { action: 'undo_replied' });
+                  router.refresh();
+                })
+              }
+            >
+              Undo
+            </button>
+          ) : null}
         </p>
       ) : (
         <div className="border-line bg-surface min-w-0 rounded-xl border p-4">
@@ -670,6 +743,11 @@ export function Composer({
                 className="accent-ink"
                 checked={c === channel}
                 onChange={() => {
+                  const saved = readOwn(sessionId, c);
+                  if (saved) {
+                    setOwn(saved.body);
+                    setSubject(saved.subject);
+                  }
                   setChannel(c);
                   setMessage('');
                   sheet.current?.close();

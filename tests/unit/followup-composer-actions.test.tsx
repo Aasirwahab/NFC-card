@@ -5,10 +5,17 @@ const m = vi.hoisted(() => ({
   refs: [] as unknown[],
   index: 0,
   refIndex: 0,
+  effectRun: false,
   send: vi.fn(),
 }));
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
+  useEffect: (effect: () => void) => {
+    if (!m.effectRun) {
+      m.effectRun = true;
+      effect();
+    }
+  },
   useState: (initial: unknown) => {
     const i = m.index++;
     if (!(i in m.states)) m.states[i] = initial;
@@ -77,10 +84,31 @@ function button(node: unknown, label: string): (() => void) | undefined {
   if (element.type === 'button' && element.props?.children === label) return element.props.onClick;
   return button(element.props?.children, label);
 }
+type TestElement = {
+  type?: unknown;
+  props: {
+    children?: unknown;
+    value?: string;
+    onChange: (event: { target: { value: string } }) => void;
+  };
+};
+function element(node: unknown, type: string): TestElement | undefined {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = element(child, type);
+      if (found) return found;
+    }
+    return;
+  }
+  const item = node as TestElement;
+  return item.type === type ? item : element(item.props?.children, type);
+}
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 beforeEach(() => {
   m.states = [];
   m.refs = [];
+  m.effectRun = false;
   m.send.mockReset();
 });
 
@@ -138,4 +166,41 @@ it('reuses the saved own version on a direct visit', async () => {
   await tick();
   expect(m.send).toHaveBeenCalledTimes(1);
   expect(m.send.mock.calls[0]![2]).toEqual({ action: 'handoff', versionId: 'own-v1' });
+});
+
+it('restores typed own words after reload and clears them after saving', async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  });
+  const initial = render();
+  button(initial, 'My own words')!();
+  element(render(), 'textarea')!.props.onChange({ target: { value: 'Unsaved words' } });
+  expect(data.get('followup-own:s:sms')).toContain('Unsaved words');
+  m.states = [];
+  m.refs = [];
+  m.effectRun = false;
+  render();
+  expect(element(render(), 'textarea')!.props.value).toBe('Unsaved words');
+  m.send.mockResolvedValueOnce({ version: 'own-v2' }).mockResolvedValueOnce({ contacts });
+  button(render(), 'Get Text ready')!();
+  await tick();
+  expect(data.size).toBe(0);
+  vi.unstubAllGlobals();
+});
+
+it('offers undo for a replied lead and submits it', async () => {
+  m.send.mockResolvedValueOnce({ ok: true });
+  button(render({ closed: 'replied' }), 'Undo')!();
+  await tick();
+  expect(m.send).toHaveBeenCalledWith(expect.any(String), 'POST', { action: 'undo_replied' });
+});
+
+it('rejects a past reminder before saving a version', () => {
+  element(render(), 'input')!.props.onChange({ target: { value: '2020-01-01T12:00' } });
+  button(render(), 'Remind me')!();
+  expect(m.states).toContain('Pick a time in the future.');
+  expect(m.send).not.toHaveBeenCalled();
 });

@@ -132,6 +132,21 @@ export async function readVersion(sessionId: string, versionId: string) {
   return data;
 }
 
+export async function undoReplied(sessionId: string, userId: string): Promise<boolean> {
+  const { data, error } = await serviceClient()
+    .from('sessions')
+    .update({ followup_outcome: null })
+    .eq('id', sessionId)
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .is('erasure_requested_at', null)
+    .eq('followup_outcome', 'replied')
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error(`undo replied failed: ${error.message}`);
+  return !!data;
+}
+
 export async function saveVersion(args: {
   sessionId: string;
   userId: string;

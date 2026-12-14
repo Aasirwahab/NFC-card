@@ -31,6 +31,7 @@ import {
   recordEvent,
   saveVersion,
   setReminder,
+  undoReplied,
 } from '@/lib/followup/store';
 import { sameOrigin } from '@/lib/security/origin';
 
@@ -91,6 +92,7 @@ const bodySchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('unremind') }).strict(),
+  z.object({ action: z.literal('undo_replied') }).strict(),
 ]);
 
 /**
@@ -218,6 +220,8 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         },
       );
       if (!result.ok) {
+        if (input.kind === 'shorter' && result.reason.split(',').includes('already_short'))
+          return fail('already_short', 422);
         console.warn(
           JSON.stringify({
             event: 'followup_refine_rejected',
@@ -227,6 +231,11 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
         );
         return fail('refine_failed', 422);
       }
+      if (
+        input.kind === 'shorter' &&
+        result.text.length < Math.max(120, base.body.trim().length * 0.6)
+      )
+        return fail('already_short', 422);
       if (handoffBlock(baseChannel.data, result.text, base.subject))
         return fail('refine_failed', 422);
       const version = await saveVersion({
@@ -265,8 +274,8 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
     }
     case 'remind': {
       const due = Date.parse(input.dueAt);
-      if (due < Date.now() - 5 * 60_000 || due > Date.now() + YEAR)
-        return fail('invalid_request', 400);
+      if (due <= Date.now()) return fail('past_reminder', 400);
+      if (due > Date.now() + YEAR) return fail('invalid_request', 400);
       const result = await setReminder({
         sessionId: id,
         userId: rep.userId,
@@ -281,5 +290,9 @@ export const POST = withRep(async (rep, request, context: { params: Promise<{ id
       return (await cancelReminder(id, rep.userId))
         ? json({ ok: true })
         : fail('session_not_found', 404);
+    case 'undo_replied':
+      return (await undoReplied(id, rep.userId))
+        ? json({ ok: true })
+        : fail('followup_closed', 409);
   }
 });
