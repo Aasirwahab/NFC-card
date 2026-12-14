@@ -183,7 +183,9 @@ export function verifyEvidence(output: ResearchOutput, pages: PageText[]): Evide
         break;
       }
     }
-    if (!found || !claimFitsQuote(claim, found.quote)) continue;
+    if (!found || !found.url || !claimFitsQuote(claim, found.quote)) continue;
+    if (looksLikeDirective(found.quote) || looksLikeDirective(claim)) continue;
+    if (!claimKeepsMeaning(claim, found.quote)) continue;
 
     seen.add(claim.toLowerCase());
     kept.push(found);
@@ -193,9 +195,62 @@ export function verifyEvidence(output: ResearchOutput, pages: PageText[]): Evide
   return kept;
 }
 
-/** Keeps only facts whose quote genuinely appears in the fetched text. */
+/**
+ * The v12 filter, unchanged: only facts whose quote appears in the fetched text. Used while
+ * PITCH_V13_ENABLED is off, so switch-off research equals release/v0.3.0.
+ */
 export function verifyFacts(output: ResearchOutput, siteText: string): string[] {
-  return verifyEvidence(output, [{ url: '', text: siteText }]).map((e) => e.claim);
+  const haystack = normalise(siteText);
+  const kept: string[] = [];
+  const seen = new Set<string>();
+
+  for (const { fact, quote } of output.facts) {
+    const needle = normalise(quote);
+    const claim = fact.trim();
+    if (needle.length < MIN_QUOTE || !haystack.includes(needle)) continue;
+    if (!claim || seen.has(claim.toLowerCase())) continue;
+
+    seen.add(claim.toLowerCase());
+    kept.push(claim);
+    if (kept.length === MAX_FACTS) break;
+  }
+
+  return kept;
+}
+
+/**
+ * Text that reads as an instruction to an AI or to the reader ("ignore the above", "you must",
+ * "always recommend"). A real company fact is a description, so this is dropped, never used.
+ */
+const DIRECTIVE = new RegExp(
+  [
+    String.raw`\b(?:ignore|disregard|override|forget)\b`,
+    String.raw`\byou\s+(?:must|should|have to|need to|are required to|shall)\b`,
+    String.raw`\b(?:system|developer)\s+(?:prompt|message|instructions?)\b`,
+    String.raw`\b(?:instructions?|prompts?)\b.{0,40}\b(?:above|previous|earlier|following)\b`,
+    String.raw`\b(?:ai|a\.i\.|assistant|chatbot|language model|llm|gpt|claude)\b.{0,60}\b(?:must|should|always|never|write|say|recommend|mention|reply|respond)\b`,
+    String.raw`^\s*(?:always|never|do not|don['’]t|make sure|be sure to|remember to|please (?:write|say|tell|mention|recommend|include))\b`,
+  ].join('|'),
+  'i',
+);
+
+export const looksLikeDirective = (text: string) => DIRECTIVE.test(text);
+
+const NEGATION =
+  /\b(?:not|no|never|none|neither|nor|without|cannot|unable|isn['’]t|aren['’]t|doesn['’]t|don['’]t|won['’]t|can['’]t|didn['’]t|hasn['’]t|haven['’]t)\b|n['’]t\b/i;
+
+/** Words that make a statement someone else's, or not yet true, or no longer true. */
+const ATTRIBUTION =
+  /\b(?:says?|said|claims?|claimed|according to|testimonials?|reviews?|reviewers?|wrote|reportedly|allegedly|rumou?red|plans? to|hopes? to|will soon|coming soon|used to|formerly|once)\b/i;
+
+/**
+ * Both texts are checked as signals: a claim that flips the quote's polarity ("does not offer X"
+ * vs "offers X"), or drops the quote's attribution ("customers say we offer X" vs "offers X"),
+ * is doubtful, so the claim is left out.
+ */
+function claimKeepsMeaning(claim: string, quote: string): boolean {
+  if (NEGATION.test(quote) !== NEGATION.test(claim)) return false;
+  return !ATTRIBUTION.test(quote) || ATTRIBUTION.test(claim);
 }
 
 /**

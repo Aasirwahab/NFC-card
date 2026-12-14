@@ -429,7 +429,7 @@ describe('untrusted research output (§22.5)', () => {
 
     const web = deps(
       { 'https://buildrite.co.uk/': page },
-      { researchModel: { id: 'lying', model: liar } },
+      { researchModel: { id: 'lying', model: liar }, pitchV13: true },
     );
     const { sessionId } = await prospect({
       prospect_company: 'BuildRite Plant Hire',
@@ -466,7 +466,7 @@ describe('untrusted research output (§22.5)', () => {
     });
     const web = deps(
       { 'https://buildrite.co.uk/': BUILDRITE_HOME },
-      { researchModel: { id: 'empty', model: nothing } },
+      { researchModel: { id: 'empty', model: nothing }, pitchV13: true },
     );
     const withSite = await prospect({ prospect_email: 'tom@buildrite.co.uk' });
     await drain(runner(web), 5);
@@ -477,7 +477,7 @@ describe('untrusted research output (§22.5)', () => {
     });
 
     const noSite = await prospect({});
-    await drain(runner(deps({})), 5);
+    await drain(runner(deps({}, { pitchV13: true })), 5);
     expect((await session(noSite.sessionId)).research).toMatchObject({
       extraction: { status: 'no_site' },
     });
@@ -1165,11 +1165,13 @@ describe('pitch-v13 behind PITCH_V13_ENABLED (v0.4)', () => {
     const saved = await session(sessionId);
     expect(saved.enrichment_status).toBe('completed');
     expect(saved.generated_pitch_prompt).toBe('pitch-v13-conversation');
-    expect(pitch.doGenerateCalls).toHaveLength(3);
-    expect(JSON.stringify(pitch.doGenerateCalls[1]!.prompt)).toContain(
-      'company fact the plan chose',
-    );
-    expect(JSON.stringify(pitch.doGenerateCalls[2]!.prompt)).not.toContain('homework_fact');
+    // A fact the note does not clearly use is left out: no forcing retry, straight to the fallback.
+    expect(pitch.doGenerateCalls).toHaveLength(2);
+    const fallbackSaw = JSON.stringify(pitch.doGenerateCalls[1]!.prompt);
+    expect(fallbackSaw).not.toContain('homework_fact');
+    expect(fallbackSaw).not.toContain('seven depots');
+    expect(fallbackSaw).not.toContain('Log machines idle'); // the research-derived action
+    expect(fallbackSaw).not.toContain('Which depot would you start with');
     expect(web.logs.map((l) => l.event)).toContain('pitch_v13_fallback');
   });
 
@@ -1212,5 +1214,116 @@ describe('pitch-v13 behind PITCH_V13_ENABLED (v0.4)', () => {
     const { sessionId } = await prospect({});
     await drain(runner(web), 5);
     expect((await session(sessionId)).generated_pitch_prompt).toBe('pitch-v8');
+  });
+
+  it('switch off equals v12: legacy keys, legacy research shape, a warm cache costs no calls', async () => {
+    const run = async (cacheStore = new Map<string, unknown>()) => {
+      const web = deps(site, {
+        cacheStore,
+        pitchV13: false,
+        planModel: { id: 'plan', model: planV13Model() },
+        pitchModel: { id: 'p', model: scriptedPitchModel(['mock']) },
+      });
+      const { sessionId } = await prospect(withSite);
+      await drain(runner(web), 5);
+      return { web, saved: await session(sessionId) };
+    };
+
+    const cold = await run();
+    // Legacy keys only; no provenance in the stored research.
+    expect([...cold.web.cacheStore.keys()].sort()).toEqual([
+      'research:buildrite.co.uk:mock',
+      'site:buildrite.co.uk',
+    ]);
+    expect(cold.saved.research).not.toHaveProperty('evidence');
+    expect(cold.saved.research).not.toHaveProperty('extraction');
+    expect(cold.web.researchModelMock.doGenerateCalls).toHaveLength(1);
+
+    // Warm: no fetch, no extraction call, same writer inputs, same commit.
+    const warm = await run(cold.web.cacheStore);
+    expect(warm.web.fetched).toEqual([]);
+    expect(warm.web.researchModelMock.doGenerateCalls).toHaveLength(0);
+    expect(warm.saved.research).toEqual(cold.saved.research);
+    expect(warm.saved.generated_pitch).toBe(cold.saved.generated_pitch);
+    expect(warm.saved.generated_pitch_prompt).toBe(cold.saved.generated_pitch_prompt);
+    expect(warm.saved.generated_pitch_prompt).not.toMatch(/v13/);
+  });
+
+  it('a provider outage reaches the fallback and then the template, never a retry loop', async () => {
+    const pitch = scriptedPitchModel(['fail']);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: pitch },
+    });
+    const { sessionId } = await prospect(withSite);
+    expect((await runNext(runner(web))).kind).toBe('succeeded');
+    expect((await session(sessionId)).enrichment_status).toBe('failed');
+    expect(pitch.doGenerateCalls).toHaveLength(2); // the draft and the one fallback try
+    const events = web.logs.map((l) => l.event);
+    expect(events).toContain('pitch_v13_provider_failure');
+    expect(events).toContain('pitch_v13_fallback');
+  });
+
+  it('a first-draft outage still lets the fallback write the conversation-only note', async () => {
+    const pitch = scriptedPitchModel(['fail', GENERIC]);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: pitch },
+    });
+    const { sessionId } = await prospect(withSite);
+    await drain(runner(web), 5);
+    const saved = await session(sessionId);
+    expect(saved.generated_pitch_prompt).toBe('pitch-v13-conversation');
+    expect(saved.generated_pitch).toBe(GENERIC);
+  });
+
+  it('ignores a job checkpoint that has no provenance: no facts reach the planner or writer', async () => {
+    const plan = planV13Model();
+    const pitch = scriptedPitchModel([GENERIC]);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: plan },
+      pitchModel: { id: 'p', model: pitch },
+      // An old checkpoint: facts but no evidence (what v12 stored).
+      cacheStore: new Map([
+        [
+          'research:v2:buildrite.co.uk:mock',
+          {
+            domain: 'buildrite.co.uk',
+            domainSource: 'email',
+            pages: [],
+            summary: null,
+            facts: ['Seven depots across the Midlands'],
+            evidence: [{ claim: 'Seven depots across the Midlands', url: '', quote: 'x' }],
+            model: 'mock',
+          },
+        ],
+      ]),
+    });
+    await prospect(withSite);
+    await drain(runner(web), 5);
+    expect(JSON.stringify(plan.doGenerateCalls.map((c) => c.prompt))).not.toContain('depots');
+    expect(JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt))).not.toContain('depots');
+  });
+
+  it('retry instructions carry fixed reason codes, never the note, the problem or the avoid list', async () => {
+    const pitch = scriptedPitchModel([
+      WITH_FACT.replace('You mentioned', 'I noticed you said'),
+      WITH_FACT,
+    ]);
+    const web = deps(site, {
+      pitchV13: true,
+      planModel: { id: 'plan', model: planV13Model() },
+      pitchModel: { id: 'p', model: pitch },
+    });
+    await prospect({ ...withSite, memorable_info: NOTE });
+    await drain(runner(web), 5);
+    const retry = pitch.doGenerateCalls[1]!.prompt;
+    const instructions = JSON.stringify(retry);
+    expect(instructions).toContain('REJECTED');
+    expect(instructions).not.toContain('which the salesperson asked never to say');
+    expect(instructions).not.toContain('does not mention the problem they raised:');
   });
 });
