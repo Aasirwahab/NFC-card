@@ -8,6 +8,9 @@ const m = vi.hoisted(() => ({
   recordEvent: vi.fn(),
   setReminder: vi.fn(),
   generateText: vi.fn(),
+  handoffOpen: vi.fn(),
+  facts: vi.fn(),
+  spend: vi.fn(),
 }));
 vi.mock('@/lib/env', () => ({ env: m.env }));
 vi.mock('@/lib/db/server', () => ({
@@ -26,9 +29,11 @@ vi.mock('@/lib/followup/store', () => ({
   saveVersion: m.saveVersion,
   recordEvent: m.recordEvent,
   setReminder: m.setReminder,
+  handoffOpen: m.handoffOpen,
   cancelReminder: vi.fn(),
 }));
-vi.mock('@/lib/security/budget', () => ({ spendDailyBudget: async () => null }));
+vi.mock('@/lib/enrich/person/store', () => ({ loadLeadFacts: m.facts }));
+vi.mock('@/lib/followup/spend', () => ({ spendRefine: m.spend }));
 vi.mock('@/lib/ai/models', () => ({ chatUsesMock: () => false, modelFor: () => ({ model: {} }) }));
 vi.mock('ai', () => ({ generateText: m.generateText }));
 
@@ -63,6 +68,9 @@ beforeEach(() => {
   m.session.mockResolvedValue(lead);
   m.saveVersion.mockResolvedValue(version);
   m.recordEvent.mockResolvedValue('ev');
+  m.handoffOpen.mockResolvedValue('open');
+  m.facts.mockResolvedValue(null);
+  m.spend.mockResolvedValue(null);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -135,12 +143,161 @@ describe('POST /api/sessions/[id]/followup/compose', () => {
     expect(m.saveVersion).not.toHaveBeenCalled();
   });
 
-  it('needs a version for sent, and records replied without one', async () => {
+  it('needs a version to hand off and a hand-off to answer, and records replied without either', async () => {
+    expect((await call({ action: 'event', kind: 'handed_off' })).status).toBe(400);
     expect((await call({ action: 'event', kind: 'marked_sent' })).status).toBe(400);
+    expect((await call({ action: 'event', kind: 'marked_sent', versionId: version })).status).toBe(
+      400,
+    );
     expect((await call({ action: 'event', kind: 'marked_replied' })).status).toBe(200);
-    expect(m.recordEvent).toHaveBeenCalledWith(id, 'u', 'marked_replied', null);
+    expect(m.recordEvent).toHaveBeenCalledWith(id, 'u', 'marked_replied', null, null);
   });
 
+  it('answers a hand-off by its id, never by a version', async () => {
+    const handoff = '33333333-3333-4333-8333-333333333333';
+    expect((await call({ action: 'event', kind: 'marked_sent', handoffId: handoff })).status).toBe(
+      200,
+    );
+    expect(m.recordEvent).toHaveBeenCalledWith(id, 'u', 'marked_sent', null, handoff);
+  });
+});
+
+describe('hand-off recheck', () => {
+  const stored = (channel: string) =>
+    m.readVersion.mockResolvedValue({
+      id: version,
+      channel,
+      origin: 'ai',
+      body: 'Hi Sam',
+      subject: null,
+    });
+
+  it.each(['handoff', 'event'])(
+    'refuses an opted-out, replied or booked lead: %s',
+    async (action) => {
+      stored('email');
+      m.handoffOpen.mockResolvedValue('closed');
+      const body =
+        action === 'handoff'
+          ? { action, versionId: version }
+          : { action, kind: 'handed_off', versionId: version };
+      expect((await call(body)).status).toBe(409);
+      expect(m.recordEvent).not.toHaveBeenCalled();
+    },
+  );
+
+  it('turns a lead closed between the check and the write into a 409', async () => {
+    stored('email');
+    m.recordEvent.mockResolvedValueOnce('closed');
+    expect((await call({ action: 'event', kind: 'handed_off', versionId: version })).status).toBe(
+      409,
+    );
+  });
+
+  it('hands LinkedIn off only to the confirmed profile, read fresh', async () => {
+    stored('linkedin');
+    // Nothing confirmed (an unconfirmed stored URL is not enough): refused and not logged.
+    for (const body of [
+      { action: 'handoff', versionId: version },
+      { action: 'event', kind: 'handed_off', versionId: version },
+    ]) {
+      const response = await call(body);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ error: 'linkedin_unconfirmed' });
+    }
+    expect(m.recordEvent).not.toHaveBeenCalled();
+    // A close, unconfirmed match is not usable for the pitch, so not for hand-off.
+    m.facts.mockResolvedValue({ usedForPitch: false, url: 'https://www.linkedin.com/in/namesake' });
+    expect((await call({ action: 'handoff', versionId: version })).status).toBe(422);
+
+    m.facts.mockResolvedValue({ usedForPitch: true, url: 'https://www.linkedin.com/in/sam-lee' });
+    const ok = await call({ action: 'handoff', versionId: version });
+    expect(await ok.json()).toEqual({ ok: true, linkedin: 'https://www.linkedin.com/in/sam-lee' });
+    expect(m.recordEvent).not.toHaveBeenCalled(); // the check alone logs nothing
+    expect((await call({ action: 'event', kind: 'handed_off', versionId: version })).status).toBe(
+      200,
+    );
+    expect(m.recordEvent).toHaveBeenCalledWith(id, 'u', 'handed_off', version, null);
+  });
+
+  it('does not check LinkedIn for other channels, and 404s a version that is not this lead’s', async () => {
+    stored('whatsapp');
+    expect((await call({ action: 'handoff', versionId: version })).status).toBe(200);
+    expect(m.facts).not.toHaveBeenCalled();
+    m.readVersion.mockResolvedValue(null);
+    expect((await call({ action: 'handoff', versionId: version })).status).toBe(404);
+  });
+});
+
+describe('refine safety and spend', () => {
+  const stored = (body: string) =>
+    m.readVersion.mockResolvedValue({
+      id: version,
+      channel: 'email',
+      origin: 'ai',
+      body,
+      subject: 'Hi',
+    });
+
+  it('never lets the rep’s problem text reach the model through the draft', async () => {
+    m.session.mockResolvedValue({
+      ...lead,
+      problems: [],
+      custom_problems: 'Our Zebra-Quartz line jams',
+    });
+    stored(
+      'Hi Sam,\n\nGood to meet you at Plant Expo. You mentioned our zebra-quartz line jams. Would one day next week work?\n\nZaid',
+    );
+    m.generateText.mockResolvedValue({
+      text: 'Hi Sam, good to meet you at Plant Expo. Would one day next week work? Zaid',
+    });
+    await call({ action: 'refine', versionId: version, kind: 'shorter' });
+    const sent = JSON.stringify(m.generateText.mock.calls).toLowerCase();
+    expect(m.generateText).toHaveBeenCalledTimes(1);
+    expect(sent).not.toContain('zebra');
+    expect(sent).toContain('plant expo');
+  });
+
+  it('keeps Mention off even when the plan holds usable context', async () => {
+    m.session.mockResolvedValue({
+      ...lead,
+      research: {
+        plan: {
+          problem: 'p',
+          why_now: null,
+          constraints: [],
+          best_service: 's',
+          angle: 'a',
+          usable_context: ['They opened a plant in Leeds'],
+          never_mention: [],
+          intent: 'high',
+          next_step: 'n',
+        },
+      },
+    });
+    stored('Hi Sam');
+    expect((await call({ action: 'refine', versionId: version, kind: 'mention' })).status).toBe(
+      422,
+    );
+    expect(m.generateText).not.toHaveBeenCalled();
+    expect(m.spend).not.toHaveBeenCalled();
+  });
+
+  it('stops at the spend cap with the rep’s message, before any model call', async () => {
+    stored('Hi Sam');
+    const { NextResponse } = await import('next/server');
+    m.spend.mockResolvedValue(
+      NextResponse.json({ error: 'daily_limit', message: 'Daily limit reached.' }, { status: 429 }),
+    );
+    const response = await call({ action: 'refine', versionId: version, kind: 'shorter' });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ message: 'Daily limit reached.' });
+    expect(m.generateText).not.toHaveBeenCalled();
+    expect(m.saveVersion).not.toHaveBeenCalled();
+  });
+});
+
+describe('reminders and ownership', () => {
   it('validates the reminder time and zone, and reports a closed lead', async () => {
     const soon = new Date(Date.now() + 3_600_000).toISOString();
     expect(

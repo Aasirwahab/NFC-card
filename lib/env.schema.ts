@@ -94,6 +94,13 @@ export const serverEnvSchema = z
         .default('false')
         .transform((v) => v === 'true'),
     ),
+    /** Follow-up rewrites a rep may spend per day, and all reps together. Each rewrite is a paid model call. */
+    FOLLOWUP_REFINE_DAILY_PER_REP: blankAsUnset(
+      z.coerce.number().int().min(0).max(1000).default(30),
+    ),
+    FOLLOWUP_REFINE_DAILY_ACCOUNT: blankAsUnset(
+      z.coerce.number().int().min(0).max(100000).default(300),
+    ),
     /** Pinned, because an alias like ~typesafe/jev-latest can change behaviour under us. */
     JEV_MODEL: blankAsUnset(z.string().default('typesafe/jev-1.13')),
 

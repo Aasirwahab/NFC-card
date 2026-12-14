@@ -26,7 +26,7 @@ export type ComposerState = {
   /** The latest version per channel. */
   latest: Partial<Record<ComposerChannel, StoredVersion>>;
   /** A hand-off with no answer yet: "Did you send it?" stays until answered. */
-  pending: { versionId: string; channel: ComposerChannel; at: string } | null;
+  pending: { handoffId: string; versionId: string; channel: ComposerChannel; at: string } | null;
   reminder: {
     dueAt: string;
     timezone: string;
@@ -43,6 +43,7 @@ const asChannel = (c: string | null) =>
 /** Pure: the unanswered hand-off is the newest of handed_off / not_sent / marked_sent, if it is a hand-off. */
 export function pendingHandoff(
   events: {
+    id: string;
     kind: string;
     draft_version_id: string | null;
     channel: string | null;
@@ -52,7 +53,7 @@ export function pendingHandoff(
   const last = events.find((e) => ['handed_off', 'not_sent', 'marked_sent'].includes(e.kind));
   const channel = asChannel(last?.channel ?? null);
   return last?.kind === 'handed_off' && last.draft_version_id && channel
-    ? { versionId: last.draft_version_id, channel, at: last.created_at }
+    ? { handoffId: last.id, versionId: last.draft_version_id, channel, at: last.created_at }
     : null;
 }
 
@@ -67,7 +68,7 @@ export async function loadComposerState(sessionId: string): Promise<ComposerStat
       .limit(100),
     db
       .from('followup_events')
-      .select('kind, draft_version_id, channel, created_at')
+      .select('id, kind, draft_version_id, channel, created_at')
       .eq('session_id', sessionId)
       .order('created_at', { ascending: false })
       .limit(50),
@@ -157,15 +158,31 @@ export async function recordEvent(
   userId: string,
   kind: FollowupEventKind,
   versionId: string | null,
-): Promise<string | null> {
+  handoffId: string | null = null,
+): Promise<string | null | 'closed'> {
   const { data, error } = await serviceClient().rpc('followup_record', {
     p_session_id: sessionId,
     p_user_id: userId,
     p_kind: kind,
     p_version_id: versionId,
+    ...(handoffId ? { p_handoff_id: handoffId } : {}),
   });
+  if (error?.message?.includes('followup_closed')) return 'closed';
   if (error) throw new Error(`followup_record failed: ${error.message}`);
   return data;
+}
+
+/** The recheck right before a hand-off: 'open', 'closed' (replied, opted out or booked), or null (not the rep's live lead). */
+export async function handoffOpen(
+  sessionId: string,
+  userId: string,
+): Promise<'open' | 'closed' | null> {
+  const { data, error } = await serviceClient().rpc('followup_handoff_open', {
+    p_session_id: sessionId,
+    p_user_id: userId,
+  });
+  if (error) throw new Error(`followup_handoff_open failed: ${error.message}`);
+  return data === 'open' || data === 'closed' ? data : null;
 }
 
 /** 'closed' when the lead already replied, opted out or booked. */
@@ -201,7 +218,7 @@ export async function cancelReminder(sessionId: string, userId: string): Promise
 export async function dueReminders(userId: string, now: Date) {
   const { data, error } = await serviceClient()
     .from('followup_reminders')
-    .select('session_id, due_at, channel')
+    .select('session_id, due_at, channel, draft_version_id')
     .eq('user_id', userId)
     .eq('status', 'pending')
     .lte('due_at', now.toISOString())

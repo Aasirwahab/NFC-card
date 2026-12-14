@@ -163,6 +163,7 @@ describe('the photo never reaches a public surface', () => {
       'app/api/sessions/[id]/profile/route.ts',
       'app/api/sessions/[id]/route.ts',
       'lib/env.schema.ts',
+      'lib/followup/context.ts',
       'lib/jobs/handlers.ts',
     ]);
   });
@@ -177,7 +178,11 @@ describe('the photo never reaches a public surface', () => {
       .filter((f) => /\blead_profile\b|loadLeadFacts/.test(readFileSync(f, 'utf8')))
       .map(rel)
       .filter((f) => !f.startsWith('lib/db/types') && !f.startsWith('lib/enrich/person/'));
-    expect(readers).toEqual(['app/(app)/sessions/[id]/edit/about-them.tsx']);
+    // The follow-up composer reads only the confirmed profile's URL, for the rep's own hand-off.
+    expect(readers).toEqual([
+      'app/(app)/sessions/[id]/edit/about-them.tsx',
+      'lib/followup/context.ts',
+    ]);
   });
 
   it('the CSV export has no profile column', () => {

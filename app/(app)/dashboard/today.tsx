@@ -136,7 +136,7 @@ export function Today({
           {due.map((item) => (
             <Link
               key={item.sessionId}
-              href={tabHref(item.sessionId, 'follow')}
+              href={`${tabHref(item.sessionId, 'follow')}&reminder=${item.versionId}`}
               className={`${styles.tile} flex min-h-11 items-center justify-between gap-2`}
             >
               <bdi dir="auto" className="min-w-0 truncate">

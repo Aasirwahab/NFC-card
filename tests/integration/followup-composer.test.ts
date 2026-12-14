@@ -36,13 +36,15 @@ const record = (
   userId: string,
   kind: string,
   version: string | null,
+  handoff: string | null = null,
 ) =>
   db
-    .query<{ id: string | null }>('select public.followup_record($1, $2, $3, $4) as id', [
+    .query<{ id: string | null }>('select public.followup_record($1, $2, $3, $4, $5) as id', [
       sessionId,
       userId,
       kind,
       version,
+      handoff,
     ])
     .then((r) => r.rows[0]!.id);
 
@@ -69,7 +71,7 @@ describe('follow-up composer schema', () => {
 
   beforeAll(async () => {
     db = await createTestDb();
-    rep = await seedFixture(db, { cards: 8 });
+    rep = await seedFixture(db, { cards: 11 });
     other = await seedFixture(db, { cards: 2 });
   });
   afterAll(async () => db.close());
@@ -114,15 +116,15 @@ describe('follow-up composer schema', () => {
     const id = await lead(db, rep.userId, rep.eventId, rep.codes[2]!);
     const version = (await save(db, id, rep.userId, 'email', 'Hello'))!;
     await remind(db, id, rep.userId, version);
-    await record(db, id, rep.userId, 'handed_off', version);
+    const handoff = (await record(db, id, rep.userId, 'handed_off', version))!;
 
     // The other rep through the server functions: nothing happens.
     expect(await save(db, id, other.userId, 'email', 'Hijack')).toBeNull();
-    expect(await record(db, id, other.userId, 'marked_sent', version)).toBeNull();
+    expect(await record(db, id, other.userId, 'marked_sent', null, handoff)).toBeNull();
     expect(await remind(db, id, other.userId, version)).toBeNull();
     // A version from another lead cannot be bound to this one.
     const theirs = await lead(db, other.userId, other.eventId, other.codes[0]!);
-    expect(await record(db, theirs, other.userId, 'marked_sent', version)).toBeNull();
+    expect(await record(db, theirs, other.userId, 'marked_sent', null, handoff)).toBeNull();
 
     // No API role can read these tables (T-017): the signed-in role is refused outright.
     await db.exec('set role authenticated');
@@ -181,26 +183,110 @@ describe('follow-up composer schema', () => {
     }
   });
 
-  it('binds sent to the version and channel, ends the reminder, and stamps the session once', async () => {
+  it('answers one hand-off once, binds it to its version and channel, and ends only its own reminder', async () => {
     const id = await lead(db, rep.userId, rep.eventId, rep.codes[3]!);
     const version = (await save(db, id, rep.userId, 'whatsapp', 'Hi'))!;
-    await remind(db, id, rep.userId, version);
-    expect(await record(db, id, rep.userId, 'marked_sent', version)).toBeTruthy();
-    expect(await record(db, id, rep.userId, 'marked_sent', version)).toBeTruthy();
-    expect(await reminders(db, id)).toEqual([{ status: 'done', ended_reason: 'sent' }]);
+    const handoff = (await record(db, id, rep.userId, 'handed_off', version))!;
+    // A reminder pinned to a DIFFERENT version is not the send's to clear.
+    const elsewhere = (await save(db, id, rep.userId, 'email', 'Other'))!;
+    await remind(db, id, rep.userId, elsewhere);
+    const first = await record(db, id, rep.userId, 'marked_sent', null, handoff);
+    const again = await record(db, id, rep.userId, 'marked_sent', null, handoff);
+    expect(first).toBeTruthy();
+    expect(again).toBe(first);
+    expect(await reminders(db, id)).toEqual([{ status: 'pending', ended_reason: null }]);
     const events = await db.query(
-      `select kind, channel, draft_version_id = $2 as bound from public.followup_events where session_id = $1`,
-      [id, version],
+      `select kind, channel, draft_version_id = $2 as bound, handoff_id = $3 as answers
+         from public.followup_events where session_id = $1 and kind = 'marked_sent'`,
+      [id, version, handoff],
     );
     expect(events.rows).toEqual([
-      { kind: 'marked_sent', channel: 'whatsapp', bound: true },
-      { kind: 'marked_sent', channel: 'whatsapp', bound: true },
+      { kind: 'marked_sent', channel: 'whatsapp', bound: true, answers: true },
     ]);
     const sent = await db.query(
       "select count(*)::int as n from public.session_events where session_id = $1 and type = 'followup_sent'",
       [id],
     );
     expect(sent.rows).toEqual([{ n: 1 }]);
+    // A new hand-off is a new send; the reminder pinned to its version is the one that ends.
+    await remind(db, id, rep.userId, version);
+    const second = (await record(db, id, rep.userId, 'handed_off', version))!;
+    expect(await record(db, id, rep.userId, 'marked_sent', null, second)).not.toBe(first);
+    expect(await reminders(db, id)).toEqual([
+      { status: 'cancelled', ended_reason: 'replaced' },
+      { status: 'done', ended_reason: 'sent' },
+    ]);
+    // An answer needs a hand-off: a version id alone records nothing.
+    expect(await record(db, id, rep.userId, 'marked_sent', version)).toBeNull();
+  });
+
+  it('rechecks right before a hand-off: replied, opted out, booked and erased leads are refused', async () => {
+    const open = (id: string) =>
+      db
+        .query<{ s: string | null }>('select public.followup_handoff_open($1, $2) as s', [
+          id,
+          rep.userId,
+        ])
+        .then((r) => r.rows[0]!.s);
+    const live = await lead(db, rep.userId, rep.eventId, rep.codes[8]!);
+    const version = (await save(db, live, rep.userId, 'email', 'Hi'))!;
+    expect(await open(live)).toBe('open');
+    expect(await record(db, live, rep.userId, 'handed_off', version)).toBeTruthy();
+
+    await db.query("update public.sessions set followup_outcome = 'dropped' where id = $1", [live]);
+    expect(await open(live)).toBe('closed');
+    await expect(record(db, live, rep.userId, 'handed_off', version)).rejects.toThrow(
+      /followup_closed/,
+    );
+    await db.query("update public.sessions set followup_outcome = 'replied' where id = $1", [live]);
+    await expect(record(db, live, rep.userId, 'handed_off', version)).rejects.toThrow(
+      /followup_closed/,
+    );
+
+    const booked = await lead(db, rep.userId, rep.eventId, rep.codes[9]!);
+    const v2 = (await save(db, booked, rep.userId, 'email', 'Hi'))!;
+    await record(db, booked, rep.userId, 'marked_booked', null);
+    expect(await open(booked)).toBe('closed');
+    await expect(record(db, booked, rep.userId, 'handed_off', v2)).rejects.toThrow(
+      /followup_closed/,
+    );
+
+    await db.query('update public.sessions set erasure_requested_at = now() where id = $1', [live]);
+    expect(await open(live)).toBeNull();
+    expect(await record(db, live, rep.userId, 'handed_off', version)).toBeNull();
+  });
+
+  it('runbook rollback step leaves v0.3 one draft per lead: the newest LinkedIn or email, sent carried over', async () => {
+    const runbook = readFileSync('docs/RELEASE-v0.4.0.md', 'utf8');
+    const step = /## 2b\.[\s\S]*?```sql\n([\s\S]*?)```/.exec(runbook)![1]!;
+    const id = await lead(db, rep.userId, rep.eventId, rep.codes[10]!);
+    const older = (await save(db, id, rep.userId, 'email', 'Older email'))!;
+    await save(db, id, rep.userId, 'linkedin', 'Newest linkedin');
+    await save(db, id, rep.userId, 'whatsapp', 'Chat only');
+    const at = (channel: string, minutes: number, sent: boolean) =>
+      db.query(
+        `update public.followup_drafts set generated_at = now() - make_interval(mins => $3),
+                sent_at = case when $4 then now() else null end
+          where session_id = $1 and channel = $2`,
+        [id, channel, minutes, sent],
+      );
+    await at('email', 30, false);
+    await at('linkedin', 20, false);
+    await at('whatsapp', 10, true); // the newest of all, and the only one marked sent
+    const handoff = (await record(db, id, rep.userId, 'handed_off', older))!;
+    expect(handoff).toBeTruthy();
+
+    await db.exec(step);
+    await db.exec(step); // safe to run twice
+    const left = await db.query(
+      'select channel, draft_text, sent_at is not null as sent from public.followup_drafts where session_id = $1',
+      [id],
+    );
+    expect(left.rows).toEqual([{ channel: 'linkedin', draft_text: 'Newest linkedin', sent: true }]);
+    // v0.3's marking still works on the one row.
+    expect(
+      (await db.query('select public.mark_followup_sent($1, $2) as ok', [id, rep.userId])).rows,
+    ).toEqual([{ ok: true }]);
   });
 
   it('cancels the reminder on reply, booking, opt-out, removal request, and deletes it with the lead', async () => {

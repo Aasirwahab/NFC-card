@@ -52,6 +52,7 @@ export function Composer({
   contacts,
   initialChannel,
   ai: initialAi,
+  pinned,
   point,
   state,
   closed,
@@ -64,6 +65,14 @@ export function Composer({
   initialChannel: ComposerChannel;
   /** The app's draft per channel: the latest stored AI version, else the template (not yet stored). */
   ai: Record<ComposerChannel, Ai>;
+  /** Opened from Today's reminder: the exact version (and its channel) the reminder pinned. */
+  pinned: {
+    versionId: string;
+    channel: ComposerChannel;
+    origin: 'ai' | 'own';
+    body: string;
+    subject: string | null;
+  } | null;
   /** The approved point Mention may add; null = no Mention button. */
   point: string | null;
   state: ComposerState;
@@ -79,11 +88,25 @@ export function Composer({
 
   const [channel, setChannel] = useState(initialChannel);
   const [mode, setMode] = useState<'ai' | 'own'>(
-    state.latest[initialChannel]?.origin === 'own' ? 'own' : 'ai',
+    (pinned?.origin ?? state.latest[initialChannel]?.origin) === 'own' ? 'own' : 'ai',
   );
-  const [ai, setAi] = useState(initialAi);
+  const [ai, setAi] = useState<Record<ComposerChannel, Ai>>(
+    pinned?.origin === 'ai'
+      ? {
+          ...initialAi,
+          [pinned.channel]: {
+            body: pinned.body,
+            subject: pinned.subject,
+            versionId: pinned.versionId,
+          },
+        }
+      : initialAi,
+  );
   // The rep's own words survive a channel change: one text, one subject.
-  const ownStart = Object.values(state.latest).find((v) => v?.origin === 'own');
+  const ownStart =
+    pinned?.origin === 'own'
+      ? pinned
+      : Object.values(state.latest).find((v) => v?.origin === 'own');
   const [own, setOwn] = useState(ownStart?.body ?? '');
   const [subject, setSubject] = useState(ownStart?.subject ?? initialAi.email.subject ?? '');
   const ownSaved = useRef<{ key: string; id: string } | null>(null);
@@ -91,12 +114,16 @@ export function Composer({
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [due, setDue] = useState('');
+  // The server has rechecked and the link is built from the saved version; the next tap opens it.
+  const [ready, setReady] = useState<{ key: string; versionId: string; href: string } | null>(null);
 
   const body = mode === 'ai' ? ai[channel].body : own;
   const subj = channel === 'email' ? (mode === 'ai' ? ai.email.subject : subject) : null;
   const block = handoffBlock(channel, body, subj);
   const reachable = Boolean(contacts[channel]);
   const href = handoffHref(channel, contacts, body, subj);
+  const key = JSON.stringify([channel, body, subj]);
+  const live = ready?.key === key ? ready : null;
 
   async function run<T>(label: string, work: () => Promise<T>): Promise<T | null> {
     if (busy) return null;
@@ -108,10 +135,12 @@ export function Composer({
       const status = caught instanceof ApiError ? caught.status : 0;
       setMessage(
         status === 409
-          ? 'This follow-up is already closed.'
-          : status === 429
-            ? 'That is enough rewrites for today.'
-            : 'Could not save. Try again.',
+          ? 'This follow-up is already closed. Nothing was opened.'
+          : status === 429 && caught instanceof ApiError
+            ? caught.message
+            : status === 422 && caught instanceof ApiError && channel === 'linkedin'
+              ? 'LinkedIn needs a confirmed profile. Confirm it in Details first.'
+              : 'Could not save. Try again.',
       );
       return null;
     } finally {
@@ -147,21 +176,45 @@ export function Composer({
     return saved.version;
   }
 
-  async function handoff() {
+  /** Tap 1: save, and have the server recheck. Nothing opens and nothing is logged yet. */
+  async function prepare() {
     if (!href) return;
-    await run('handoff', async () => {
+    await run('prepare', async () => {
       const id = await version();
-      if (copiesFirst(channel)) {
-        try {
-          await navigator.clipboard.writeText(body);
-        } catch {
-          setMessage('Could not copy. Select the text and copy it yourself.');
-        }
-      }
-      await apiSend(api, 'POST', { action: 'event', kind: 'handed_off', versionId: id });
-      setPending({ versionId: id, channel, at: new Date().toISOString() });
-      if (channel === 'linkedin') window.open(href, '_blank', 'noopener,noreferrer');
-      else window.location.href = href;
+      const checked = await apiSend<{ linkedin: string | null }>(api, 'POST', {
+        action: 'handoff',
+        versionId: id,
+      });
+      // LinkedIn opens the profile the server confirmed just now, not the one on this page.
+      const link = handoffHref(channel, { ...contacts, linkedin: checked.linkedin }, body, subj);
+      if (link) setReady({ key, versionId: id, href: link });
+    });
+  }
+
+  /**
+   * Tap 2: copy and open in the tap itself (browsers block both after an await), then log
+   * "opened". If the phone still blocks it, the button stays and the rep taps again.
+   */
+  function open() {
+    if (!live) return;
+    if (copiesFirst(channel))
+      navigator.clipboard
+        ?.writeText(body)
+        .catch(() => setMessage('Could not copy. Select the text and copy it yourself.'));
+    if (channel === 'linkedin') window.open(live.href, '_blank', 'noopener,noreferrer');
+    else window.location.href = live.href;
+    void run('handoff', async () => {
+      const logged = await apiSend<{ id: string }>(api, 'POST', {
+        action: 'event',
+        kind: 'handed_off',
+        versionId: live.versionId,
+      });
+      setPending({
+        handoffId: logged.id,
+        versionId: live.versionId,
+        channel,
+        at: new Date().toISOString(),
+      });
     });
   }
 
@@ -172,7 +225,7 @@ export function Composer({
       await apiSend(api, 'POST', {
         action: 'event',
         kind: sent ? 'marked_sent' : 'not_sent',
-        versionId: asked.versionId,
+        handoffId: asked.handoffId,
       });
       // An open ask from the prospect is completed by the send, as before.
       if (sent && request)
@@ -399,10 +452,19 @@ export function Composer({
           type="button"
           className={`${signal.primary} mt-3 w-full`}
           disabled={!href || busy !== null}
-          onClick={() => void handoff()}
+          onClick={() => (live ? open() : void prepare())}
         >
-          {busy === 'handoff' ? 'Opening…' : handoffLabel[channel]}
+          {busy === 'prepare'
+            ? 'Checking…'
+            : live
+              ? handoffLabel[channel]
+              : `Get ${composerChannelLabels[channel]} ready`}
         </button>
+        {live ? (
+          <p role="status" className="text-ink-2 mt-2 text-sm">
+            Ready. Tap to open. Did not open? Tap again.
+          </p>
+        ) : null}
         {channel === 'sms' ? (
           <p className="text-ink-2 mt-2 text-sm">
             Messages opens empty on some phones: paste the copied text.

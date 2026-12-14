@@ -16,6 +16,27 @@ The v0.3 build keeps working on the new schema: it never reads the new tables, `
 
 `FOLLOWUP_COMPOSER_ENABLED` (default off). Off: the v0.3 Reach by dock, no Today reminders, and `POST /api/sessions/[id]/followup/compose` answers 404. Turn it on per environment after the migration; turn it off to fall back during an event. Reminders already set stay in the database and reappear when it is on again.
 
+## 2b. Rolling the app back to v0.3 after the composer was on
+
+The migration stays (it is additive), but once reps used the composer a lead can hold several `followup_drafts` rows (one per channel, including WhatsApp and Text). The v0.3 build reads one row per lead, would list every channel's draft on Today, and its `mark_followup_sent` marks all of them sent. The old build cannot be changed, so run this once, after setting `FOLLOWUP_COMPOSER_ENABLED=false` and before the v0.3 build serves traffic. It keeps each lead's newest LinkedIn or email draft (carrying over "sent"), and removes the other channels' drafts with their versions, reminders and hand-off history (all cascade). Re-run it if the composer was turned on again in between.
+
+```sql
+update public.followup_drafts k
+   set sent_at = s.sent_at
+  from (select session_id, max(sent_at) as sent_at from public.followup_drafts group by session_id) s
+ where k.session_id = s.session_id and k.sent_at is null and s.sent_at is not null;
+
+delete from public.followup_drafts
+ where id not in (
+   select distinct on (session_id) id from public.followup_drafts
+    where channel in ('linkedin', 'email')
+    order by session_id, generated_at desc, id);
+```
+
+Chosen over changing the read path because the code that needs the fix is the old build, which we cannot patch. The SQL is covered by `tests/integration/followup-composer.test.ts`. Outcomes recorded as replied or booked stay on the lead and are not touched.
+
 ## 3. Not in this slice
 
-Reminder email (waits for Resend DNS), legal pack (Art. 14 notice, PECR opt-out line), refine spend ledger (uses the per-rep daily count `followupRefine`, 60/day).
+Reminder email (waits for Resend DNS), legal pack (Art. 14 notice, PECR opt-out line), a refine spend ledger in money (rewrites are capped by count: `FOLLOWUP_REFINE_DAILY_PER_REP`, default 30, and `FOLLOWUP_REFINE_DAILY_ACCOUNT`, default 300 across all reps; 0 turns rewrites off), and the Mention button (hidden until it can use approved evidence with a stored source).
+
+LinkedIn hand-off needs the lead's confirmed person profile, which needs `PERSON_ENRICH_ENABLED` and `APIFY_TOKEN`. With either missing there is no LinkedIn button.

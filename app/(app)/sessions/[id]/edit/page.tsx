@@ -43,8 +43,8 @@ import { PlanSection } from './plan-section';
 import { readPlan } from '@/lib/enrich/plan';
 import { AboutThem } from './about-them';
 import { Composer } from './composer';
-import { loadComposerState } from '@/lib/followup/store';
-import { aiDraft, approvedPoint } from '@/lib/followup/context';
+import { loadComposerState, readVersion } from '@/lib/followup/store';
+import { aiDraft, approvedPoint, confirmedLinkedin } from '@/lib/followup/context';
 import {
   bestChannel,
   composerChannels,
@@ -71,7 +71,7 @@ export default async function EditSessionPage({
   const rep = await requireRep();
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const { registered, tab: tabParam } = await searchParams;
+  const { registered, tab: tabParam, reminder: reminderParam } = await searchParams;
 
   const session = await getSessionForRep(rep.userId, id);
   if (!session) notFound();
@@ -186,15 +186,39 @@ export default async function EditSessionPage({
       ? await loadComposerState(id)
       : null;
   const composerContactsFor = composerState
-    ? composerContacts(session, ask ? { channel: ask.channel, contact: ask.contact } : null)
+    ? composerContacts(
+        session,
+        ask ? { channel: ask.channel, contact: ask.contact } : null,
+        await confirmedLinkedin(id),
+      )
     : null;
+  // Today's reminder opens the exact version and channel it pinned, not the general composer.
+  const pinned =
+    composerState?.reminder && reminderParam === composerState.reminder.versionId
+      ? await readVersion(id, composerState.reminder.versionId)
+      : null;
   const reach =
     composerState && composerContactsFor ? (
       <Composer
         sessionId={id}
         first={first}
         contacts={composerContactsFor}
-        initialChannel={bestChannel(composerContactsFor, toComposerChannel(channel))}
+        pinned={
+          pinned
+            ? {
+                versionId: pinned.id,
+                channel: pinned.channel as ComposerChannel,
+                origin: pinned.origin === 'own' ? 'own' : 'ai',
+                body: pinned.body,
+                subject: pinned.subject,
+              }
+            : null
+        }
+        initialChannel={
+          pinned
+            ? (pinned.channel as ComposerChannel)
+            : bestChannel(composerContactsFor, toComposerChannel(channel))
+        }
         ai={
           Object.fromEntries(
             composerChannels.map((c) => {
@@ -211,7 +235,7 @@ export default async function EditSessionPage({
             { body: string; subject: string | null; versionId: string | null }
           >
         }
-        point={approvedPoint(session)}
+        point={approvedPoint()}
         state={composerState}
         closed={
           session.followup_outcome === 'replied' ? 'replied' : activeBooking ? 'booked' : null
