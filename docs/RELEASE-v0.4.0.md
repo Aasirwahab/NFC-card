@@ -4,18 +4,21 @@ Applies after every v0.3.0 step (`docs/RELEASE-v0.3.0.md`) is live.
 
 ## 1. Migrations
 
-| #   | File                               | When          | What                                                                                                                                                                                                                                                   |
-| --- | ---------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | `20261214090000_followup_composer` | before deploy | Follow-up drafts per lead + channel (email, WhatsApp, SMS, LinkedIn), draft versions, outcome events, reminders; backfills old drafts and sent/replied markers; replaces `save_followup_draft`. Additive for the old build. Needs `lock_session_tree`. |
-| 2   | `20261214130000_staff_alerts`      | before deploy | System alerts card on /ops: `staff_alerts` table (service-only, RLS on) and `record_staff_alert()`. Additive; the old build never touches it.                                                                                                          |
+| #   | File                                 | When          | What                                                                                                                                                                                                                                                   |
+| --- | ------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `20261214090000_followup_composer`   | before deploy | Follow-up drafts per lead + channel (email, WhatsApp, SMS, LinkedIn), draft versions, outcome events, reminders; backfills old drafts and sent/replied markers; replaces `save_followup_draft`. Additive for the old build. Needs `lock_session_tree`. |
+| 2   | `20261214120000_followup_model_safe` | before deploy | Adds the `model_safe` revision status so older AI drafts (which may contain custom problem text) are never sent to the model again. Additive; rollback-safe.                                                                                           |
+| 3   | `20261214130000_staff_alerts`        | before deploy | System alerts card on /ops: `staff_alerts` table (service-only, RLS on) and `record_staff_alert()`. Additive; the old build never touches it.                                                                                                          |
 
-Apply `20261214120000_followup_model_safe` after step 1 and before deploying this composer. It adds the model-safe revision status used to protect older drafts; rolling the app back is safe with the expanded check.
+Apply all three in timestamp order (090000, 120000, 130000) before deploying. It adds the model-safe revision status used to protect older drafts; rolling the app back is safe with the expanded check.
 
 Step 1 drops and re-adds the `followup_drafts` channel check and swaps its unique index from `(session_id)` to `(session_id, channel)`; `followup_drafts` is small, run it with the file's `lock_timeout = '5s'` in one transaction. Its new foreign keys briefly lock writes to `sessions`, `bookings` (trigger) and `auth.users`. The file has a `BEGIN ROLLBACK` header; rolling back keeps only the oldest draft per lead.
 
 The v0.3 build keeps working on the new schema: it never reads the new tables, `save_followup_draft` keeps its signature, and `mark_followup_sent` still updates `followup_drafts.sent_at`.
 
 ## 2. Kill switch
+
+`PITCH_V13_ENABLED` (default off; needs `PLAN_PITCH_ENABLED`). Off: the v12 plan-first pitch, unchanged. Stays OFF until the blind re-test after bb924259 passes. Caps: `PITCH_V13_MAX_CALLS_PER_LEAD` (8), `PITCH_V13_MAX_CALLS_PER_ACCOUNT_DAY` (300); a cap hit or counter-store failure falls back to v12 and raises `pitch_v13_cap_reached`.
 
 `FOLLOWUP_COMPOSER_ENABLED` (default off). Off: the v0.3 Reach by dock, no Today reminders, and `POST /api/sessions/[id]/followup/compose` answers 404. Turn it on per environment after the migration; turn it off to fall back during an event. Reminders already set stay in the database and reappear when it is on again.
 
