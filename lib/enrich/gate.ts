@@ -25,6 +25,7 @@ export type GateCheck =
   | 'empty'
   | 'references_problem'
   | 'echoes_note'
+  | 'note_fact'
   | 'echoes_input'
   | 'placeholder_or_tell'
   | 'competitor_framing'
@@ -386,6 +387,111 @@ export function mentionsPrivateItem(
   return whole || hit.length >= 2 || single;
 }
 
+// ------------------------------------------- facts found only in the private note
+
+/**
+ * The private note may steer the angle, never the words (T-099, option A). These are the
+ * specific facts a note holds — numbers, money, timing, names — matched by meaning, so
+ * "team of 12" and "a team of twelve" are the same fact.
+ */
+const NUMBER_WORDS: Record<string, string> = Object.fromEntries(
+  (
+    'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen ' +
+    'sixteen seventeen eighteen nineteen twenty'
+  )
+    .split(' ')
+    .map((w, i) => [w, String(i + 1)])
+    .concat([
+      ['thirty', '30'],
+      ['forty', '40'],
+      ['fifty', '50'],
+      ['hundred', '100'],
+      ['thousand', '1000'],
+      ['dozen', '12'],
+    ]),
+);
+const NUMBER = new RegExp(
+  `\\d[\\d,]*(?:\\.\\d+)?|\\b(?:${Object.keys(NUMBER_WORDS).join('|')})\\b`,
+  'gi',
+);
+/** Money and budget, by meaning: "tight budget", "limited budget", "cost-conscious" are one fact. */
+const MONEY =
+  /[£$€]|\b(?:budget(?:s|ary)?|afford(?:able)?|cost[- ](?:conscious|sensitive|effective)|cheap(?:er|ly)?|inexpensive|frugal|money|funding|tight on (?:cash|money|funds)|limited means|shoestring|pricey|expensive)\b/i;
+const MONTHS =
+  'january february march april june july august september october november december'.split(' ');
+const WEEKDAYS = 'monday tuesday wednesday thursday friday saturday sunday'.split(' ');
+/** "May" is also a verb, so only the capitalised word counts as the month. */
+const TIMING = new RegExp(
+  `\\b(?:${[...MONTHS, ...WEEKDAYS].join('|')})\\b|\\bMay\\b|\\b(?:next|this|end of (?:the )?)\\s*(?:week|month|quarter|year)\\b|\\bQ[1-4]\\b|\\b20\\d\\d\\b`,
+  'gi',
+);
+
+function numbersIn(text: string): Set<string> {
+  return new Set(
+    (text.match(NUMBER) ?? []).map((n) => NUMBER_WORDS[n.toLowerCase()] ?? n.replace(/,/g, '')),
+  );
+}
+function timingIn(text: string): Set<string> {
+  return new Set((text.match(TIMING) ?? []).map((t) => t.toLowerCase().replace(/\s+/g, ' ')));
+}
+/** Capitalised words in the note that name someone or something: not "I", not a sentence's
+ *  first word (unless it is a known first name), not a month or weekday (timing covers those). */
+function namesIn(note: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of note.matchAll(/\b[A-Z]\p{L}+/gu)) {
+    const before = note.slice(0, m.index).trimEnd();
+    const starts = before === '' || /[.!?;:\n]$/.test(before);
+    if (timingIn(m[0]).size > 0) continue;
+    if (!starts || FIRST_NAMES.has(m[0])) out.add(m[0].toLowerCase());
+  }
+  return out;
+}
+
+export type NoteFacts = { numbers: string[]; money: boolean; timing: string[]; names: string[] };
+
+/**
+ * The facts that appear in the private note and NOT in what the prospect can already see
+ * (`publicText`: the "Shown to them" text, topics, company research, confirmed profile facts).
+ * A fact that is public may be used; a note-only fact may never reach the page.
+ */
+export function noteOnlyFacts(note: string | null, publicText: string): NoteFacts {
+  if (!note) return { numbers: [], money: false, timing: [], names: [] };
+  const pubNumbers = numbersIn(publicText);
+  const pubTiming = timingIn(publicText);
+  const pubWords = new Set(normWords(publicText));
+  return {
+    numbers: [...numbersIn(note)].filter((n) => !pubNumbers.has(n)),
+    money: MONEY.test(note) && !MONEY.test(publicText),
+    timing: [...timingIn(note)].filter((t) => !pubTiming.has(t)),
+    names: [...namesIn(note)].filter((n) => !pubWords.has(n)),
+  };
+}
+
+/** True when `text` states any of the note-only facts. */
+export function repeatsNoteFacts(text: string, facts: NoteFacts): boolean {
+  const nums = numbersIn(text);
+  const times = timingIn(text);
+  const words = new Set(normWords(text));
+  return (
+    facts.numbers.some((n) => nums.has(n)) ||
+    (facts.money && MONEY.test(text)) ||
+    facts.timing.some((t) => times.has(t)) ||
+    facts.names.some((n) => words.has(n))
+  );
+}
+
+/** Everything the prospect can already see, so a fact found here is not the note's secret. */
+export function publicText(brief: Brief): string {
+  return [
+    briefText(brief),
+    brief.prospect.firstName,
+    brief.rep.fullName,
+    ...(brief.personFacts ?? []),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 // ----------------------------------------------------------------- the gate
 
 /** A run of this many words copied from the private note is an echo, however it is framed. */
@@ -482,6 +588,16 @@ export function qualityGate(
       // Fixed text only: the matched words must never reach a retry prompt, a log or the database.
       fail('echoes_note', 'names a private detail from the note');
     }
+  }
+  //     (c) Option A: the note may choose the angle, but none of its specific facts (a number,
+  //     money or budget, a date or month, a name) may appear unless the prospect can already
+  //     see it. Fixed text again, so no note word reaches the retry prompt or the database.
+  //     Its own check: it fails a drafted pitch, but a rep's own edit only gets a warning.
+  if (repeatsNoteFacts(trimmed, noteOnlyFacts(brief.privateNote, publicText(brief)))) {
+    fail(
+      'note_fact',
+      'repeats a fact from the private note (a number, budget, date, month or name): use the note only to choose the angle and leave all its facts out',
+    );
   }
 
   // 2b. Rep inputs are for meaning, tone and voice, never for quoting: an eight-word run of

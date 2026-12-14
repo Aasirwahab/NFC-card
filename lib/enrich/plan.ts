@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { mentionsPrivateItem } from './gate';
+import { mentionsPrivateItem, repeatsNoteFacts, type NoteFacts } from './gate';
 
 /**
  * Step 4b: the plan the pitch is written from (pitch-v9). A short, structured read of the
@@ -23,7 +23,7 @@ export const planSchema = z.object({
     .string()
     .max(300)
     .nullable()
-    .describe('A deadline or trigger they mentioned, or null.'),
+    .describe('A public deadline or trigger, or null. Never one from the private note.'),
   constraints: z
     .array(z.string().max(200))
     .max(6)
@@ -36,11 +36,13 @@ export const planSchema = z.object({
   usable_context: z
     .array(z.string().max(200))
     .max(6)
-    .describe('Business details from the conversation safe to refer to, rephrased.'),
+    .describe(
+      'Public business details safe to refer to, rephrased. Nothing from the private note.',
+    ),
   never_mention: z
     .array(z.string().max(200))
     .max(10)
-    .describe('Personal, sensitive or internal details that must not appear in the note.'),
+    .describe('Every specific fact from the private note, and anything personal or sensitive.'),
   intent: z.enum(['high', 'medium', 'low', 'unknown']),
   next_step: z.string().max(300).describe('The single most sensible next step.'),
 });
@@ -94,13 +96,17 @@ function pickService(chosen: string, problem: string, services: string[], never:
  * Run before the writer sees the plan. The planner reads the private note and untrusted
  * LinkedIn and website text, so it could copy a sensitive detail into a field the writer is
  * allowed to use. Any such string (it names a never_mention item: the phrase, or two or more
- * of its distinctive words) is dropped, and every field is capped. Pure and deterministic.
+ * of its distinctive words, or states a fact found only in the private note) is dropped, and
+ * every field is capped. Pure and deterministic.
  */
-export function sanitizePlan(plan: Plan, services: string[]): Plan {
+export function sanitizePlan(plan: Plan, services: string[], noteFacts?: NoteFacts): Plan {
   const never = plan.never_mention.map((n) => clip(n, 200)).filter(Boolean);
   const keep = (text: string, max: number) => {
     const t = clip(text, max);
-    return never.some((item) => mentionsPrivateItem(t, item)) ? '' : t;
+    const leaks =
+      never.some((item) => mentionsPrivateItem(t, item)) ||
+      (noteFacts !== undefined && repeatsNoteFacts(t, noteFacts));
+    return leaks ? '' : t;
   };
   const bestService = pickService(plan.best_service, plan.their_real_problem, services, never);
   const keepAll = (items: string[], max: number) => items.map((i) => keep(i, max)).filter(Boolean);

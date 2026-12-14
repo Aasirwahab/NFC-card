@@ -801,7 +801,7 @@ describe('the plan step (pitch-v9)', () => {
 
     const saved = await session(sessionId);
     expect(saved.enrichment_status).toBe('completed');
-    expect(saved.generated_pitch_prompt).toBe('pitch-v9');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v10');
     expect((saved.research as unknown as { plan: { angle: string } }).plan.angle).toMatch(/depots/);
     expect(JSON.stringify(plan.doGenerateCalls[0]!.prompt)).toContain('Arsenal fan');
     const pitchSaw = JSON.stringify(pitch.doGenerateCalls.map((c) => c.prompt));
@@ -1023,6 +1023,6 @@ describe('the plan step (pitch-v9)', () => {
     const ctxOutcomes = await drain(runner(web), 5);
     expect(plan.doGenerateCalls).toHaveLength(0);
     expect(ctxOutcomes.length).toBeGreaterThan(0);
-    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v9');
+    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v10');
   });
 });

@@ -1091,7 +1091,7 @@ export function DetailsForm({
             aria-describedby="private-hint"
           />
           <p className={signal.noteHint} id="private-hint">
-            Business notes only. Never on their page or seen by AI. No health, religion or politics.
+            Private. Never shown on their page. AI uses it only to pick the angle.
           </p>
         </section>
 

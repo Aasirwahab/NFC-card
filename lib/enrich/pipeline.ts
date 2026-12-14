@@ -14,7 +14,7 @@ import {
   domainFromWebsite,
   pageNamesCompany,
 } from './domain';
-import { qualityGate, type GateFailure } from './gate';
+import { noteOnlyFacts, publicText, qualityGate, type GateFailure } from './gate';
 import { htmlToText } from './html';
 import { planSchema, sanitizePlan, type Plan } from './plan';
 import {
@@ -305,7 +305,11 @@ async function makePlan(brief: Brief, deps: EnrichDeps, ctx: JobContext): Promis
       output: Output.object({ schema: planSchema }),
       abortSignal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
     });
-    return sanitizePlan(output, brief.business.services);
+    return sanitizePlan(
+      output,
+      brief.business.services,
+      noteOnlyFacts(brief.privateNote, publicText(brief)),
+    );
   } catch (error) {
     // A fixed category only: the model's own message may quote the private note.
     const name = error instanceof Error ? error.name : '';
