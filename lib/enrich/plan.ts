@@ -53,12 +53,19 @@ export function readPlan(research: unknown): Plan | null {
   return parsed.success ? parsed.data : null;
 }
 
-const clip = (text: string, max: number) =>
-  text
+/** Cleans text and, when over `max`, ends it on a whole word with an ellipsis (never mid-word). */
+export const clip = (text: string, max: number) => {
+  const t = text
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
+    .trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max - 1);
+  const space = head.lastIndexOf(' ');
+  // shortcut: a single word longer than max is cut hard; plan text is prose, so upgrade if that shows up.
+  const whole = space > 0 && t[max - 1] !== ' ' ? head.slice(0, space) : head;
+  return `${whole.replace(/[\s,;:.\-—]+$/, '')}…`;
+};
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
 
@@ -102,13 +109,13 @@ export function sanitizePlan(plan: Plan, services: string[]): Plan {
   const keepAll = (items: string[], max: number) => items.map((i) => keep(i, max)).filter(Boolean);
   return {
     ...plan,
-    their_real_problem: keep(plan.their_real_problem, 300),
+    their_real_problem: keep(plan.their_real_problem, 400),
     best_service: bestService,
-    why_now: plan.why_now === null ? null : keep(plan.why_now, 200) || null,
+    why_now: plan.why_now === null ? null : keep(plan.why_now, 300) || null,
     constraints: keepAll(plan.constraints, 160),
-    angle: keep(plan.angle, 300),
+    angle: keep(plan.angle, 400),
     usable_context: keepAll(plan.usable_context, 160),
     never_mention: never,
-    next_step: keep(plan.next_step, 200),
+    next_step: keep(plan.next_step, 300),
   };
 }

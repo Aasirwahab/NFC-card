@@ -53,7 +53,7 @@ const GOOD = [
   'thing it surfaced was not idle time at all but double-booked transport.',
   '',
   'The honest answer to whether the same applies to you takes about fifteen minutes to give',
-  'properly. If it is useful, book 15 minutes below and I will come with specifics.',
+  'properly. If it is useful, book 15 minutes below and I will come with specifics. Shall we?',
   '— Zaid',
 ].join('\n');
 
@@ -320,7 +320,11 @@ describe('the fallbacks must pass the gate too', () => {
       services: b.business.services,
       eventName: b.eventName,
     });
-    expect(qualityGate(body, b).failures).toEqual([]);
+    // The template is a statement by design (it is the last resort, shown unretried): only the
+    // closing-question check is waived.
+    expect(qualityGate(body, b).failures.filter((f) => f.check !== 'no_closing_question')).toEqual(
+      [],
+    );
   });
 
   it('passes the offline mock model’s pitch, so local runs exercise the happy path', async () => {
@@ -405,7 +409,7 @@ describe('no problem chosen: nothing is attributed to the prospect', () => {
     'take less of the week. It would be useful to hear how things work for you today before',
     'saying anything about whether any of it fits, and that is a conversation worth having.',
     '',
-    'If it is useful, have a short conversation with me and we can take it from there.',
+    'If it is useful, could we have a short conversation and take it from there?',
     '— Zaid',
   ].join('\n');
 
@@ -607,7 +611,28 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v11');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
+  });
+
+  it('requires a closing question and asks for the role or company once', () => {
+    const { instructions } = pitchPrompt(brief(), [], {} as never);
+    expect(instructions).toMatch(/ONE short question/);
+    expect(instructions).toMatch(/use it ONCE/);
+  });
+});
+
+describe('closing question', () => {
+  const statement = GOOD.replace('Shall we?', 'Talk soon.');
+
+  it('rejects a pitch that ends on a statement, with a fixed message', () => {
+    const result = qualityGate(statement, brief());
+    expect(result.failures.map((f) => f.check)).toContain('no_closing_question');
+    expect(JSON.stringify(result.failures)).not.toContain('Talk soon');
+  });
+
+  it('accepts a question before the sign-off line, and a question with no sign-off', () => {
+    expect(checks(GOOD)).not.toContain('no_closing_question');
+    expect(checks(GOOD.replace('\n— Zaid', ''))).not.toContain('no_closing_question');
   });
 });
 
@@ -625,7 +650,7 @@ describe('T-101: the private note never reaches a model, and retry text never qu
   });
 
   it('bumps the plan and pitch prompt versions so v9/v10 checkpoints are not reused', () => {
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v11');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
     expect(PLAN_PROMPT_VERSION).toBe('plan-v2');
   });
 

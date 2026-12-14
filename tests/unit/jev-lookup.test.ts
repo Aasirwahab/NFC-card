@@ -137,6 +137,21 @@ describe('findCompanySite', () => {
     });
   });
 
+  it('never suggests a marketplace host or an item page, and only offers root domains', async () => {
+    const lookup = await findCompanySite({
+      search: results(
+        ['https://www.mercari.com/us/item/m123456/', 'INSIGNAR NFC card'],
+        ['https://www.ebay.co.uk/itm/12345', 'INSIGNAR listing'],
+        ['https://en.wikipedia.org/wiki/Insignar', 'Insignar'],
+        ['https://shop.example/product/insignar-card', 'Insignar card'],
+        ['https://insignar.example/about/team?x=1', 'INSIGNAR | About'],
+      ),
+      jev: null,
+      name: 'INSIGNAR',
+    });
+    expect(lookup.candidates.map((c) => c.url)).toEqual(['https://insignar.example/']);
+  });
+
   const search = results(
     ['https://www.linkedin.com/company/northgate', 'Northgate Logistics | LinkedIn'],
     ['https://companies-list.example/northgate', 'Northgate Logistics Ltd - company profile'],

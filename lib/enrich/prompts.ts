@@ -123,7 +123,7 @@ const NO_PROBLEM_RULES = [
  * Recorded with every pitch, so rep ratings (§14.5) can be grouped by prompt as
  * well as by model. Bump it whenever PITCH_RULES or the prompt layout changes.
  */
-export const PITCH_PROMPT_VERSION = 'pitch-v11';
+export const PITCH_PROMPT_VERSION = 'pitch-v12';
 /** The plan step's checkpoint key carries this, so a plan made under an older prompt (v9/v10 read
  *  the private note) is never reused. Bump it whenever planPrompt changes. */
 export const PLAN_PROMPT_VERSION = 'plan-v2';
@@ -141,6 +141,11 @@ const PLAN_RULES = [
   '  Never mention, name or hint at anything in never_mention.',
   '- Never say where a fact came from, and never quote or list a job title history.',
   '- If best_service is empty, no single service was chosen: describe what the business does in one thing.',
+  '- The last sentence before the sign-off is ONE short question (it ends with "?") that invites a',
+  '  reply or the step call_to_action names, for example: "Would it help to save my details and talk',
+  '  this through?" Never end on a statement.',
+  '- If the plan or brief gives their role or company, use it ONCE, naturally (for example "as CTO',
+  '  of X"). Never list a job history.',
 ];
 
 /** LinkedIn facts for the planner: at most five short lines, control characters removed. */

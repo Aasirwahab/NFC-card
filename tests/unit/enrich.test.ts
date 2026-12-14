@@ -368,6 +368,22 @@ describe('the plan is sanitised before the writer sees it', () => {
 
   const SERVICES = ['Plant hire automation', 'Depot reporting'];
 
+  it('ends long angle and next_step text on a whole word with an ellipsis, never mid-word', () => {
+    const long = 'Frame this around the follow-up process that gets reps calling back. '.repeat(12);
+    const out = sanitizePlan({ ...base, angle: long, next_step: long }, SERVICES);
+    for (const text of [out.angle, out.next_step]) {
+      expect(text.endsWith('…')).toBe(true);
+      expect(text.length).toBeLessThanOrEqual(400);
+      expect(text.slice(0, -1)).toMatch(
+        /\b(?:Frame|this|around|the|follow-up|process|that|gets|reps|calling|back)$/,
+      );
+    }
+    // Short text is untouched.
+    expect(sanitizePlan({ ...base, next_step: 'A short call' }, SERVICES).next_step).toBe(
+      'A short call',
+    );
+  });
+
   it('only recommends one of the business services, never a private or invented one', () => {
     expect(
       sanitizePlan({ ...base, best_service: 'plant HIRE automation' }, SERVICES).best_service,

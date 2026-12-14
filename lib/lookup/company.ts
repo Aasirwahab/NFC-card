@@ -8,9 +8,13 @@ import { decisionText, RESULT_RULE } from './decision';
  * PURE apart from the injected search and Jev.
  */
 
-/** Social profiles and the like are never a company's own site. */
+/** Social, marketplace, reference and aggregator hosts are never a company's own site. */
 const NOT_A_SITE =
-  /(^|\.)(linkedin|facebook|instagram|twitter|x|tiktok|youtube|pinterest|reddit)\.com$/i;
+  /(^|\.)(linkedin|facebook|instagram|twitter|x|tiktok|youtube|pinterest|reddit|mercari|ebay|amazon|etsy|alibaba|aliexpress|walmart|wikipedia|crunchbase|glassdoor|indeed|yelp|trustpilot|zoominfo|bloomberg|opencorporates)\.[a-z.]+$|^(youtu\.be|t\.co)$/i;
+
+/** A path that points at one listing or item, not at a company site. */
+const ITEM_PATH =
+  /\/(item|items|itm|dp|listing|listings|product|products|p|ip|gp)\/|[?&](item|itemid)=/i;
 
 export type SiteCandidate = {
   url: string;
@@ -31,7 +35,9 @@ function homepage(result: SearchResult): { url: string; domain: string } | null 
   try {
     const u = new URL(result.url);
     if (u.protocol !== 'https:' || NOT_A_SITE.test(u.hostname)) return null;
-    return { url: result.url, domain: u.hostname.replace(/^www\./, '') };
+    if (ITEM_PATH.test(u.pathname + u.search)) return null;
+    // Only the root domain is ever suggested, never a deep page.
+    return { url: `${u.origin}/`, domain: u.hostname.replace(/^www\./, '') };
   } catch {
     return null;
   }

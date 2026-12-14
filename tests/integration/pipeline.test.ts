@@ -521,7 +521,7 @@ describe('the quality gate in the loop (§14.2)', () => {
       'We built the reconciliation side of this for a hire firm with a similar spread, and the first',
       'thing it surfaced was not idle time at all but double-booked transport.',
       '',
-      'If it is useful, connect with me and we can have a short conversation about it.',
+      'If it is useful, could we connect and have a short conversation about it?',
       '— Zaid',
     ].join('\n');
     const pitchModel = scriptedPitchModel([BAD, retry]);
@@ -803,7 +803,7 @@ describe('the plan step (pitch-v9)', () => {
 
     const saved = await session(sessionId);
     expect(saved.enrichment_status).toBe('completed');
-    expect(saved.generated_pitch_prompt).toBe('pitch-v11');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v12');
     expect((saved.research as unknown as { plan: { angle: string } }).plan.angle).toMatch(/depots/);
     expect(plan.doGenerateCalls.length).toBeGreaterThan(0);
     expect(pitch.doGenerateCalls.length).toBeGreaterThan(0);
@@ -1033,6 +1033,6 @@ describe('the plan step (pitch-v9)', () => {
     const ctxOutcomes = await drain(runner(web), 5);
     expect(plan.doGenerateCalls).toHaveLength(0);
     expect(ctxOutcomes.length).toBeGreaterThan(0);
-    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v11');
+    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v12');
   });
 });
