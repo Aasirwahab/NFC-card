@@ -4,6 +4,7 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from 'next/link';
 import { ArrowLeft, Camera, ChevronDown, CreditCard, Eye, Flame, Lock } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { startPitchRefresh } from './pitch-refresh';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Textarea } from '@/components/ui/field';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
@@ -1394,6 +1395,9 @@ function EnrichmentStatus({
   onRegenerate: () => void;
   draft: boolean;
 }) {
+  const router = useRouter();
+  // Re-reads the lead until the pitch lands; status changes restart (or stop) the polling.
+  useEffect(() => startPitchRefresh(status, () => router.refresh()), [status, router]);
   const label = draft
     ? status === 'completed'
       ? 'Draft pitch ready.'

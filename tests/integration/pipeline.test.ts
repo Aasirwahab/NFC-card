@@ -918,6 +918,46 @@ describe('the plan step (pitch-v9)', () => {
     expect(JSON.stringify(failed.details)).not.toContain('Arsenal');
   });
 
+  // T-089: the QA case. Plan timeout, then a draft the length check rejects: never left writing.
+  it.each([
+    ['the retry passes', ['Good to meet you. — Zaid', 'mock'], 'completed'],
+    ['the retry is also too short', ['Good to meet you. — Zaid'], 'failed'],
+  ] as const)(
+    'after a plan timeout and a too-short draft, ends settled when %s',
+    async (_, script, status) => {
+      const slow = new MockLanguageModelV4({
+        modelId: 'slow-plan',
+        doGenerate: async () => {
+          const e = new Error('timed out');
+          e.name = 'TimeoutError';
+          throw e;
+        },
+      });
+      const web = deps(
+        {},
+        {
+          planModel: { id: 'plan', model: slow },
+          pitchModel: { id: 'mock', model: scriptedPitchModel([...script]) },
+        },
+      );
+      const { sessionId, jobId } = await prospect({ memorable_info: 'Arsenal fan, two kids' });
+      await drain(runner(web), 5);
+
+      const saved = await session(sessionId);
+      const events = web.logs.map((l) => l.event);
+      expect(events).toEqual(expect.arrayContaining(['plan_failed', 'quality_gate_retry']));
+      expect(saved.enrichment_status).toBe(status);
+      if (status === 'completed') {
+        expect(saved.generated_pitch_prompt).toBe('pitch-v8');
+        expect(saved.generated_pitch).toBeTruthy();
+      } else {
+        // The page shows the template note, and the rep sees "could not be written".
+        expect(saved.enrichment_last_error).toMatch(/quality_gate: .*words/);
+      }
+      expect((await job(jobId)).status).toBe('succeeded');
+    },
+  );
+
   it('drops a plan field that names a never_mention item before the writer sees it, and persists no note words', async () => {
     const leaky = {
       ...PLAN,
