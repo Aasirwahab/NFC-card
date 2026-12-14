@@ -624,10 +624,16 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 describe('closing question', () => {
   const statement = GOOD.replace('Shall we?', 'Talk soon.');
 
-  it('rejects a pitch that ends on a statement, with a fixed message', () => {
-    const result = qualityGate(statement, brief());
+  it('rejects a plan-first pitch that ends on a statement, with a fixed message', () => {
+    const result = qualityGate(statement, brief(), { never_mention: [] });
     expect(result.failures.map((f) => f.check)).toContain('no_closing_question');
     expect(JSON.stringify(result.failures)).not.toContain('Talk soon');
+  });
+
+  it('does not hold no-plan pitches or rep edits to the closing question', () => {
+    expect(qualityGate(statement, brief()).failures.map((f) => f.check)).not.toContain(
+      'no_closing_question',
+    );
   });
 
   it('accepts a question before the sign-off line, and a question with no sign-off', () => {

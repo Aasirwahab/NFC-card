@@ -541,8 +541,9 @@ export function qualityGate(
     fail('no_call_to_action', 'does not invite them to a short conversation');
   }
   // The last sentence (before the sign-off line) is one short question. Fixed message: never quotes the note.
+  // Only plan-first pitches are told to end on a question; the no-plan prompt and rep edits are not held to it.
   const closing = trimmed.replace(/\n\s*[—–-]\s*[^\n]{1,60}$/, '').trimEnd();
-  if (!/\?["'”’)]*$/.test(closing)) {
+  if (plan && !/\?["'”’)]*$/.test(closing)) {
     fail('no_closing_question', 'does not end with one short question inviting a reply');
   }
   // No booking button on the page: nothing may send them looking for one.
