@@ -46,7 +46,27 @@ export const redisResearchCache: ResearchCache = {
       logRedis('research_cache_unavailable', error);
     }
   },
+
+  // Throws on any store error (the v13 spend cap fails closed on it). No Redis: counted in this
+  // process outside production, an error in production.
+  async incr(key: string, ttlSeconds: number): Promise<number> {
+    const full = `taplead:${CACHE_VERSION}:${key}`;
+    if (redis) {
+      const [count] = await redis
+        .pipeline()
+        .incr(full)
+        .expire(full, ttlSeconds)
+        .exec<[number, number]>();
+      return count;
+    }
+    if (process.env.NODE_ENV === 'production') throw new Error('no redis');
+    const n = (localCounts.get(full) ?? 0) + 1;
+    localCounts.set(full, n);
+    return n;
+  },
 };
+
+const localCounts = new Map<string, number>();
 
 // ------------------------------------------------------------ the semaphore
 

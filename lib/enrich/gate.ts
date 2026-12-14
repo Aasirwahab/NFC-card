@@ -40,7 +40,9 @@ export type GateCheck =
   | 'avoided_phrase'
   | 'fact_unused'
   | 'quotes_source'
-  | 'tracking_hint';
+  | 'tracking_hint'
+  | 'unjustified_fact'
+  | 'invented_detail';
 
 export type GateFailure = { check: GateCheck; detail: string };
 
@@ -660,6 +662,45 @@ export function usesFact(body: string, fact: string, brief: Brief): boolean {
   });
 }
 
+const WEEKDAYS = 'monday tuesday wednesday thursday friday saturday sunday uk us eu ai'.split(' ');
+const MONTH =
+  'Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?';
+/** A capitalised month used as a date: "in March", "on May", "March 3", "3rd of March". */
+const DATE_LIKE = new RegExp(
+  String.raw`\b(?:(?:[Ii]n|[Oo]n|[Bb]y|[Bb]efore|[Uu]ntil|[Ss]ince|[Ff]rom)\s+(${MONTH})\b|(${MONTH})\s+\d|\d(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})\b)`,
+  'g',
+);
+
+/**
+ * Named specifics in the note that appear nowhere it may draw on: digits, a month name, or a
+ * capitalised word inside a sentence (a product, tool or person). Allowed: anything in the
+ * conversation, the rep's profile and business, or the one verified fact the plan chose.
+ * Weekdays and a few acronyms are ordinary advice. Pure.
+ */
+export function inventedDetails(body: string, brief: Brief, fact: string | null): string[] {
+  const { privateNote: _p, personFacts: _f, facts: _x, guidance: _g, ...allowed } = brief; // eslint-disable-line @typescript-eslint/no-unused-vars
+  const source = `${JSON.stringify(allowed)} ${fact ?? ''}`;
+  const seenWords = new Set(source.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const seenNumbers = new Set(source.match(/\d[\d,.]*/g)?.map((n) => n.replace(/[,.]+$/, '')));
+  const out: string[] = [];
+  for (const n of body.match(/\d[\d,.]*/g) ?? []) {
+    if (!seenNumbers.has(n.replace(/[,.]+$/, ''))) out.push(n);
+  }
+  for (const m of body.matchAll(DATE_LIKE)) {
+    const month = m[1] ?? m[2] ?? m[3]!;
+    if (!seenWords.has(month.toLowerCase())) out.push(month);
+  }
+  for (const sentence of body.split(/(?<=[.!?])\s+|\n+/)) {
+    (sentence.match(/[\p{L}][\p{L}'’-]*/gu) ?? []).slice(1).forEach((w) => {
+      const lower = w.toLowerCase();
+      if (/^\p{Lu}/u.test(w) && w !== 'I' && !/^I['’]/.test(w) && !WEEKDAYS.includes(lower)) {
+        if (!seenWords.has(lower) && !seenWords.has(lower.replace(/['’]s$/, ''))) out.push(w);
+      }
+    });
+  }
+  return out;
+}
+
 /**
  * The v13 gate: every v12 check (privacy, claims, names, tells, closing question), with v13's
  * length (60–90 words) and no call-to-action wording required (the page has the buttons; the
@@ -691,6 +732,12 @@ export function qualityGateV13(
   }
   if (QUOTED_SPAN.test(trimmed)) {
     fail('quotes_source', 'quotes something in quotation marks: say it in your own words');
+  }
+  if (inventedDetails(trimmed, brief, fact).length > 0) {
+    fail('invented_detail', 'names a number, date, product or person that was not given');
+  }
+  if (brief.facts.some((f) => f !== fact && usesFact(trimmed, f, brief))) {
+    fail('unjustified_fact', 'uses a company fact the plan did not choose');
   }
   if (fact) {
     if (echoesVerbatim(trimmed, fact, { run: 6 })) {

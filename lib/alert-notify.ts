@@ -19,6 +19,7 @@ export const EMAILED_EVENTS = [
   'daily_budget_exhausted',
   'redis_degraded',
   'retention_purge_stale',
+  'pitch_v13_cap_reached',
 ] as const;
 
 const THROTTLE_SECONDS = 3600;

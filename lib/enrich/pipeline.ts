@@ -77,6 +77,8 @@ import { snapshotSchema, type Snapshot } from './snapshot';
 export interface ResearchCache {
   get<T>(key: string): Promise<T | null>;
   set(key: string, value: unknown, ttlSeconds: number): Promise<void>;
+  /** Atomic increment with expiry; the new count. Unlike get/set it THROWS when the store errors. */
+  incr(key: string, ttlSeconds: number): Promise<number>;
 }
 
 export interface Semaphore {
@@ -116,6 +118,10 @@ export type EnrichDeps = {
   planModel?: ModelHandle;
   /** PITCH_V13_ENABLED: plan-v4 + pitch-v13 instead of plan-v3 + pitch-v12. Needs planModel. */
   pitchV13?: boolean;
+  /** v13 spend cap, in model calls. Absent: the defaults below. Over a cap, the v12 path runs. */
+  v13Cap?: { perLead: number; perAccountDay: number };
+  /** lib/alert in production; absent in tests that do not watch it. Never given prospect data. */
+  alert?(event: string, details: Record<string, unknown>): void;
   /** LinkedIn profile facts for the lead (only the plan step reads them). Absent or failing: none. */
   personFacts?(sessionId: string): Promise<string[]>;
   personFactsTimeoutMs?: number;
@@ -377,9 +383,15 @@ async function makePlanV13(
   brief: Brief,
   deps: EnrichDeps,
   ctx: JobContext,
+  beforeCall: () => Promise<void>,
 ): Promise<PlanV13 | null> {
-  return planWith(planPromptV13(brief), planV13Schema, deps, ctx, (output) =>
-    sanitizePlanV13(output, brief.facts, brief.business.services),
+  return planWith(
+    planPromptV13(brief),
+    planV13Schema,
+    deps,
+    ctx,
+    (output) => sanitizePlanV13(output, brief.facts, brief.business.services),
+    beforeCall,
   );
 }
 
@@ -389,6 +401,7 @@ async function planWith<S extends z.ZodType, P>(
   deps: EnrichDeps,
   ctx: JobContext,
   sanitize: (output: z.infer<S>) => P,
+  beforeCall?: () => Promise<void>,
 ): Promise<P | null> {
   const model = deps.planModel;
   if (!model) return null;
@@ -397,6 +410,7 @@ async function planWith<S extends z.ZodType, P>(
     // Never waits for a slot: a busy model means no plan, not a delayed pitch.
     release = await deps.semaphore.tryAcquire();
     if (!release) return null;
+    await beforeCall?.(); // charged only now: a model call really happens next
     const { output } = await generateText({
       model: model.model,
       instructions,
@@ -406,6 +420,7 @@ async function planWith<S extends z.ZodType, P>(
     });
     return sanitize(output as z.infer<S>);
   } catch (error) {
+    if (error instanceof CapReached) throw error;
     // A fixed category only: the model's own message may quote untrusted input.
     const name = error instanceof Error ? error.name : '';
     const reason = /timeout|abort/i.test(name)
@@ -430,6 +445,33 @@ async function writePitch(
   return writeWith(pitchPrompt(brief, failures, plan), deps, ctx);
 }
 
+const V13_CAP_DEFAULT = { perLead: 8, perAccountDay: 300 };
+
+/** The v13 budget is spent: the rest of this lead runs the v12 path. */
+class CapReached extends Error {}
+
+/**
+ * Counts one v13 model call against the lead and against the account's UTC day, atomically.
+ * 'unavailable' when the counter store errors: the caller fails closed to the v12 path.
+ */
+async function takeV13Call(
+  deps: EnrichDeps,
+  snapshot: Snapshot,
+): Promise<'ok' | 'lead' | 'account' | 'unavailable'> {
+  const cap = deps.v13Cap ?? V13_CAP_DEFAULT;
+  const { id, user_id } = snapshot.session;
+  try {
+    if ((await deps.cache.incr(`v13cap:lead:${id}`, DAY)) > cap.perLead) return 'lead';
+    const day = new Date().toISOString().slice(0, 10);
+    if ((await deps.cache.incr(`v13cap:acct:${user_id}:${day}`, 2 * DAY)) > cap.perAccountDay) {
+      return 'account';
+    }
+    return 'ok';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 /** A pitch-model error or timeout (v13): handled by the fallback, never by job retry. */
 class ProviderFailure extends Error {}
 
@@ -438,9 +480,11 @@ async function writeWith(
   deps: EnrichDeps,
   ctx: JobContext,
   softFail = false,
+  beforeCall?: () => Promise<void>,
 ): Promise<string> {
-  const { text } = await withModelSlot(deps, ctx, () =>
-    generateText({
+  const { text } = await withModelSlot(deps, ctx, async () => {
+    await beforeCall?.(); // charged once a slot is held: a model call really happens next
+    return generateText({
       model: deps.pitchModel.model,
       instructions,
       prompt,
@@ -450,8 +494,8 @@ async function writeWith(
       // A fixed category only: the provider's message may quote untrusted input.
       const name = String((error as Error | undefined)?.name);
       throw new ProviderFailure(/timeout|abort/i.test(name) ? 'timeout' : 'provider_error');
-    }),
-  );
+    });
+  });
   return text.trim();
 }
 
@@ -519,22 +563,38 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     // Checkpoint keys carry the prompt version: a draft saved under an older prompt is
     // never reused (and so never committed) as this version's output.
     // No plan model wired: no plan step at all (no 35 s budget, no checkpoint).
+    // v13 spends model calls (plan, draft, rewrite, fallback), each counted just before it is
+    // made; over a cap, or if the counter store is down, the lead runs the v12 path.
+    let capFallback = false;
+    const spend = async () => {
+      const taken = await takeV13Call(deps, snapshot);
+      if (taken === 'ok') return;
+      capFallback = true;
+      deps.log('pitch_v13_cap_reached', { sessionId, scope: taken });
+      deps.alert?.('pitch_v13_cap_reached', { scope: taken });
+      throw new CapReached();
+    };
     const planV13 =
       deps.pitchV13 && deps.planModel
         ? ((await step(
             `plan@${PLAN_PROMPT_VERSION_V13}`,
             STEP_MS.plan,
-            async () => (await makePlanV13(brief, deps, ctx)) as unknown as Json,
-          )) as unknown as PlanV13 | null)
+            async () => (await makePlanV13(brief, deps, ctx, spend)) as unknown as Json,
+          ).catch((error: unknown) => {
+            if (error instanceof CapReached) return null;
+            throw error;
+          })) as unknown as PlanV13 | null)
         : null;
-    const plan =
-      deps.planModel && !deps.pitchV13
+    // v12 plan: when v13 is off, or when its cap was hit (here or mid-run, see below).
+    const planV12 = async () =>
+      deps.planModel && (!deps.pitchV13 || capFallback)
         ? ((await step(
             `plan@${PLAN_PROMPT_VERSION}`,
             STEP_MS.plan,
             async () => (await makePlan(brief, deps, ctx)) as unknown as Json,
           )) as unknown as Plan | null)
         : null;
+    const plan = await planV12();
 
     /** One draft, its gate verdict and, on failure, one stricter retry naming the faults (§14.2). */
     const draft = async (
@@ -555,77 +615,87 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     };
     type Drafted = Awaited<ReturnType<typeof draft>>;
 
-    let drafted: Drafted;
+    let drafted: Drafted | undefined;
     // Stored with the research so the rep can read it; the prospect's page never does.
     let stored: Research & { plan?: Plan; plan_v13?: PlanV13 } = found;
 
     if (planV13) {
-      stored = { ...found, plan_v13: planV13 };
-      const fact = homeworkFact(planV13, brief.facts);
-      let first: Drafted | null = null;
       try {
-        first = await draft(
-          PITCH_PROMPT_VERSION_V13,
-          (failures) => writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx, true),
-          (text) => qualityGateV13(text, brief, planV13, fact),
-        );
-      } catch (error) {
-        if (!(error instanceof ProviderFailure)) throw error;
-        deps.log('pitch_v13_provider_failure', { sessionId, reason: error.message });
-      }
-      if (first?.verdict.pass) {
-        drafted = first;
-      } else {
-        // The honest fallback, from the conversation ALONE: no company fact, no research-derived
-        // action or question, and a gate that sees no research either. One draft; if it fails
-        // too (or the provider is down), the template.
-        deps.log('pitch_v13_fallback', {
-          sessionId,
-          failures: first?.verdict.failures.map((f) => f.check) ?? ['provider_failure'],
-        });
-        const version = PITCH_PROMPT_VERSION_V13_CONVERSATION;
-        const bare: Brief = { ...brief, facts: [], personFacts: [] };
-        const barePlan: PlanV13 = {
-          conversation_point: '',
-          homework_fact_id: null,
-          homework_omitted_reason: 'fallback',
-          useful_action: '',
-          best_service: '',
-          question: '',
-          never_mention: planV13.never_mention,
-        };
-        const firstFailures = first?.firstFailures ?? [];
+        stored = { ...found, plan_v13: planV13 };
+        const fact = homeworkFact(planV13, brief.facts);
+        let first: Drafted | null = null;
         try {
-          const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
-            writeWith(pitchPromptV13(bare, barePlan, null), deps, ctx, true),
+          first = await draft(
+            PITCH_PROMPT_VERSION_V13,
+            (failures) =>
+              writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx, true, spend),
+            (text) => qualityGateV13(text, brief, planV13, fact),
           );
-          drafted = {
-            pitch: text,
-            verdict: qualityGateV13(text, bare, barePlan, null),
-            firstFailures,
-            promptVersion: version,
-          };
         } catch (error) {
           if (!(error instanceof ProviderFailure)) throw error;
           deps.log('pitch_v13_provider_failure', { sessionId, reason: error.message });
-          drafted = {
-            pitch: '',
-            verdict: {
-              pass: false,
-              failures: [{ check: 'empty', detail: 'model_unavailable' }],
-              words: 0,
-            },
-            firstFailures,
-            promptVersion: version,
-          };
         }
+        if (first?.verdict.pass) {
+          drafted = first;
+        } else {
+          // The honest fallback, from the conversation ALONE: no company fact, no research-derived
+          // action or question, and a gate that sees no research either. One draft; if it fails
+          // too (or the provider is down), the template.
+          deps.log('pitch_v13_fallback', {
+            sessionId,
+            failures: first?.verdict.failures.map((f) => f.check) ?? ['provider_failure'],
+          });
+          const version = PITCH_PROMPT_VERSION_V13_CONVERSATION;
+          const bare: Brief = { ...brief, facts: [], personFacts: [] };
+          const barePlan: PlanV13 = {
+            conversation_point: '',
+            homework_fact_id: null,
+            homework_omitted_reason: 'fallback',
+            fact_changes_advice: null,
+            useful_action: '',
+            best_service: '',
+            question: '',
+            never_mention: planV13.never_mention,
+          };
+          const firstFailures = first?.firstFailures ?? [];
+          try {
+            const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
+              writeWith(pitchPromptV13(bare, barePlan, null), deps, ctx, true, spend),
+            );
+            drafted = {
+              pitch: text,
+              verdict: qualityGateV13(text, bare, barePlan, null),
+              firstFailures,
+              promptVersion: version,
+            };
+          } catch (error) {
+            if (!(error instanceof ProviderFailure)) throw error;
+            deps.log('pitch_v13_provider_failure', { sessionId, reason: error.message });
+            drafted = {
+              pitch: '',
+              verdict: {
+                pass: false,
+                failures: [{ check: 'empty', detail: 'model_unavailable' }],
+                words: 0,
+              },
+              firstFailures,
+              promptVersion: version,
+            };
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof CapReached)) throw error;
+        stored = found; // the v13 plan is dropped with the v13 draft
       }
-    } else {
-      if (plan) stored = { ...found, plan };
+    }
+    if (!drafted) {
+      // v13 off, or its spend cap was hit: pitch-v12 exactly as it always ran.
+      const plan12 = planV13 ? await planV12() : plan;
+      if (plan12) stored = { ...found, plan: plan12 };
       drafted = await draft(
-        plan ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN,
-        (failures) => writePitch(brief, failures, plan, deps, ctx),
-        (text) => qualityGate(text, brief, plan),
+        plan12 ? PITCH_PROMPT_VERSION : PITCH_PROMPT_VERSION_NO_PLAN,
+        (failures) => writePitch(brief, failures, plan12, deps, ctx),
+        (text) => qualityGate(text, brief, plan12),
       );
     }
     const { pitch, verdict, firstFailures, promptVersion } = drafted;

@@ -299,6 +299,7 @@ const KNOWLEDGE = [
 type Usage = { calls: number; inputTokens: number; outputTokens: number; ms: number };
 const newUsage = (): Usage => ({ calls: 0, inputTokens: 0, outputTokens: 0, ms: 0 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function track(model: LanguageModel, usage: Usage, texts?: string[]): LanguageModel {
   return wrapLanguageModel({
     model: model as never,
@@ -311,14 +312,14 @@ function track(model: LanguageModel, usage: Usage, texts?: string[]): LanguageMo
           const r = await doGenerate();
           usage.inputTokens += r.usage?.inputTokens?.total ?? 0;
           usage.outputTokens += r.usage?.outputTokens?.total ?? 0;
+          /* eslint-disable @typescript-eslint/no-explicit-any */
           texts?.push(
             (r.content ?? [])
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
               .filter((c: any) => c.type === 'text')
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
               .map((c: any) => c.text)
               .join(''),
           );
+          /* eslint-enable @typescript-eslint/no-explicit-any */
           return r;
         } finally {
           usage.calls += 1;
@@ -395,6 +396,11 @@ async function runOne(
     cache: {
       get: async <T>(k: string) => (cache.get(k) as T | undefined) ?? null,
       set: async (k, v) => void cache.set(k, v),
+      incr: async (k) => {
+        const n = ((cache.get(k) as number | undefined) ?? 0) + 1;
+        cache.set(k, n);
+        return n;
+      },
     },
     semaphore: { tryAcquire: async () => async () => {} },
     researchModel: mk(ids.research, u.research),

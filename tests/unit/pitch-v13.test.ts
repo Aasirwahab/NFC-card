@@ -37,6 +37,7 @@ const plan: PlanV13 = {
   conversation_point: 'Idle machines sit unnoticed until someone walks the yard.',
   homework_fact_id: 'F1',
   homework_omitted_reason: null,
+  fact_changes_advice: 'Seven depots means the weekly idle-machine check must run per depot.',
   useful_action: 'Log machines that have not moved for five days at one depot, weekly.',
   best_service: 'Plant hire automation',
   question: 'Which depot would you start with?',
@@ -280,5 +281,83 @@ describe('retry reasons are fixed codes (T-125)', () => {
     expect(instructions).toContain('REJECTED');
     expect(instructions).not.toContain('SECRETWORD');
     expect(instructions).not.toContain('AVOIDME');
+  });
+});
+
+describe('v13 fact relevance and invented details', () => {
+  const facts = ['Fernandes Roofing has been established since 1989.'];
+  const services = ['Customer follow-up automation'];
+  const quote = {
+    ...plan,
+    conversation_point: 'Quotes take a week to send and he loses jobs to quicker firms.',
+    homework_fact_id: 'F1',
+    never_mention: [],
+  };
+
+  it('s12: a fact whose reason does not tie it to the problem is cleared (no fact by default)', () => {
+    const clean = sanitizePlanV13(
+      { ...quote, fact_changes_advice: 'Shows decades of experience in the trade.' },
+      facts,
+      services,
+    );
+    expect(clean.homework_fact_id).toBeNull();
+    expect(clean.homework_omitted_reason).toBe('fact_not_justified');
+    expect(sanitizePlanV13({ ...quote, fact_changes_advice: null }, facts, services)).toMatchObject(
+      { homework_fact_id: null, homework_omitted_reason: 'fact_not_justified' },
+    );
+  });
+
+  it('keeps a fact whose reason names both the fact and the problem', () => {
+    const f = ['Tom runs a quoting team of two estimators.'];
+    const clean = sanitizePlanV13(
+      {
+        ...quote,
+        fact_changes_advice:
+          'Two estimators share the quotes, so the week-long quotes need a shared template.',
+      },
+      f,
+      services,
+    );
+    expect(clean.homework_fact_id).toBe('F1');
+  });
+
+  it('the gate rejects a note that uses a fact the plan did not choose', () => {
+    const b = { ...brief, facts: [FACT] };
+    const note = GENERIC.replace('It shows', 'Seven depots across the Midlands is a lot. It shows');
+    const verdict = qualityGateV13(note, b, plan, null);
+    expect(verdict.failures.map((f) => f.check)).toContain('unjustified_fact');
+    expect(qualityGateV13(GENERIC, b, plan, null).pass).toBe(true);
+  });
+
+  it('the gate rejects a number, product or date that nobody gave', () => {
+    const check = (text: string) =>
+      qualityGateV13(text, brief, plan, null).failures.map((f) => f.check);
+    expect(check(GENERIC.replace('five working days', '12 working days'))).toContain(
+      'invented_detail',
+    );
+    expect(check(GENERIC.replace('hire book', 'Airtable base'))).toContain('invented_detail');
+    expect(check(GENERIC.replace('each Friday', 'by 3 March'))).toContain('invented_detail');
+    expect(check(GENERIC)).not.toContain('invented_detail');
+  });
+
+  it('allows details from the verified fact the plan chose', () => {
+    expect(qualityGateV13(WITH_FACT, brief, plan, FACT).failures).toEqual([]);
+  });
+
+  it('rejects an unchosen fact even when another fact was chosen', () => {
+    const other = 'BuildRite employs forty engineers in Leeds.';
+    const b = { ...brief, facts: [FACT, other] };
+    const note = WITH_FACT.replace('It shows', 'Forty engineers in Leeds helps. It shows');
+    const verdict = qualityGateV13(note, b, plan, FACT);
+    expect(verdict.failures.map((f) => f.check)).toContain('unjustified_fact');
+    expect(qualityGateV13(WITH_FACT, b, plan, FACT).failures).toEqual([]);
+  });
+
+  it('treats a month as invented only when used as a date', () => {
+    const check = (text: string) =>
+      qualityGateV13(text, brief, plan, null).failures.map((f) => f.check);
+    expect(check(GENERIC.replace('It shows', 'It may show'))).not.toContain('invented_detail');
+    expect(check(GENERIC.replace('each Friday', 'in March'))).toContain('invented_detail');
+    expect(check(GENERIC.replace('each Friday', 'by May'))).toContain('invented_detail');
   });
 });

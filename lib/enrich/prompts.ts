@@ -202,7 +202,7 @@ export function planPrompt(brief: Brief): Prompt {
 export const PITCH_PROMPT_VERSION_V13 = 'pitch-v13';
 /** v13's honest fallback: the same note from the conversation alone, no company fact. */
 export const PITCH_PROMPT_VERSION_V13_CONVERSATION = 'pitch-v13-conversation';
-export const PLAN_PROMPT_VERSION_V13 = 'plan-v4';
+export const PLAN_PROMPT_VERSION_V13 = 'plan-v5';
 
 /** The verified company facts as the v13 planner sees them, each with a short id. */
 function factsWithIds(facts: string[]) {
@@ -230,9 +230,11 @@ export function planPromptV13(brief: Brief): Prompt {
       '  advice, not a pitch: no price, no promise of a result, nothing the business does not offer.',
       '- best_service: exactly one service copied from the business list that fits, or "".',
       '- question: ONE short, easy question about their situation that they can answer in a line.',
-      '- homework_fact_id: the id (e.g. "F2") of ONE company fact ONLY if it changes the advice or the',
-      '  question (for example, it makes a different first step the right one). A fact that would only',
-      '  decorate the note is not used: set null and say why in homework_omitted_reason.',
+      '- homework_fact_id: DEFAULT null. Give the id (e.g. "F2") of ONE company fact only if you can',
+      '  say, in fact_changes_advice, how it changes the advice for the problem they stated (name the',
+      '  fact and the problem). History, size, hobbies, awards and anything that would only decorate',
+      '  the note are never used. When unsure, set null and say why in homework_omitted_reason.',
+      '- fact_changes_advice: that explanation, or null when homework_fact_id is null.',
       '- never_mention: anything personal or sensitive about the person, one item each.',
       '',
       'Never invent anything that is not in the context. If they raised no problem, recall where you',
@@ -272,6 +274,8 @@ const RETRY_REASON: Record<GateCheck, string> = {
   fact_unused: 'it did not use the company fact',
   quotes_source: 'it quoted text instead of using its own words',
   tracking_hint: 'it hinted that we looked them up online',
+  unjustified_fact: 'it used a company fact the plan did not choose',
+  invented_detail: 'it named a number, date, product or person that was not given',
 };
 
 export function pitchPromptV13(
@@ -314,6 +318,8 @@ export function pitchPromptV13(
     '  "?", then sign off with the salesperson\'s first name on its own line after an em dash.',
     '- Never mention competitors or other companies. A meeting or event name is only where you met;',
     '  never infer their industry from it.',
+    '- Name no number, date, product, tool or person that is not in the brief, the plan or the',
+    '  company fact above. Say it without a specific rather than invent one.',
     '- Claim only what the business offers, as described. Never state a price, a percentage or a',
     '  credential that is not given in the brief. Never promise an outcome.',
     '- Never say or hint that this note was written by AI (describing an AI service the business sells',
