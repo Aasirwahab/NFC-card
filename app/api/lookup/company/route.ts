@@ -3,6 +3,7 @@ import { fail, json, readJson, withRep } from '@/lib/api';
 import { spendDailyBudget } from '@/lib/security/budget';
 import { jevClient } from '@/lib/jev/server';
 import { findCompanySite } from '@/lib/lookup/company';
+import { safeFetch } from '@/lib/http/safe-fetch';
 import { checkRateLimit } from '@/lib/security/rate-limit';
 import { searchClient } from '@/lib/search/server';
 import { SearchUnavailableError } from '@/lib/search/types';
@@ -38,6 +39,7 @@ export const POST = withRep(async (rep, request) => {
       jev: jevClient(),
       name: parsed.data.name,
       place: parsed.data.place ?? null,
+      fetchPage: (url) => safeFetch(url),
     });
     return json(lookup);
   } catch (error) {

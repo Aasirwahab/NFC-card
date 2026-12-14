@@ -1251,6 +1251,7 @@ export function DetailsForm({
             <LookupPicker
               busyText="Looking for their LinkedIn…"
               foundText="Is this them?"
+              emptyMessage="No match found. Paste their LinkedIn link or scan their QR."
               filled={linkedin.trim() !== ''}
               disabled={!profileSearchable(name, company)}
               queryText={(b) => `${b.name}${b.company ? ` at ${b.company}` : ''}`}

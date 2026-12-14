@@ -299,11 +299,10 @@ describe('findLinkedInProfile', () => {
     expect(lookup.candidates.map((c) => [c.url.split('/in/')[1], c.label])).toEqual([
       ['sarah-whitlock-1', 'exact_match'],
       ['sarah-w-9', 'namesake'],
-      ['tony-w', 'colleague'],
-    ]);
+    ]); // Tony Whitlock (a colleague, other name) is not shown: only people bearing the name
     expect(lookup.likelyUrl).toBe('https://www.linkedin.com/in/sarah-whitlock-1');
     // The judge is only ever shown the employer text: never the person's name.
-    expect(log.length).toBe(3);
+    expect(log.length).toBe(2);
     expect(log.join(' ')).not.toMatch(/Sarah|Tony/);
   });
 

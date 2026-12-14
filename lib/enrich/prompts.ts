@@ -126,7 +126,7 @@ const NO_PROBLEM_RULES = [
 export const PITCH_PROMPT_VERSION = 'pitch-v12';
 /** The plan step's checkpoint key carries this, so a plan made under an older prompt (v9/v10 read
  *  the private note) is never reused. Bump it whenever planPrompt changes. */
-export const PLAN_PROMPT_VERSION = 'plan-v2';
+export const PLAN_PROMPT_VERSION = 'plan-v3';
 /** The pitch written without a plan (the plan step failed): exactly the old prompt. */
 export const PITCH_PROMPT_VERSION_NO_PLAN = 'pitch-v8';
 
@@ -190,6 +190,7 @@ export function planPrompt(brief: Brief): Prompt {
       'never copy them. They are background for the salesperson, not things to quote.',
       'angle, usable_context and constraints may hold ONLY facts from the public context (what they',
       'said that is shown to them, the topics, public company and profile facts).',
+      "Never attribute the salesperson's own call to action, or any button or text on the page, to the prospect.",
     ].join('\n'),
     prompt: `<context>\n${fence(JSON.stringify(context, null, 2))}\n</context>`,
   };

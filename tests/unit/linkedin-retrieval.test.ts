@@ -452,7 +452,7 @@ describe('what Jev is sent: names and contact details are gone', () => {
       search: async () => [
         {
           url: 'https://www.linkedin.com/in/li-wei',
-          title: 'Li, Wei - Director - Solis | LinkedIn',
+          title: 'Wei Li - Director - Solis | LinkedIn',
           snippet: 'Li, Wei leads Solis. Call ٠١٢٣٤٥٦٧٨٩ or wei@münchen.example.',
         },
       ],

@@ -43,6 +43,7 @@ export function composeFollowupDraft(input: FollowupInput): string {
     input.problem
       ?.trim()
       .replace(/[.!?]+$/, '')
+      .replace(/\btheir\b/gi, 'your') // the problem is recorded about them; the note speaks to them
       .toLowerCase() ?? null;
 
   if (input.channel === 'linkedin') {

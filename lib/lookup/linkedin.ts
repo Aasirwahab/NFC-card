@@ -155,6 +155,8 @@ const MAX_CANDIDATES = 5;
 const POOL = 15;
 /** Per search wave; two waves stay well inside the route's 30s. A cut-off wave never yields "Likely". */
 const WAVE_MS = 12_000;
+/** Both waves together stay inside this; the looser wave gets whatever the first one left. */
+const TOTAL_MS = 20_000;
 
 type Settled<T> = PromiseSettledResult<T> | { status: 'timeout' };
 
@@ -249,13 +251,15 @@ export async function findLinkedInProfile(input: {
   // company the profile does not mention, or a different spelling of it): ask looser
   // questions at once. One drops the company; the other keeps only the surname exact, so Tom
   // finds Thomas and Zaid finds Zaidh. Skipped when the first wave was already slow: the
-  // route stops at 30s and searches cost money.
+  // route stops at 30s. A slow first wave no longer skips it: it just gets the time left
+  // of TOTAL_MS (a slow vendor is exactly when the loose search finds Zaid -> Zaidh).
   const nameFound = results.some((r) => {
     if (!profileUrl(r.url)) return false;
     const rel = relationTo(splitHeadline(r.title).name);
     return rel === 'same' || rel === 'alias';
   });
-  if (!nameFound && Date.now() - startedAt < 9_000) {
+  const looseMs = Math.min(waveMs, TOTAL_MS - (Date.now() - startedAt));
+  if (!nameFound && looseMs > 0) {
     const nameTokens = normaliseName(input.name.replace(/'/g, ''));
     const first = nameTokens[0];
     const last = nameTokens.length > 1 ? nameTokens[nameTokens.length - 1] : null;
@@ -280,7 +284,7 @@ export async function findLinkedInProfile(input: {
       }
     }
     const settled = await Promise.all(
-      loose.map((q) => settleWithin(input.search(q, { count: 10 }), waveMs)),
+      loose.map((q) => settleWithin(input.search(q, { count: 10 }), looseMs)),
     );
     if (settled.some((r) => r.status !== 'fulfilled')) incomplete = true;
     results = [...results, ...settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))];
@@ -323,10 +327,12 @@ export async function findLinkedInProfile(input: {
   // crowded out; then profiles bearing the person's name go first (stable) and the pool is cut.
   const rank: Record<NameRelation, number> = { same: 0, alias: 0, close: 1, different: 2 };
   const ordered = [...parsed].sort((a, b) => rank[a.relation] - rank[b.relation]);
-  const pool = ordered.slice(0, POOL);
+  // Only profiles bearing the typed name are shown: a stranger is never "Is this them?".
+  const named = ordered.filter((p) => p.relation !== 'different');
+  const pool = named.slice(0, POOL);
   // A profile bearing the person's name that did not fit in the pool was never judged, so
   // it could be the other half of a tie: no recommendation then (the rep picks).
-  if (ordered.slice(POOL).some((p) => p.relation !== 'different')) incomplete = true;
+  if (named.length > POOL) incomplete = true;
 
   const candidates = await Promise.all(
     pool.map(async (p): Promise<ProfileCandidate> => {

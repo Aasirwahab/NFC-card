@@ -657,7 +657,7 @@ describe('T-101: the private note never reaches a model, and retry text never qu
 
   it('bumps the plan and pitch prompt versions so v9/v10 checkpoints are not reused', () => {
     expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
-    expect(PLAN_PROMPT_VERSION).toBe('plan-v2');
+    expect(PLAN_PROMPT_VERSION).toBe('plan-v3');
   });
 
   it('failure details name the check, never the rejected draft text', () => {

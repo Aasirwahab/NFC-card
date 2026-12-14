@@ -1,5 +1,7 @@
 import type { JevClient } from '@/lib/jev/client';
 import type { SearchFn, SearchResult } from '@/lib/search/types';
+import { candidateDomains, pageNamesCompany } from '@/lib/enrich/domain';
+import { htmlToText } from '@/lib/enrich/html';
 import { decisionText, RESULT_RULE } from './decision';
 
 /**
@@ -43,7 +45,51 @@ function homepage(result: SearchResult): { url: string; domain: string } | null 
   }
 }
 
+/** The first guessed domain whose own homepage names the company (the way research resolves it), or null. */
+async function verifiedGuess(
+  name: string,
+  fetchPage: FetchPage,
+): Promise<{ url: string; domain: string; title: string } | null> {
+  const guesses = candidateDomains(name, 3);
+  const settled = await Promise.all(
+    guesses.map(async (domain) => {
+      try {
+        const page = await fetchPage(`https://${domain}/`);
+        if (!page.ok) return null;
+        const { title, description, text } = htmlToText(page.body);
+        return pageNamesCompany(name, [title, description, text].join(' '))
+          ? { url: `https://${domain}/`, domain, title: title ?? '' }
+          : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return settled.find((g) => g !== null) ?? null;
+}
+
+type FetchPage = (url: string) => Promise<{ ok: boolean; body: string }>;
+
 export async function findCompanySite(input: {
+  search: SearchFn;
+  jev: JevClient | null;
+  name: string;
+  place?: string | null;
+  /** When given, a guessed domain whose homepage names the company is shown first. */
+  fetchPage?: FetchPage;
+}): Promise<SiteLookup> {
+  const [lookup, guess] = await Promise.all([
+    searchSites(input),
+    input.fetchPage ? verifiedGuess(input.name, input.fetchPage) : null,
+  ]);
+  if (!guess) return lookup;
+  const rest = lookup.candidates.filter((c) => c.domain !== guess.domain);
+  const known = lookup.candidates.find((c) => c.domain === guess.domain);
+  const first: SiteCandidate = known ?? { ...guess, snippet: '', score: null };
+  return { ...lookup, candidates: [first, ...rest].slice(0, MAX_CANDIDATES) };
+}
+
+async function searchSites(input: {
   search: SearchFn;
   jev: JevClient | null;
   name: string;
