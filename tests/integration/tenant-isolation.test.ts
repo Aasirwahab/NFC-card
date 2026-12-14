@@ -177,6 +177,10 @@ const SEEDS: Seed[] = [
       `insert into public.early_access_requests (name, email) values ('N', 'ea${x.n}@example.com')`,
   },
   {
+    table: 'staff_alerts',
+    sql: (x) => `insert into public.staff_alerts (event, reason_key) values ('e', 'k${x.n}')`,
+  },
+  {
     table: 'staff_audit_log',
     sql: (x) =>
       `insert into public.staff_audit_log (actor_email, action) values ('s@example.com', 'a${x.n}')`,

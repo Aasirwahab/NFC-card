@@ -60,6 +60,7 @@ describe('migrations', () => {
       'sessions',
       'showcase_items',
       'showcase_quote',
+      'staff_alerts',
       'staff_audit_log',
       'weekly_digests',
     ]);

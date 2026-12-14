@@ -1514,6 +1514,42 @@ export type Database = {
           },
         ];
       };
+      staff_alerts: {
+        Row: {
+          id: number;
+          event: string;
+          reason_key: string;
+          details: Json;
+          count: number;
+          first_seen: string;
+          last_seen: string;
+          resolved_at: string | null;
+          resolved_by: string | null;
+        };
+        Insert: {
+          id?: number;
+          event: string;
+          reason_key?: string;
+          details?: Json;
+          count?: number;
+          first_seen?: string;
+          last_seen?: string;
+          resolved_at?: string | null;
+          resolved_by?: string | null;
+        };
+        Update: {
+          id?: number;
+          event?: string;
+          reason_key?: string;
+          details?: Json;
+          count?: number;
+          first_seen?: string;
+          last_seen?: string;
+          resolved_at?: string | null;
+          resolved_by?: string | null;
+        };
+        Relationships: [];
+      };
       staff_audit_log: {
         Row: {
           id: number;
@@ -1769,6 +1805,10 @@ export type Database = {
       };
       mark_card_lost: {
         Args: { p_code: string; p_user_id: string };
+        Returns: undefined;
+      };
+      record_staff_alert: {
+        Args: { p_event: string; p_key: string; p_details: Json };
         Returns: undefined;
       };
       ops_reassign_card: {

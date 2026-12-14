@@ -17,10 +17,51 @@ export function alert(event: string, details: Record<string, unknown>): void {
   // that only wanted a log line. The send is registered with Next's after() so a serverless
   // function is kept alive until the email has gone; outside a request (a script, a test)
   // after() throws and the promise simply runs on its own.
-  const send = import('./alert-notify').then((m) => m.notifyStaff(event, details)).catch(() => {});
+  const send = Promise.all([
+    record(event, details),
+    import('./alert-notify').then((m) => m.notifyStaff(event, details)).catch(() => {}),
+  ]).then(() => {});
   try {
     after(send);
   } catch {
     void send;
+  }
+}
+
+const SECRETISH = /key|token|secret|password|passwd|cookie|authorization|email|phone|name/i;
+
+/** The reason that tells two alerts of one event apart (e.g. which limit failed). */
+export function reasonKey(details: Record<string, unknown>): string {
+  for (const k of ['reason', 'limit', 'budget', 'type', 'source']) {
+    const v = details[k];
+    if (typeof v === 'string' || typeof v === 'number') return String(v).slice(0, 120);
+  }
+  return '';
+}
+
+/** Short scalars only, nothing that looks like a secret or personal detail. */
+export function safeDetails(
+  details: Record<string, unknown>,
+): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(details).slice(0, 20)) {
+    if (SECRETISH.test(k)) continue;
+    if (typeof v === 'string') out[k] = v.slice(0, 200);
+    else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+
+/** Best-effort: record or bump the row the /ops card reads. Never throws, never awaited. */
+async function record(event: string, details: Record<string, unknown>): Promise<void> {
+  try {
+    const { serviceClient } = await import('./db/service');
+    await serviceClient().rpc('record_staff_alert', {
+      p_event: event.slice(0, 64),
+      p_key: reasonKey(details),
+      p_details: safeDetails(details),
+    });
+  } catch {
+    // The log line already went out; a failed insert must not become a second failure.
   }
 }

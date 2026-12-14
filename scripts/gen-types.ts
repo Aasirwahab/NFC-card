@@ -250,6 +250,10 @@ const FUNCTIONS = `    {
         Args: { p_code: string; p_user_id: string };
         Returns: undefined;
       };
+      record_staff_alert: {
+        Args: { p_event: string; p_key: string; p_details: Json };
+        Returns: undefined;
+      };
       ops_reassign_card: {
         Args: { p_code: string; p_new_user_id: string };
         Returns: undefined;
