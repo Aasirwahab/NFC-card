@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { apiSend } from '@/lib/http/client';
@@ -14,19 +14,14 @@ export function RemoveAboutThem({ sessionId }: { sessionId: string }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
 
-  // The refresh drops this whole section, so it waits long enough for the note to be read.
-  useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => router.refresh(), 4000);
-    return () => clearTimeout(t);
-  }, [done, router]);
-
   async function remove() {
+    if (!window.confirm('Remove these LinkedIn details?')) return;
     setBusy(true);
     setError('');
     try {
       await apiSend(`/api/sessions/${encodeURIComponent(sessionId)}/profile`, 'DELETE');
       setDone(true);
+      router.refresh();
     } catch {
       setError('Could not remove. Try again.');
       setBusy(false);

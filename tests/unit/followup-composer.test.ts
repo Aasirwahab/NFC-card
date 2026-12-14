@@ -144,7 +144,13 @@ describe('refine', () => {
     expect(revisionFailures('Hi Sam, sorry about the divorce. Zaid', input, priv)).toContain(
       'private_item',
     );
-    expect(revisionFailures('Hi Sam, good to meet you. Zaid', input, priv)).toEqual([]);
+    expect(revisionFailures('Hi Sam, good to meet you at the Expo. Zaid', input, priv)).toEqual([]);
+  });
+
+  it('rejects a shorter rewrite that collapses the message', () => {
+    expect(revisionFailures('Hi Sam, free? Zaid', { ...input, kind: 'shorter' }, priv)).toContain(
+      'too_short',
+    );
   });
 
   it('keeps the last passing version: a failing or erroring model gives no text', async () => {
@@ -154,8 +160,12 @@ describe('refine', () => {
       throw new Error('timeout');
     });
     expect(down).toEqual({ ok: false, reason: 'unavailable' });
-    const good = await refineDraft(input, priv, async () => '"Hi Sam, good to meet you. Zaid"');
-    expect(good).toEqual({ ok: true, text: 'Hi Sam, good to meet you. Zaid' });
+    const good = await refineDraft(
+      input,
+      priv,
+      async () => '"Hi Sam, good to meet you at the Expo. Zaid"',
+    );
+    expect(good).toEqual({ ok: true, text: 'Hi Sam, good to meet you at the Expo. Zaid' });
   });
 
   it('refuses Mention without an approved point, without calling the model', async () => {

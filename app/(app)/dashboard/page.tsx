@@ -52,7 +52,7 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
   const [sessions, allFollowups, requestsRead, sharedRead, bookingsRead, removalsRead] =
     await Promise.all([
       listSessions(rep.userId, { board: true }),
-      listFollowups(rep.userId, panelEventId),
+      listFollowups(rep.userId, panelEventId, env.FOLLOWUP_COMPOSER_ENABLED),
       panel('requests', () => listProspectRequests(rep.userId, undefined, panelEventId)),
       panel('card_leads', () => listCardLeads(rep.userId)),
       panel('bookings', async () => listUpcomingBookings(rep.userId, Boolean(await getStaff()))),

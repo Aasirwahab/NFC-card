@@ -56,7 +56,7 @@ export function composeFollowupDraft(input: FollowupInput): string {
       // Same line as the greeting, so lower-case after the comma.
       `good to meet you${where}.`,
       topic
-        ? `I've been thinking about what you said on ${topic}. Happy to share how we'd approach it if useful.`
+        ? `I'd be happy to continue our conversation: ${topic}.`
         : 'Happy to pick up where we left off whenever suits you.',
       me,
     ].join(' ');
@@ -67,7 +67,7 @@ export function composeFollowupDraft(input: FollowupInput): string {
     '',
     `Good to meet you${where}.`,
     topic
-      ? `You mentioned ${topic}. I've put down a few thoughts on how we'd approach it, and I'd be glad to walk you through them in fifteen minutes.`
+      ? `I'd be glad to continue our conversation: ${topic}.`
       : "I'd be glad to pick up where we left off. Fifteen minutes would be enough.",
     '',
     'Would one day next week work?',

@@ -372,7 +372,11 @@ export type FollowupItem = {
  * sessions first and the drafts second, which is a second round trip to the
  * database on the Today page.
  */
-export async function listFollowups(userId: string, eventId?: string): Promise<FollowupItem[]> {
+export async function listFollowups(
+  userId: string,
+  eventId?: string,
+  composerEnabled = false,
+): Promise<FollowupItem[]> {
   const query = serviceClient()
     .from('followup_drafts')
     .select(
@@ -387,13 +391,17 @@ export async function listFollowups(userId: string, eventId?: string): Promise<F
     .order('generated_at', { ascending: true });
 
   if (eventId) query.eq('sessions.event_id', eventId);
+  const seen = new Set<string>();
   return readMany('rep follow-ups read', await query).flatMap((d) => {
     const s = d.sessions;
-    if (!s) return [];
+    if (!s || seen.has(d.session_id)) return [];
+    seen.add(d.session_id);
     return [
       {
         sessionId: d.session_id,
-        channel: d.channel as FollowupItem['channel'],
+        channel: (composerEnabled || ['linkedin', 'email', 'none'].includes(d.channel)
+          ? d.channel
+          : 'none') as FollowupItem['channel'],
         text: d.draft_text,
         prospectName: s.prospect_name,
         prospectCompany: s.prospect_company,

@@ -32,11 +32,11 @@ import { EmailMe } from './email-me';
 import { linkedinHref } from '@/lib/domain/linkedin';
 import { offeredChannels } from '@/lib/domain/followup-prefs';
 import { LinkedInConnect } from './linkedin-connect';
+import { LeaveDetails } from './leave-details';
 import { RemoveDetails } from './remove-details';
 import { VisitMark } from './visit-mark';
 import { Crafting } from './crafting';
 import { HeldWatcher } from './held-watcher';
-import { LeaveDetails } from './leave-details';
 import { SaveContact } from './save-contact';
 import { TrustStrip } from './trust-strip';
 import { ProspectRequest } from './prospect-request';
@@ -172,7 +172,7 @@ export function ProspectView({
   const footer = (
     <Footer removeCode={preview ? undefined : code} privacy={false}>
       {!resolved.screenQr ? (
-        <p className="basis-full">Unlisted link · anyone with this link can view it</p>
+        <p className="basis-full">Anyone with this link can view this page</p>
       ) : null}
     </Footer>
   );

@@ -124,7 +124,7 @@ export async function loadComposerState(sessionId: string): Promise<ComposerStat
 export async function readVersion(sessionId: string, versionId: string) {
   const { data, error } = await serviceClient()
     .from('followup_draft_versions')
-    .select('id, channel, origin, body, subject')
+    .select('id, channel, origin, body, subject, gate_status')
     .eq('session_id', sessionId)
     .eq('id', versionId)
     .maybeSingle();
@@ -139,6 +139,7 @@ export async function saveVersion(args: {
   origin: 'ai' | 'own';
   body: string;
   subject: string | null;
+  modelSafe?: boolean;
 }): Promise<string | null> {
   const { data, error } = await serviceClient().rpc('followup_save_version', {
     p_session_id: args.sessionId,
@@ -147,7 +148,7 @@ export async function saveVersion(args: {
     p_origin: args.origin,
     p_body: args.body,
     p_subject: args.subject ?? '',
-    p_gate_status: args.origin === 'ai' ? 'passed' : 'unchecked',
+    p_gate_status: args.modelSafe ? 'model_safe' : args.origin === 'ai' ? 'passed' : 'unchecked',
   });
   if (error) throw new Error(`followup_save_version failed: ${error.message}`);
   return data;

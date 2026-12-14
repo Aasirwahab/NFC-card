@@ -68,8 +68,8 @@ const fallbackUse = new Map<string, number>();
 const FALLBACK_MAX_KEYS = 5_000;
 
 /** True while this instance's outage allowance for the rep has room; spends one unit. */
-function spendOutageFallback(userId: string, name: BudgetName): boolean {
-  const cap = Math.max(1, Math.floor(DAILY_BUDGETS[name].limit * OUTAGE_FALLBACK_SHARE));
+export function spendOutageFallback(userId: string, name: string, limit: number): boolean {
+  const cap = limit <= 0 ? 0 : Math.max(1, Math.floor(limit * OUTAGE_FALLBACK_SHARE));
   const id = `${new Date().toISOString().slice(0, 10)}:${name}:${userId}`;
   const used = fallbackUse.get(id) ?? 0;
   if (used >= cap) return false;
@@ -113,7 +113,7 @@ export async function spendDailyBudget(
     // Not spend (an event, a batch of codes): a store outage must not block the rep's work.
     if (options.failOpen) return null;
     if (REP_FALLBACK.has(name)) {
-      if (spendOutageFallback(userId, name)) return null;
+      if (spendOutageFallback(userId, name, limit)) return null;
       return NextResponse.json(
         { error: 'daily_limit', budget: name, message: limitMessage(name) },
         { status: 429, headers: { 'Retry-After': '3600' } },

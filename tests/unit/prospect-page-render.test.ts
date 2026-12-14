@@ -168,7 +168,7 @@ describe('the full page', () => {
   });
 
   it('keeps the privacy footer and removal control above the booking bar', () => {
-    expect(page).toContain('Unlisted link · anyone with this link can view it');
+    expect(page).toContain('Anyone with this link can view this page');
     expect(at(page, 'Remove my details')).toBeLessThan(at(page, 'Book a meeting'));
     expect(page.match(/Book a meeting/g)).toHaveLength(1);
   });
@@ -178,11 +178,10 @@ describe('the full page', () => {
     expect(page).toContain('Connect with Sam on LinkedIn');
   });
 
-  it('shows a trust strip made only of real facts, and the share-your-details section', () => {
+  it('shows a factual trust strip and the rep-enabled details form', () => {
     expect(page).toContain('Shared with Sam only. Stored securely.');
     expect(page).toContain('href="/privacy"');
     expect(page).toContain('buildrite.co.uk');
-    expect(page).toContain('Share your details');
     expect(page).toContain('Share your details with Sam');
     for (const invented of ['★', 'rated', 'trusted by', 'ISO ', 'Certified', 'reviews'])
       expect(page.toLowerCase()).not.toContain(invented.toLowerCase());

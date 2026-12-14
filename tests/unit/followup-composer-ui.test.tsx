@@ -103,3 +103,25 @@ it('shows the sent question for a recorded hand-off, answered by its id', () => 
   });
   expect(html).toContain('Did you send it to');
 });
+
+it('does not offer another hand-off after the lead is closed', () => {
+  const html = render({ closed: 'replied' });
+  expect(html).toContain('Reply recorded.');
+  expect(html).not.toContain('Get Email ready');
+  expect(html).not.toContain('Mark replied');
+});
+
+it('keeps a pinned own email subject empty rather than using the suggested subject', () => {
+  const html = render({
+    ai: { ...ai, email: { ...ai.email, subject: 'Suggested subject' } },
+    pinned: { versionId: 'v1', channel: 'email', origin: 'own', body: 'My words', subject: null },
+  });
+  expect(html).not.toContain('Suggested subject');
+  expect(html).toContain('value=""');
+});
+
+it('hides the composer when the lead opted out', () => {
+  const html = render({ closed: 'dropped' });
+  expect(html).toContain('This lead opted out.');
+  expect(html).not.toContain('Get Email ready');
+});

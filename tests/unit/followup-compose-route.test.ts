@@ -17,6 +17,7 @@ vi.mock('@/lib/db/server', () => ({
   getRep: async () => ({ userId: 'u', confirmedEmail: 'a@b.test' }),
 }));
 vi.mock('@/lib/auth/approval', () => ({ repMayUseApp: async () => true }));
+vi.mock('@/lib/db/requests', () => ({ listProspectRequests: async () => [] }));
 vi.mock('@/lib/db/service', () => ({ serviceClient: () => ({}) }));
 vi.mock('@/lib/db/rep', () => ({
   getSessionForRep: m.session,
@@ -60,6 +61,10 @@ const lead = {
   custom_problems: [],
   memorable_info: 'PRIVATE: his wife is unwell',
   research: null,
+  prospect_email: 'sam@example.com',
+  prospect_phone: '+447700900123',
+  prospect_submitted_email: null,
+  prospect_submitted_phone: null,
 };
 
 beforeEach(() => {
@@ -212,13 +217,38 @@ describe('hand-off recheck', () => {
 
     m.facts.mockResolvedValue({ usedForPitch: true, url: 'https://www.linkedin.com/in/sam-lee' });
     const ok = await call({ action: 'handoff', versionId: version });
-    expect(await ok.json()).toEqual({ ok: true, linkedin: 'https://www.linkedin.com/in/sam-lee' });
+    expect(await ok.json()).toMatchObject({
+      ok: true,
+      contacts: { linkedin: 'https://www.linkedin.com/in/sam-lee' },
+    });
     expect(m.recordEvent).not.toHaveBeenCalled(); // the check alone logs nothing
     expect((await call({ action: 'event', kind: 'handed_off', versionId: version })).status).toBe(
       200,
     );
     expect(m.recordEvent).toHaveBeenCalledWith(id, 'u', 'handed_off', version, null);
   });
+
+  it.each(['email', 'whatsapp', 'sms'])(
+    'returns current contact for %s on the logged hand-off',
+    async (channel) => {
+      stored(channel);
+      m.session.mockResolvedValue({
+        ...lead,
+        prospect_email: 'new@example.com',
+        prospect_phone: '+447700900555',
+      });
+      const response = await call({ action: 'event', kind: 'handed_off', versionId: version });
+      expect(response.status).toBe(200);
+      const { contacts } = await response.json();
+      expect(contacts[channel]).toBe(
+        channel === 'email'
+          ? 'new@example.com'
+          : channel === 'sms'
+            ? '+447700900555'
+            : '447700900555',
+      );
+    },
+  );
 
   it('does not check LinkedIn for other channels, and 404s a version that is not this lead’s', async () => {
     stored('whatsapp');
@@ -256,6 +286,40 @@ describe('refine safety and spend', () => {
     expect(m.generateText).toHaveBeenCalledTimes(1);
     expect(sent).not.toContain('zebra');
     expect(sent).toContain('plant expo');
+  });
+
+  it('excludes an old truncated problem even after custom problems are cleared', async () => {
+    m.session.mockResolvedValue({ ...lead, problems: [], custom_problems: null });
+    m.readVersion.mockResolvedValue({
+      id: version,
+      channel: 'linkedin',
+      origin: 'ai',
+      body: 'Hi Sam, secret zebra quartz partial…',
+      subject: null,
+    });
+    m.generateText.mockResolvedValue({ text: 'Hi Sam, good to meet you at Plant Expo. Zaid' });
+    await call({ action: 'refine', versionId: version, kind: 'shorter' });
+    expect(JSON.stringify(m.generateText.mock.calls).toLowerCase()).not.toContain('zebra');
+  });
+
+  it('chains a trusted revision using its current body', async () => {
+    const body = 'Hi Sam, lovely speaking with you at Plant Expo. Would next week work? Zaid';
+    m.readVersion.mockResolvedValue({
+      id: version,
+      channel: 'email',
+      origin: 'ai',
+      body,
+      subject: 'Hi',
+      gate_status: 'model_safe',
+    });
+    m.generateText.mockResolvedValue({
+      text: 'Hi Sam, lovely speaking with you at Plant Expo. Would next week work? Zaid',
+    });
+    expect((await call({ action: 'refine', versionId: version, kind: 'friendlier' })).status).toBe(
+      200,
+    );
+    expect(m.generateText.mock.calls[0]![0].prompt).toContain(body);
+    expect(m.saveVersion).toHaveBeenCalledWith(expect.objectContaining({ modelSafe: true }));
   });
 
   it('keeps Mention off even when the plan holds usable context', async () => {

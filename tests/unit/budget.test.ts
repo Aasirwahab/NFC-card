@@ -117,3 +117,12 @@ describe('Redis outage', () => {
     expect((await spendDailyBudget('owner', 'enrichment'))?.status).toBe(503);
   });
 });
+
+it('honours the configured limit for the outage fallback, including zero', async () => {
+  mocks.check.mockResolvedValue({ allowed: false, degraded: true, remaining: 0, retryAfter: 30 });
+  expect(await spendDailyBudget('limited-outage', 'followupRefine', { limit: 4 })).toBeNull();
+  expect((await spendDailyBudget('limited-outage', 'followupRefine', { limit: 4 }))?.status).toBe(
+    429,
+  );
+  expect((await spendDailyBudget('zero-outage', 'followupRefine', { limit: 0 }))?.status).toBe(429);
+});

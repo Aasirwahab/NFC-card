@@ -4,10 +4,12 @@ const m = vi.hoisted(() => ({
   env: { FOLLOWUP_REFINE_DAILY_PER_REP: 30, FOLLOWUP_REFINE_DAILY_ACCOUNT: 300 },
   rep: vi.fn(),
   account: vi.fn(),
+  fallback: vi.fn(),
 }));
 vi.mock('@/lib/env', () => ({ env: m.env }));
 vi.mock('@/lib/security/budget', () => ({
   spendDailyBudget: m.rep,
+  spendOutageFallback: m.fallback,
   limitMessage: () => 'Daily limit reached for follow-up rewrites. It resets at midnight UTC.',
 }));
 vi.mock('@/lib/security/rate-limit', () => ({ checkDailyBudget: m.account }));
@@ -19,6 +21,7 @@ beforeEach(() => {
   m.env.FOLLOWUP_REFINE_DAILY_PER_REP = 30;
   m.env.FOLLOWUP_REFINE_DAILY_ACCOUNT = 300;
   m.rep.mockResolvedValue(null);
+  m.fallback.mockReturnValue(true);
   m.account.mockResolvedValue({ allowed: true, degraded: false });
 });
 
@@ -49,6 +52,10 @@ describe('refine spend caps', () => {
   it('keeps going on the per-rep outage allowance when the shared store is down', async () => {
     m.account.mockResolvedValue({ allowed: false, degraded: true });
     expect(await spendRefine('u')).toBeNull();
+    expect(m.fallback).toHaveBeenCalledWith('all', 'followupRefineAccount', 300);
+    m.account.mockResolvedValue({ allowed: true, degraded: true });
+    m.fallback.mockReturnValue(false);
+    expect((await spendRefine('other'))?.status).toBe(429);
   });
 
   it('turns rewrites off with 0, for the rep or the account, without any counter call', async () => {
@@ -59,5 +66,6 @@ describe('refine spend caps', () => {
     m.env.FOLLOWUP_REFINE_DAILY_ACCOUNT = 0;
     expect((await spendRefine('u'))!.status).toBe(429);
     expect(m.account).not.toHaveBeenCalled();
+    expect(m.rep).not.toHaveBeenCalled();
   });
 });

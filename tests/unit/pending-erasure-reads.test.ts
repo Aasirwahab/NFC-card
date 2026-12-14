@@ -94,3 +94,23 @@ it('leaves pending sessions out of the digest and every rep list', async () => {
     expect(hides(table, column), `${table}.${column}`).toBe(true);
   }
 });
+
+it('collapses multi-channel drafts to one legacy channel per lead when the composer is off', async () => {
+  const session = {
+    prospect_name: 'Sam',
+    prospect_company: null,
+    linkedin_url: null,
+    prospect_email: null,
+    event_sequence_number: 1,
+    colour_tag: 'blue',
+  };
+  state.rows.followup_drafts = [
+    { session_id: 's1', channel: 'whatsapp', draft_text: 'First', sessions: session },
+    { session_id: 's1', channel: 'sms', draft_text: 'Second', sessions: session },
+    { session_id: 's2', channel: 'email', draft_text: 'Email', sessions: session },
+  ];
+  expect(await listFollowups('u1')).toMatchObject([
+    { sessionId: 's1', channel: 'none', text: 'First' },
+    { sessionId: 's2', channel: 'email', text: 'Email' },
+  ]);
+});

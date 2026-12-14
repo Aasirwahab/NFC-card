@@ -5,7 +5,7 @@ import { primaryProblem, publicEventName } from '@/lib/domain/pitch';
 import { privateNoteFrom } from '@/lib/enrich/brief';
 import { readPlan } from '@/lib/enrich/plan';
 import { loadLeadFacts } from '@/lib/enrich/person/store';
-import { draftForChannel, problemTopic, type FollowupInput } from './draft';
+import { draftForChannel, type FollowupInput } from './draft';
 import { EMAIL_SUBJECT_MAX, DEFAULT_SUBJECT, type ComposerChannel } from './composer';
 import type { PrivateContext } from './refine';
 
@@ -74,13 +74,13 @@ export function approvedPoint(): string | null {
   return null;
 }
 
-/**
- * The draft a model may see: fixed fields only. The rep's problem text (picked or typed) never
- * goes through the template to a model, so a stored text that carries it is swapped for the
- * template's draft without it. A text that does not carry it (an earlier rewrite) goes as is.
- */
-export function modelDraft(channel: ComposerChannel, stored: string, input: DraftInput): string {
-  const topic = problemTopic(input.problem);
-  if (!topic || !stored.toLowerCase().includes(topic)) return stored;
-  return aiDraft(channel, { ...input, problem: null }).body;
+/** Construct model input only from the explicitly allowed fields, never stored draft text. */
+export function modelDraft(channel: ComposerChannel, input: DraftInput): string {
+  return aiDraft(channel, {
+    prospectName: input.prospectName,
+    repFullName: input.repFullName,
+    eventName: input.eventName,
+    businessName: input.businessName,
+    problem: null,
+  }).body;
 }

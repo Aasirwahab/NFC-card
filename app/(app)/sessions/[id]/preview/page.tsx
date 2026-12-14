@@ -42,7 +42,7 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
   if (!stored || stored.status !== 'active') notFound();
 
   const [resolved, { data: rating }] = await Promise.all([
-    stored.card_id ? previewForRep(rep.userId, id) : null,
+    previewForRep(rep.userId, id),
     stored.generated_pitch
       ? serviceClient()
           .from('pitch_ratings')
@@ -96,6 +96,18 @@ export default async function PreviewPage({ params }: PageProps<'/sessions/[id]/
         ) : (
           <p className="mt-2">{CONVERSATION_REQUIRED}</p>
         )}
+        {resolved ? (
+          <>
+            <h2 className="mt-6 text-lg font-semibold">Page preview</h2>
+            <p className="text-ink-3 mt-1">Connect a card when you are ready to share.</p>
+            <div
+              data-rep-preview
+              className={`${prospectFonts} border-line shadow-lifted mt-3 overflow-hidden rounded-[28px] border`}
+            >
+              <ProspectView resolved={resolved} preview />
+            </div>
+          </>
+        ) : null}
       </div>
     );
   }

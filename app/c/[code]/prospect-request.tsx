@@ -53,12 +53,18 @@ export function ProspectRequest({
   const [request, setRequest] = useState<RequestStatus['request']>(null);
   const { bookRequests } = useCtaChain();
   const [open, setOpen] = useState(false);
-  const [channel, setChannel] = useState<RequestChannel>(channels[0] ?? 'email');
+  const [channel, setChannel] = useState<RequestChannel>(
+    (channels.includes('email')
+      ? 'email'
+      : channels.includes('whatsapp')
+        ? 'whatsapp'
+        : channels[0]) ?? 'email',
+  );
   const kind: RequestKind = channel === 'call' ? 'call' : 'details';
   const [contact, setContact] = useState('');
+  const [consent, setConsent] = useState(false);
   const [bestTime, setBestTime] = useState<BestTime | null>(null);
   const [busy, setBusy] = useState(false);
-  const [checked, setChecked] = useState(false);
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = request?.status === 'open' ? request : null;
@@ -106,17 +112,27 @@ export function ProspectRequest({
   }, [open, pendingId]);
 
   function show() {
-    setChannel(channels[0] ?? 'email');
+    setChannel(
+      (channels.includes('email')
+        ? 'email'
+        : channels.includes('whatsapp')
+          ? 'whatsapp'
+          : channels[0]) ?? 'email',
+    );
     setContact('');
-    setChecked(false);
+    setConsent(false);
     setError('');
     setBestTime(null);
     setOpen(true);
   }
 
   async function submit() {
-    if (!checked || !looksLikeRequestContact(channel, contact)) {
-      setError(`Please enter your ${channelField[channel].sent} and confirm below.`);
+    if (!looksLikeRequestContact(channel, contact)) {
+      setError(`Please enter your ${channelField[channel].sent}.`);
+      return;
+    }
+    if (!consent) {
+      setError('Please agree before sending your request.');
       return;
     }
     setBusy(true);
@@ -127,7 +143,7 @@ export function ProspectRequest({
         channel,
         contact,
         bestTime,
-        consent: true,
+        consent,
         consentVersion: REQUEST_CONSENT_VERSION,
       });
       setRequest(status.request);
@@ -309,7 +325,6 @@ export function ProspectRequest({
                       className={styles.rqChoice}
                       onClick={() => {
                         setChannel(option);
-                        setChecked(false);
                         setError('');
                         if (channelField[option].label !== channelField[channel].label)
                           setContact('');
@@ -373,22 +388,20 @@ export function ProspectRequest({
                   ))}
                 </div>
               </fieldset>
-              <label className={styles.rqConsent} id="request-consent">
-                <input
-                  type="checkbox"
-                  required
-                  disabled={busy}
-                  checked={checked}
-                  onChange={(event) => setChecked(event.target.checked)}
-                  className={styles.rqCheck}
-                />
-                <span>{requestConsent(first, channel)}</span>
-              </label>
               {error ? (
                 <p className="text-crit mt-2 text-sm" role="alert">
                   {error}
                 </p>
               ) : null}
+              <label className={styles.rqConsent} id="request-consent">
+                <input
+                  type="checkbox"
+                  required
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
+                />{' '}
+                {requestConsent(first, channel)}
+              </label>
               <button type="submit" className={styles.rqSubmit} disabled={busy}>
                 <span className={styles.rqSubmitDot} aria-hidden="true" />
                 {busy ? 'Saving…' : 'Send my request'}

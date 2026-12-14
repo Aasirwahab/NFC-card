@@ -40,6 +40,16 @@ describe('the no-tap follow-up draft (§19.3)', () => {
     expect(composeFollowupDraft({ ...base, channel: 'email' })).toContain('\nGood to meet you');
   });
 
+  it('frames free-form topics without treating them as a grammatical clause', () => {
+    const draft = composeFollowupDraft({
+      ...base,
+      channel: 'email',
+      problem: 'asked about pricing for a small team',
+    });
+    expect(draft).toContain('conversation: asked about pricing for a small team.');
+    expect(draft).not.toContain("I've put down a few thoughts");
+  });
+
   it('still reads well with nothing but a name', () => {
     const draft = composeFollowupDraft({
       ...base,
