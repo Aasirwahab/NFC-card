@@ -1,4 +1,5 @@
 import { loadLeadFacts } from '@/lib/enrich/person/store';
+import { isSafeProfileUrl } from '@/lib/enrich/person/match';
 import { LeadPhoto } from './lead-photo';
 import { ConfirmAboutThem } from './confirm-about-them';
 import { RemoveAboutThem } from './remove-about-them';
@@ -43,6 +44,16 @@ export async function AboutThem({ sessionId }: { sessionId: string }) {
           </div>
         ))}
       </dl>
+      {isSafeProfileUrl(found.url) && (
+        <a
+          href={found.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-ink-2 -mb-1 inline-flex min-h-11 items-center text-sm underline underline-offset-2"
+        >
+          View on LinkedIn ↗
+        </a>
+      )}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-ink-3 text-[13px]">
           From LinkedIn

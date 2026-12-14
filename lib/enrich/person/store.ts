@@ -30,6 +30,7 @@ export async function loadLeadFacts(sessionId: string): Promise<{
   fetchedAt: string | null;
   usedForPitch: boolean;
   profileName: string | null;
+  url: string;
 } | null> {
   if (!personEnrichOn()) return null;
   const db = serviceClient();
@@ -58,6 +59,7 @@ export async function loadLeadFacts(sessionId: string): Promise<{
         fetchedAt: row.fetched_at,
         usedForPitch: match === 'exact',
         profileName: row.profile_name,
+        url: row.url,
       }
     : null;
 }
