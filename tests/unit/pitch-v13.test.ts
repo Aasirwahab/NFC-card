@@ -267,3 +267,18 @@ describe('what the v13 models see', () => {
     }
   });
 });
+
+describe('retry reasons are fixed codes (T-125)', () => {
+  it('never carries a gate detail, which can quote the problem text or the avoid list', () => {
+    const { instructions } = pitchPromptV13(brief, plan, null, [
+      { check: 'references_problem', detail: 'does not mention the problem: "SECRETWORD"' },
+      {
+        check: 'avoided_phrase',
+        detail: 'uses "AVOIDME", which the salesperson asked never to say',
+      },
+    ]);
+    expect(instructions).toContain('REJECTED');
+    expect(instructions).not.toContain('SECRETWORD');
+    expect(instructions).not.toContain('AVOIDME');
+  });
+});

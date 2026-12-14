@@ -43,6 +43,8 @@ import {
   EMPTY_RESEARCH,
   researchOutputSchema,
   summaryEchoesInstructions,
+  verifyFacts,
+  looksLikeDirective,
   verifyEvidence,
   type PageText,
   type Research,
@@ -151,8 +153,11 @@ const DEFER_SECONDS = 30;
 type Resolved = { domain: string | null; source: Research['domainSource'] };
 /** sections: the text per page (v0.4). A site read before v0.4 lacks it, so the keys moved on. */
 type Site = { text: string; pages: string[]; sections?: PageText[] };
-const SITE_KEY = (domain: string) => `site:v2:${domain}`;
-const RESEARCH_KEY = (domain: string, model: string) => `research:v2:${domain}:${model}`;
+// Legacy keys (v12) while PITCH_V13_ENABLED is off; the provenance path has its own, so neither
+// ever serves the other's output.
+const SITE_KEY = (domain: string, v13: boolean) => (v13 ? `site:v2:${domain}` : `site:${domain}`);
+const RESEARCH_KEY = (domain: string, model: string, v13: boolean) =>
+  v13 ? `research:v2:${domain}:${model}` : `research:${domain}:${model}`;
 
 // ------------------------------------------------------------- step 1
 
@@ -199,7 +204,8 @@ async function resolveDomain(snapshot: Snapshot, deps: EnrichDeps): Promise<Reso
 async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site> {
   if (!domain) return { text: '', pages: [] };
 
-  const cached = await deps.cache.get<Site>(SITE_KEY(domain));
+  const v13 = Boolean(deps.pitchV13);
+  const cached = await deps.cache.get<Site>(SITE_KEY(domain, v13));
   if (cached) return cached;
 
   // §24.3: a site that is unreachable degrades SILENTLY. No page is not an
@@ -235,11 +241,11 @@ async function fetchSite(domain: string | null, deps: EnrichDeps): Promise<Site>
       .join('\n\n')
       .slice(0, 10_000),
     pages: [home?.url, about?.url].filter((u): u is string => Boolean(u)),
-    sections,
+    ...(v13 ? { sections } : {}),
   };
 
   // Only a successful read is cached; an outage is not remembered for a week.
-  if (site.text) await deps.cache.set(SITE_KEY(domain), site, 7 * DAY);
+  if (site.text) await deps.cache.set(SITE_KEY(domain, v13), site, 7 * DAY);
   return site;
 }
 
@@ -287,13 +293,16 @@ async function research(
     domainSource: resolved.source,
     pages: site.pages,
   };
+  const v13 = Boolean(deps.pitchV13);
   if (!site.text || !resolved.domain) {
-    return { ...base, evidence: [], extraction: { status: 'no_site', proposed: 0, kept: 0 } };
+    return v13
+      ? { ...base, evidence: [], extraction: { status: 'no_site', proposed: 0, kept: 0 } }
+      : base;
   }
 
   // Keyed by model as well as domain: output from one model (or the mock) must
   // never be served as another's.
-  const key = RESEARCH_KEY(resolved.domain, deps.researchModel.id);
+  const key = RESEARCH_KEY(resolved.domain, deps.researchModel.id, v13);
   const cached = await deps.cache.get<Research>(key);
   if (cached) return { ...cached, domainSource: resolved.source };
 
@@ -308,6 +317,18 @@ async function research(
       abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     }),
   );
+
+  if (!v13) {
+    // The v12 path, exactly: facts whose quote is on the page, no provenance.
+    const legacy: Research = {
+      ...base,
+      summary: output.summary,
+      facts: verifyFacts(output, site.text),
+      model: deps.researchModel.id,
+    };
+    await deps.cache.set(key, legacy, 7 * DAY);
+    return legacy;
+  }
 
   // Only claims whose quote is genuinely on a fetched page survive, each with that page and the
   // exact span (research.ts). A summary that echoes our own instructions is dropped.
@@ -329,6 +350,14 @@ async function research(
 
   await deps.cache.set(key, result, 7 * DAY);
   return result;
+}
+
+/** The research with only the facts v13 may use: URL-backed quote span, not an instruction. */
+function provenFacts(found: Research): Research {
+  const ok = (found.evidence ?? []).filter(
+    (e) => e.url && e.quote && !looksLikeDirective(e.quote) && !looksLikeDirective(e.claim),
+  );
+  return { ...found, facts: ok.map((e) => e.claim) };
 }
 
 // ------------------------------------------------------------- step 5
@@ -401,10 +430,14 @@ async function writePitch(
   return writeWith(pitchPrompt(brief, failures, plan), deps, ctx);
 }
 
+/** A pitch-model error or timeout (v13): handled by the fallback, never by job retry. */
+class ProviderFailure extends Error {}
+
 async function writeWith(
   { instructions, prompt }: { instructions: string; prompt: string },
   deps: EnrichDeps,
   ctx: JobContext,
+  softFail = false,
 ): Promise<string> {
   const { text } = await withModelSlot(deps, ctx, () =>
     generateText({
@@ -412,6 +445,11 @@ async function writeWith(
       instructions,
       prompt,
       abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      if (!softFail) throw error;
+      // A fixed category only: the provider's message may quote untrusted input.
+      const name = String((error as Error | undefined)?.name);
+      throw new ProviderFailure(/timeout|abort/i.test(name) ? 'timeout' : 'provider_error');
     }),
   );
   return text.trim();
@@ -456,14 +494,18 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
     }
 
     const resolved = await step('resolve', STEP_MS.resolve, () => resolveDomain(snapshot, deps));
-    const site = await step('site', STEP_MS.site, () => fetchSite(resolved.domain, deps));
+    // Provenance checkpoints are named apart: a v12 checkpoint is never read as provenance.
+    const suffix = deps.pitchV13 ? '@prov' : '';
+    const site = await step(`site${suffix}`, STEP_MS.site, () => fetchSite(resolved.domain, deps));
     const found = (await step(
-      'research',
+      `research${suffix}`,
       STEP_MS.research,
       async () => (await research(snapshot, resolved, site, deps, ctx)) as unknown as Json,
     )) as unknown as Research;
 
-    const brief = composeBrief(snapshot, found);
+    // v13 uses only facts that carry a page URL and an exact quote span that is not a directive;
+    // research without that (an old checkpoint) contributes no facts.
+    const brief = composeBrief(snapshot, deps.pitchV13 ? provenFacts(found) : found);
     if (deps.planModel && deps.personFacts) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       brief.personFacts = await Promise.race([
@@ -503,43 +545,80 @@ export function createEnrichHandler(deps: EnrichDeps): JobHandler {
       let text = await step(`pitch@${version}`, STEP_MS.pitch, () => write([]));
       let result = gate(text);
       const first = result.failures;
-      if (!result.pass) {
+      // v13: a fact the note does not clearly use is left out, not forced in by a retry.
+      if (!result.pass && !first.some((f) => f.check === 'fact_unused')) {
         deps.log('quality_gate_retry', { sessionId, failures: first.map((f) => f.check) });
         text = await step(`pitch_strict@${version}`, STEP_MS.pitch, () => write(first));
         result = gate(text);
       }
       return { pitch: text, verdict: result, firstFailures: first, promptVersion: version };
     };
+    type Drafted = Awaited<ReturnType<typeof draft>>;
 
-    let drafted: Awaited<ReturnType<typeof draft>>;
+    let drafted: Drafted;
     // Stored with the research so the rep can read it; the prospect's page never does.
     let stored: Research & { plan?: Plan; plan_v13?: PlanV13 } = found;
 
     if (planV13) {
       stored = { ...found, plan_v13: planV13 };
       const fact = homeworkFact(planV13, brief.facts);
-      drafted = await draft(
-        PITCH_PROMPT_VERSION_V13,
-        (failures) => writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx),
-        (text) => qualityGateV13(text, brief, planV13, fact),
-      );
-      if (!drafted.verdict.pass) {
-        // The honest fallback: the same note from the conversation alone, no company fact,
-        // gated by the same rules. One draft; if it fails too, the template.
+      let first: Drafted | null = null;
+      try {
+        first = await draft(
+          PITCH_PROMPT_VERSION_V13,
+          (failures) => writeWith(pitchPromptV13(brief, planV13, fact, failures), deps, ctx, true),
+          (text) => qualityGateV13(text, brief, planV13, fact),
+        );
+      } catch (error) {
+        if (!(error instanceof ProviderFailure)) throw error;
+        deps.log('pitch_v13_provider_failure', { sessionId, reason: error.message });
+      }
+      if (first?.verdict.pass) {
+        drafted = first;
+      } else {
+        // The honest fallback, from the conversation ALONE: no company fact, no research-derived
+        // action or question, and a gate that sees no research either. One draft; if it fails
+        // too (or the provider is down), the template.
         deps.log('pitch_v13_fallback', {
           sessionId,
-          failures: drafted.verdict.failures.map((f) => f.check),
+          failures: first?.verdict.failures.map((f) => f.check) ?? ['provider_failure'],
         });
         const version = PITCH_PROMPT_VERSION_V13_CONVERSATION;
-        const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
-          writeWith(pitchPromptV13(brief, planV13, null), deps, ctx),
-        );
-        drafted = {
-          pitch: text,
-          verdict: qualityGateV13(text, brief, planV13, null),
-          firstFailures: drafted.firstFailures,
-          promptVersion: version,
+        const bare: Brief = { ...brief, facts: [], personFacts: [] };
+        const barePlan: PlanV13 = {
+          conversation_point: '',
+          homework_fact_id: null,
+          homework_omitted_reason: 'fallback',
+          useful_action: '',
+          best_service: '',
+          question: '',
+          never_mention: planV13.never_mention,
         };
+        const firstFailures = first?.firstFailures ?? [];
+        try {
+          const text = await step(`pitch@${version}`, STEP_MS.pitch, () =>
+            writeWith(pitchPromptV13(bare, barePlan, null), deps, ctx, true),
+          );
+          drafted = {
+            pitch: text,
+            verdict: qualityGateV13(text, bare, barePlan, null),
+            firstFailures,
+            promptVersion: version,
+          };
+        } catch (error) {
+          if (!(error instanceof ProviderFailure)) throw error;
+          deps.log('pitch_v13_provider_failure', { sessionId, reason: error.message });
+          drafted = {
+            pitch: '',
+            verdict: {
+              pass: false,
+              failures: [{ check: 'empty', detail: 'model_unavailable' }],
+              words: 0,
+            },
+            firstFailures,
+            promptVersion: version,
+          };
+        }
       }
     } else {
       if (plan) stored = { ...found, plan };

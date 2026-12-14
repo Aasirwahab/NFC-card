@@ -1,5 +1,5 @@
 import type { Brief } from './brief';
-import { MAX_WORDS_V13, MIN_WORDS_V13, type GateFailure } from './gate';
+import { MAX_WORDS_V13, MIN_WORDS_V13, type GateCheck, type GateFailure } from './gate';
 import { factId, type Plan, type PlanV13 } from './plan';
 
 /**
@@ -248,6 +248,32 @@ export function planPromptV13(brief: Brief): Prompt {
  * The v13 writer. `fact` is the one company fact the sanitised plan chose (null: none, or the
  * conversation-only fallback). The writer never sees the other facts, and never the private note.
  */
+/**
+ * Retry reasons for v13, by check: fixed text only. A gate detail can quote the rep's problem
+ * text or avoid list (private or untrusted), so it never goes into a model's instructions.
+ */
+const RETRY_REASON: Record<GateCheck, string> = {
+  empty: 'the note was empty',
+  length: `the note must be ${MIN_WORDS_V13}-${MAX_WORDS_V13} words`,
+  placeholder_or_tell: 'it had a placeholder, a bracket or a stock opener',
+  competitor_framing: 'it mentioned competitors',
+  reveals_research: 'it said how we know about them',
+  unsupported_price: 'it quoted a price that is not in the brief',
+  unsupported_claim: 'it made a claim the brief does not support',
+  references_problem: 'it did not recall what they said',
+  echoes_note: 'it copied or hinted at private details',
+  echoes_input: 'it copied their words or the style request',
+  no_call_to_action: 'it did not follow the call-to-action rule',
+  no_closing_question: 'it did not end with one short question',
+  promises_booking: 'it promised a booking or a LinkedIn link',
+  wrong_name: 'it used a wrong or missing name',
+  invented_statement: 'it said they mentioned something they did not',
+  avoided_phrase: 'it used a phrase the salesperson asked never to say',
+  fact_unused: 'it did not use the company fact',
+  quotes_source: 'it quoted text instead of using its own words',
+  tracking_hint: 'it hinted that we looked them up online',
+};
+
 export function pitchPromptV13(
   brief: Brief,
   plan: PlanV13,
@@ -266,11 +292,13 @@ export function pitchPromptV13(
     'Rules — every one is checked automatically, and a note that breaks any is rejected:',
     `- ${MIN_WORDS_V13} to ${MAX_WORDS_V13} words, plain text, two short paragraphs.`,
     hasProblem
-      ? "- Open by recalling what they said (the plan's conversation_point), in your own words."
+      ? '- Open by recalling what they said (conversation_point, or problem_they_raised), in your own words.'
       : '- They raised no specific problem: never say they mentioned, said or described anything.' +
         ' Open by saying it was good to meet them (use met_at if given).',
-    '- Then give them the useful_action in the message itself, plainly, as something they can do.',
-    '  It must be useful even if they never reply. Mention best_service in one short clause at most.',
+    plan.useful_action
+      ? '- Then give them the useful_action in the message itself, plainly, as something they can do.'
+      : '- Then give one practical step they can take this week about what they said, using only the brief.',
+    '  It must be useful even if they never reply. Mention a service in one short clause at most.',
     ...(fact
       ? [
           '- homework_fact is a public fact about their company. Let the advice depend on it: one',
@@ -280,7 +308,9 @@ export function pitchPromptV13(
       : ['- Use no facts about their company beyond what they told you.']),
     '- Never say how you know anything: no "I saw on your…", "I noticed", "I read", "your website",',
     '  "your post", "according to". No quotation marks.',
-    "- End with the plan's question (or a shorter one like it): ONE short question that ends with",
+    plan.question
+      ? "- End with the plan's question (or a shorter one like it): ONE short question that ends with"
+      : '- End with ONE short, easy question about their situation that ends with',
     '  "?", then sign off with the salesperson\'s first name on its own line after an em dash.',
     '- Never mention competitors or other companies. A meeting or event name is only where you met;',
     '  never infer their industry from it.',
@@ -306,7 +336,9 @@ export function pitchPromptV13(
     ...(failures.length
       ? ['', 'A previous draft was REJECTED for these reasons. Fix every one:']
       : []),
-    ...failures.map((f) => `- ${f.detail}`),
+    ...[...new Set(failures.map((f) => RETRY_REASON[f.check] ?? 'it broke a rule'))].map(
+      (reason) => `- ${reason}`,
+    ),
   ].join('\n');
 
   // The rep's private note is never sent to any model (see Brief.privateNote).
@@ -327,10 +359,10 @@ export function pitchPromptV13(
     ...(brief.guidance ? { salesperson_style_request: brief.guidance } : {}),
   };
   const writerPlan = {
-    conversation_point: plan.conversation_point,
-    useful_action: plan.useful_action,
-    best_service: plan.best_service,
-    question: plan.question,
+    ...(plan.conversation_point ? { conversation_point: plan.conversation_point } : {}),
+    ...(plan.useful_action ? { useful_action: plan.useful_action } : {}),
+    ...(plan.best_service ? { best_service: plan.best_service } : {}),
+    ...(plan.question ? { question: plan.question } : {}),
     never_mention: plan.never_mention,
   };
   return {
