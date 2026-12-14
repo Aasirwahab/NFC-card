@@ -106,10 +106,12 @@ export default function PrivacyPage() {
             was you.
           </li>
           <li>
-            <strong>Your public LinkedIn profile.</strong> If the person you met adds your LinkedIn
-            link, a data provider reads your public profile (name, role, employer, earlier roles,
-            location and photo) so they can confirm it is you. It is shown only to them, never on
-            your page, and it is removed if they say it is not you.
+            <strong>Your public LinkedIn profile.</strong> When the person you met saves your
+            LinkedIn link, a data provider (Apify) may read your public profile, including your
+            name, headline, roles, employers, country and photo, before they confirm it is you. Only
+            that person sees it, never your page. Matching professional details can shape the
+            message we write for them. If they choose &ldquo;Not them? Remove&rdquo;, the saved
+            profile details for that lead are cleared.
           </li>
           <li>
             <strong>Your company&rsquo;s own website</strong>, for facts about what it does.
