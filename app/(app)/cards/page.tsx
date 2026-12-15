@@ -1,3 +1,4 @@
+import { LEAD_IDENTITY_COLUMNS, withLeadIdentity } from '@/lib/domain/lead-label';
 import { readMany } from '@/lib/db/read';
 import { requireRep } from '@/lib/db/server';
 import { serviceClient } from '@/lib/db/service';
@@ -15,7 +16,9 @@ async function listPhysicalCards(db: ReturnType<typeof serviceClient>, userId: s
       'rep cards read',
       await db
         .from('cards')
-        .select('code, status, verified_at, sessions!sessions_card_id_fkey(id, prospect_name)')
+        .select(
+          `code, status, verified_at, sessions!sessions_card_id_fkey(id, prospect_name, prospect_company, ${LEAD_IDENTITY_COLUMNS})`,
+        )
         .eq('user_id', userId)
         .is('screen_issued_at', null)
         .eq('sessions.user_id', userId)
@@ -56,7 +59,7 @@ export default async function CardsPage() {
           code,
           status,
           verified: Boolean(verified_at),
-          session: sessions[0] ?? null,
+          session: sessions[0] ? withLeadIdentity(sessions[0]) : null,
         }))}
       />
     </div>

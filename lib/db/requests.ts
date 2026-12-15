@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, leadLabel } from '@/lib/domain/lead-label';
 import { serviceClient } from './service';
 import type { BestTime, RequestChannel, RequestKind } from '@/lib/domain/prospect-requests-view';
 
@@ -28,7 +29,7 @@ export async function listProspectRequests(
   let query = db
     .from('sessions')
     .select(
-      'id, prospect_name, cards(code), events(name), prospect_requests!inner(id, kind, channel, contact_value, best_time, created_at)',
+      `id, prospect_name, prospect_company, ${LEAD_IDENTITY_COLUMNS}, cards(code), events(name), prospect_requests!inner(id, kind, channel, contact_value, best_time, created_at)`,
     )
     .eq('user_id', userId)
     .eq('status', 'active')
@@ -58,7 +59,7 @@ export async function listProspectRequests(
       channel: r.channel as RequestChannel,
       contact: r.contact_value,
       bestTime: r.best_time as BestTime | null,
-      prospectName: s.prospect_name,
+      prospectName: leadLabel(s),
       repFullName: profile?.full_name?.trim() || 'the team',
       businessName: business?.company_name ?? null,
       eventName: s.events?.name ?? null,

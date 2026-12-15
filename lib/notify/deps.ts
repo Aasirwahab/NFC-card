@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, withLeadIdentity } from '@/lib/domain/lead-label';
 import { readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { primaryProblem } from '@/lib/domain/pitch';
@@ -17,7 +18,7 @@ export function productionNotifyTapDeps(): NotifyTapDeps {
         await db
           .from('sessions')
           .select(
-            'status, erasure_requested_at, user_id, event_id, prospect_name, prospect_company, problems, custom_problems',
+            `status, erasure_requested_at, user_id, event_id, prospect_name, prospect_company, problems, custom_problems, ${LEAD_IDENTITY_COLUMNS}`,
           )
           .eq('id', sessionId)
           .maybeSingle(),
@@ -25,6 +26,7 @@ export function productionNotifyTapDeps(): NotifyTapDeps {
       // A pending removal: no alert until it is restored.
       if (!session || session.erasure_requested_at) return null;
 
+      const identity = withLeadIdentity(session);
       const [profileRes, eventRes, userRes] = await Promise.all([
         db.from('profiles').select('full_name').eq('id', session.user_id).maybeSingle(),
         db.from('events').select('name').eq('id', session.event_id).maybeSingle(),
@@ -41,8 +43,8 @@ export function productionNotifyTapDeps(): NotifyTapDeps {
         status: session.status,
         to: user?.user?.email ?? null,
         repFirstName: fullName.split(/\s+/)[0] ?? fullName,
-        prospectName: session.prospect_name,
-        prospectCompany: session.prospect_company,
+        prospectName: identity.prospect_name,
+        prospectCompany: identity.prospect_company,
         problem: primaryProblem({
           problems: session.problems,
           customProblems: session.custom_problems,

@@ -190,12 +190,12 @@ describe('Today sections', () => {
     expect(html).not.toContain('See all 7 in People');
   });
 
-  it('shows Unnamed lead with the problem as subtitle and a person glyph', () => {
+  it('shows New lead with the problem as subtitle and a person glyph', () => {
     const html = today(
       [session('u', { prospect_name: null, prospect_company: null, details_completed_at: null })],
       [summit('2026-12-08')],
     );
-    expect(html).toContain('<bdi>Unnamed lead</bdi>');
+    expect(html).toContain('<bdi>New lead</bdi>');
     expect(html).toContain('<bdi>Delivery</bdi>');
     expect(html).toContain('lucide-user');
   });
@@ -357,7 +357,12 @@ describe('leadSubtitle', () => {
     cards: { code: 'ABCD1234' } as { code: string } | null,
   };
   it('prefers the company, then the first problem, then when and where it was scanned', () => {
-    expect(leadSubtitle({ ...base, prospect_company: ' Acme ' }, now, 'Expo')).toBe('Acme');
+    expect(
+      leadSubtitle({ ...base, prospect_name: 'Sam', prospect_company: ' Acme ' }, now, 'Expo'),
+    ).toBe('Acme');
+    expect(leadSubtitle({ ...base, prospect_company: ' Acme ' }, now, 'Expo')).toBe(
+      'Scanned just now · Expo',
+    );
     expect(leadSubtitle({ ...base, problems: [' ', 'Slow replies'] }, now, 'Expo')).toBe(
       'Slow replies',
     );

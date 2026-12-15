@@ -104,6 +104,6 @@ describe('capture scanner', () => {
     expect(html).toMatch(
       /Details<\/a>.*Their page<\/a>.*Connect a card.*Name.*Company.*WhatsApp or phone.*What did they raise\?.*Private note.*Shown to them/,
     );
-    expect(html).toContain('Unnamed lead');
+    expect(html).toContain('New lead');
   });
 });

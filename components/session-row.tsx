@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { leadLabel } from '@/lib/domain/lead-label';
 import { Mic } from 'lucide-react';
 import styles from '@/app/ui-slice.module.css';
 import { printedCode } from '@/lib/cards/issue-batch';
@@ -16,7 +17,7 @@ import type { SessionListItem } from '@/lib/db/rep';
  */
 export function SessionRow({ session }: { session: SessionListItem }) {
   const hex = COLOUR_HEX[session.colour_tag as ColourTag] ?? '#6F685F';
-  const who = [session.prospect_name, session.prospect_company].filter(Boolean).join(' · ');
+  const who = leadLabel(session);
 
   const sharedContact = session.prospect_submitted_email ?? session.prospect_submitted_phone;
 
@@ -27,9 +28,7 @@ export function SessionRow({ session }: { session: SessionListItem }) {
       </span>
 
       <div className="min-w-0 flex-1">
-        <p className="text-ink text-base font-semibold wrap-anywhere">
-          {who || <span className="text-ink-3 italic">No details yet</span>}
-        </p>
+        <p className="text-ink text-base font-semibold wrap-anywhere">{who}</p>
         <p className="text-ink-3 mt-1 font-mono text-[11px] wrap-anywhere">
           Card {session.event_sequence_number} · {session.colour_tag}
           {session.cards ? ` · ${printedCode(session.cards.code)}` : ''}

@@ -1,3 +1,4 @@
+import { leadLabel } from '@/lib/domain/lead-label';
 import type { BoardSession } from '@/lib/db/rep';
 import type { RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { hasConversation } from '@/lib/domain/pitch';
@@ -222,8 +223,10 @@ export function nearestBoardEvent<T extends { name: string; event_date: string |
     .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset) || b.offset - a.offset)[0]?.event;
 }
 
-export function leadTitle(session: Pick<BoardSession, 'prospect_name'>): string {
-  return session.prospect_name?.trim() || 'Unnamed lead';
+export function leadTitle(
+  session: Pick<BoardSession, 'prospect_name'> & Partial<Pick<BoardSession, 'prospect_company'>>,
+): string {
+  return leadLabel(session);
 }
 
 /** The muted line under the title: the company; for an unnamed lead the first problem, else when and where it was scanned. */
@@ -236,7 +239,7 @@ export function leadSubtitle(
   event?: string,
 ): string | null {
   const company = session.prospect_company?.trim();
-  if (company) return company;
+  if (company && session.prospect_name?.trim()) return company;
   if (session.prospect_name?.trim()) return null;
   const problem = session.problems.find((value) => value.trim())?.trim();
   if (problem) return problem;

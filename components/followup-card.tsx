@@ -1,5 +1,7 @@
 'use client';
 
+import { leadLabel } from '@/lib/domain/lead-label';
+
 import { useState } from 'react';
 import styles from '@/app/ui-slice.module.css';
 import { useRouter } from 'next/navigation';
@@ -19,7 +21,10 @@ export function FollowupCard({ item }: { item: FollowupItem }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const who = [item.prospectName, item.prospectCompany].filter(Boolean).join(' · ') || 'No name';
+  const who = leadLabel({
+    prospect_name: item.prospectName,
+    prospect_company: item.prospectCompany,
+  });
 
   async function copy() {
     try {
