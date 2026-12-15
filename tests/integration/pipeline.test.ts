@@ -848,7 +848,7 @@ describe('the plan step (pitch-v9)', () => {
 
     const saved = await session(sessionId);
     expect(saved.enrichment_status).toBe('completed');
-    expect(saved.generated_pitch_prompt).toBe('pitch-v12');
+    expect(saved.generated_pitch_prompt).toBe('pitch-v12b');
     expect((saved.research as unknown as { plan: { angle: string } }).plan.angle).toMatch(/depots/);
     expect(plan.doGenerateCalls.length).toBeGreaterThan(0);
     expect(pitch.doGenerateCalls.length).toBeGreaterThan(0);
@@ -1078,7 +1078,7 @@ describe('the plan step (pitch-v9)', () => {
     const ctxOutcomes = await drain(runner(web), 5);
     expect(plan.doGenerateCalls).toHaveLength(0);
     expect(ctxOutcomes.length).toBeGreaterThan(0);
-    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v12');
+    expect((await session(sessionId)).generated_pitch_prompt).not.toBe('pitch-v12b');
   });
 });
 
@@ -1331,7 +1331,7 @@ describe('pitch-v13 behind PITCH_V13_ENABLED (v0.4)', () => {
     expect(web.cacheStore.get(`v13cap:lead:${sessionId}`)).toBe(2);
   });
 
-  it('switch off: plan-v3 and pitch-v12 exactly as before, no v13 plan', async () => {
+  it('switch off: plan-v3b and pitch-v12b exactly as before, no v13 plan', async () => {
     const plan = planV13Model();
     const web = deps(
       {},

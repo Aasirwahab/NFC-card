@@ -107,6 +107,22 @@ const WITH_PROBLEM_RULES = [
 ];
 
 /**
+ * The topics are quick-select picks (no typed words from the rep): general areas the business
+ * helps with, which only loosely fit this person. They are never what the prospect said.
+ */
+const CHIP_ONLY_RULES = [
+  '- problem_they_raised and other_problems are quick-select topics the salesperson tapped. They are',
+  '  general areas the business helps with, and may only loosely fit this person. They are NOT',
+  '  anything the prospect said, felt or does.',
+  '- Never write that they said, mentioned, described, raised or felt it. Never write "it sounded',
+  '  like", "I heard", "I gather", "you are dealing with" or anything that claims to know their situation.',
+  '- Treat the topic as a common experience: "A lot of people who meet many new people at events find',
+  '  that ..." or "One thing that often comes up after events is ...". Then say, in ONE sentence,',
+  '  what the business does about it, and invite a short conversation to see whether it fits them.',
+  '- Lead with what the business does about the topic, not with a description of their problem.',
+];
+
+/**
  * The brief names no problem (problem_they_raised is null). The model must not make one
  * up: a prospect who reads "you mentioned X" when they never said it stops trusting the page.
  */
@@ -123,10 +139,10 @@ const NO_PROBLEM_RULES = [
  * Recorded with every pitch, so rep ratings (§14.5) can be grouped by prompt as
  * well as by model. Bump it whenever PITCH_RULES or the prompt layout changes.
  */
-export const PITCH_PROMPT_VERSION = 'pitch-v12';
+export const PITCH_PROMPT_VERSION = 'pitch-v12b';
 /** The plan step's checkpoint key carries this, so a plan made under an older prompt (v9/v10 read
  *  the private note) is never reused. Bump it whenever planPrompt changes. */
-export const PLAN_PROMPT_VERSION = 'plan-v3';
+export const PLAN_PROMPT_VERSION = 'plan-v3b';
 /** The pitch written without a plan (the plan step failed): exactly the old prompt. */
 export const PITCH_PROMPT_VERSION_NO_PLAN = 'pitch-v8';
 
@@ -180,6 +196,8 @@ export function planPrompt(brief: Brief): Prompt {
       'You are a senior salesperson planning a follow-up note after meeting someone in person.',
       'Read everything in <context>: what they said, public facts about the person and the company,',
       'and what the business sells.',
+      'problems are quick-select topics the salesperson tapped: general areas the business helps with,',
+      'not what the prospect said. Only in_their_words is the salesperson typing what they heard.',
       'Work out their real business problem, any deadline, constraints, which ONE service fits',
       "(copied from the business list), and the angle for this person's role.",
       'Anything personal or sensitive about the person goes in never_mention, one fact per item.',
@@ -399,9 +417,11 @@ export function pitchPrompt(
       : '- Use British English spelling.';
   const hasProblem = Boolean(brief.primaryProblem || brief.customProblem);
   const base = plan ? PITCH_RULES.map((r) => (r === NO_AI_RULE ? PLAN_AI_RULE : r)) : PITCH_RULES;
+  // Quick-select topics alone are not what the prospect said; typed words are the rep's own note.
+  const topicsOnly = Boolean(brief.primaryProblem) && !brief.customProblem;
   const rules = [
     ...base,
-    ...(hasProblem ? WITH_PROBLEM_RULES : NO_PROBLEM_RULES),
+    ...(topicsOnly ? CHIP_ONLY_RULES : hasProblem ? WITH_PROBLEM_RULES : NO_PROBLEM_RULES),
     ...(plan ? PLAN_RULES : []),
   ];
   const instructions =

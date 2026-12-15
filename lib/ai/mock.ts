@@ -79,6 +79,7 @@ export function mockResearchModel(): MockLanguageModelV4 {
 type MockBrief = {
   met_at?: string | null;
   problem_they_raised?: string | null;
+  in_their_words?: string | null;
   they?: { firstName?: string | null; company?: string | null };
   public_facts_about_their_company?: string[];
   salesperson?: { firstName?: string };
@@ -115,7 +116,9 @@ export function mockPitchModel(): MockLanguageModelV4 {
         [
           brief.met_at ? `It was good to meet you at ${brief.met_at}.` : 'It was good to meet you.',
           problem
-            ? `You mentioned ${problem}${company ? ` at ${company}` : ''}, and that is the kind of problem we spend most of our week on.`
+            ? brief.in_their_words
+              ? `You mentioned ${problem}${company ? ` at ${company}` : ''}, and that is the kind of problem we spend most of our week on.`
+              : `A lot of people who meet new people at events run into ${problem}${company ? `, and ${company} may be no different` : ''}, which is the kind of problem we spend most of our week on.`
             : 'I wanted to follow up properly rather than leave you with a card.',
         ].join(' '),
         fact

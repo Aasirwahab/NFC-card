@@ -129,10 +129,15 @@ export function templatePitch(input: PitchInput): string {
   );
 
   if (problem) {
+    // Quick-select topics are general areas the business helps with, not what the prospect
+    // said. Only typed words are treated as theirs.
+    const typed = Boolean(input.customProblems?.trim());
     sentences.push(
-      company
-        ? `You mentioned ${midSentence(problem)} at ${company}, and I would like to understand it properly.`
-        : `You mentioned ${midSentence(problem)}, and I would like to understand it properly.`,
+      typed
+        ? company
+          ? `You mentioned ${midSentence(problem)} at ${company}, and I would like to understand it properly.`
+          : `You mentioned ${midSentence(problem)}, and I would like to understand it properly.`
+        : `A lot of people who meet new people at events run into ${midSentence(problem)}, and it may or may not apply${company ? ` at ${company}` : ' to you'}. I would like to hear how it looks from your side.`,
     );
   } else if (input.hasTypedConversation) {
     sentences.push('I’d like to pick up our conversation and hear more about what we discussed.');

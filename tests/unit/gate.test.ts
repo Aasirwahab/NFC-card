@@ -45,8 +45,8 @@ function brief(overrides: Partial<Brief> = {}): Brief {
 
 /** A pitch that passes every check, to mutate one thing at a time. */
 const GOOD = [
-  'It was good to meet you at the Plant Hire Expo. You mentioned idle machine tracking at',
-  'BuildRite Plant, and it is the problem we spend most of our week on.',
+  'It was good to meet you at the Plant Hire Expo. A lot of people in hire come up against',
+  'idle machine tracking, and it is the problem we spend most of our week on.',
   '',
   'Across seven depots, the hours a machine sits unbooked are the hours nobody is looking at.',
   'We built the reconciliation side of this for a hire firm with a similar spread, and the first',
@@ -93,8 +93,8 @@ describe('pitch-v2 tone: presumptuous or salesy phrasing is rejected', () => {
     ['I guarantee we can fix idle machine tracking for you.', 'promises an outcome'],
   ])('rejects %s', (phrase, tell) => {
     const body = GOOD.replace(
-      'You mentioned idle machine tracking at',
-      `${phrase} You mentioned idle machine tracking at`,
+      'A lot of people in hire come up against',
+      `${phrase} A lot of people in hire come up against`,
     );
     const failures = qualityGate(body, brief()).failures;
     expect(failures.map((f) => f.check)).toContain('placeholder_or_tell');
@@ -458,17 +458,33 @@ describe('no problem chosen: nothing is attributed to the prospect', () => {
     expect(checks(body, noProblem)).not.toContain('invented_statement');
   });
 
-  it('still allows "you mentioned" when they did raise a problem', () => {
-    expect(checks(GOOD, brief())).not.toContain('invented_statement');
+  it('allows "you mentioned" only when the salesperson typed what they said', () => {
+    const attributed = GOOD.replace('A lot of people in hire come up against', 'You mentioned');
+    expect(
+      checks(attributed, brief({ customProblem: 'Idle machines are costing us' })),
+    ).not.toContain('invented_statement');
+  });
+
+  it('rejects "you mentioned" and "it sounded like" when only quick-select topics were picked', () => {
+    const attributed = GOOD.replace('A lot of people in hire come up against', 'You mentioned');
+    expect(checks(attributed, brief())).toContain('invented_statement');
+    const sounded = GOOD.replace('A lot of people in hire come up against', 'It sounded like');
+    expect(checks(sounded, brief())).toContain('invented_statement');
   });
 
   it('tells the model plainly there is no problem, and withdraws the tie-to-the-problem rule', () => {
     const none = pitchPrompt(noProblem).instructions;
     expect(none).toContain('did NOT raise a specific problem');
     expect(none).not.toContain('Tie it to the problem they described');
-    const some = pitchPrompt(brief()).instructions;
-    expect(some).toContain('Tie it to the problem they described');
-    expect(some).not.toContain('did NOT raise');
+    const typed = pitchPrompt(
+      brief({ customProblem: 'Idle machines are costing us' }),
+    ).instructions;
+    expect(typed).toContain('Tie it to the problem they described');
+    expect(typed).not.toContain('did NOT raise');
+    const topics = pitchPrompt(brief()).instructions;
+    expect(topics).toContain('quick-select topics the salesperson tapped');
+    expect(topics).toContain('NOT');
+    expect(topics).not.toContain('Tie it to the problem they described');
   });
 });
 
@@ -611,7 +627,7 @@ describe('prompt: rep inputs are references, not copy (T-062)', () => {
 
   it('is recorded under a new prompt version', async () => {
     const { PITCH_PROMPT_VERSION } = await import('@/lib/enrich/prompts');
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12b');
   });
 
   it('requires a closing question and asks for the role or company once', () => {
@@ -656,8 +672,8 @@ describe('T-101: the private note never reaches a model, and retry text never qu
   });
 
   it('bumps the plan and pitch prompt versions so v9/v10 checkpoints are not reused', () => {
-    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12');
-    expect(PLAN_PROMPT_VERSION).toBe('plan-v3');
+    expect(PITCH_PROMPT_VERSION).toBe('pitch-v12b');
+    expect(PLAN_PROMPT_VERSION).toBe('plan-v3b');
   });
 
   it('failure details name the check, never the rejected draft text', () => {

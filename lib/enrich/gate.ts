@@ -138,6 +138,10 @@ const ATTRIBUTES_SPEECH = new RegExp(
     String.raw`\bas you\s+(?:said|mentioned|described|noted|put it)\b`,
     // you're struggling / worried / frustrated
     String.raw`\byou(?:['’]re| are)\s+(?:struggling|worried|frustrated)\b`,
+    // it sounded like / sounds like you / I heard (that) you / I gather you
+    String.raw`\bit (?:sounded|sounds|seemed|seems) (?:like|as if|that)\b`,
+    String.raw`\bsounds like you\b`,
+    String.raw`\bI (?:heard|gather|understand|take it) (?:that )?you\b`,
   ].join('|'),
   'i',
 );
@@ -404,7 +408,11 @@ export function qualityGate(
   body: string,
   brief: Brief,
   plan: Pick<Plan, 'never_mention'> | null = null,
+  // Quick-select topics are not the prospect's words, so a note may not attribute them to the
+  // prospect. pitch-v13 (off) keeps its older rule.
+  opts: { topicsAreNotTheirWords?: boolean } = {},
 ): GateResult {
+  const topicsAreNotTheirWords = opts.topicsAreNotTheirWords ?? true;
   const failures: GateFailure[] = [];
   if (/\bI (?:often hear|hear [^.!?]{0,35}often) (?:in|among|across)\b/i.test(body)) {
     failures.push({
@@ -469,10 +477,17 @@ export function qualityGate(
   }
 
   // 1b. With no problem in the brief, nothing may be attributed to them: they raised none.
-  if (!brief.primaryProblem && !brief.customProblem && ATTRIBUTES_SPEECH.test(trimmed)) {
+  if (
+    (topicsAreNotTheirWords
+      ? !brief.customProblem
+      : !brief.primaryProblem && !brief.customProblem) &&
+    ATTRIBUTES_SPEECH.test(trimmed)
+  ) {
     fail(
       'invented_statement',
-      'says they mentioned or described something, but they raised no problem: write a neutral note about meeting them',
+      brief.primaryProblem
+        ? 'says they said, mentioned or felt something, but the topics are only quick picks: say it is common, never what they said'
+        : 'says they mentioned or described something, but they raised no problem: write a neutral note about meeting them',
     );
   }
 
@@ -716,7 +731,7 @@ export function qualityGateV13(
   plan: Pick<PlanV13, 'never_mention'>,
   fact: string | null,
 ): GateResult {
-  const base = qualityGate(body, brief, plan);
+  const base = qualityGate(body, brief, plan, { topicsAreNotTheirWords: false });
   if (!body.trim()) return base;
   const failures = base.failures.filter(
     (f) => f.check !== 'length' && f.check !== 'no_call_to_action',

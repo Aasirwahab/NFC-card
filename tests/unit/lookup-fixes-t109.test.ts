@@ -115,7 +115,7 @@ describe('T-109 lookup fixes', () => {
       facts: [],
     } as unknown as Brief);
     expect(instructions).toMatch(/Never attribute the salesperson's own call to action/);
-    expect(PLAN_PROMPT_VERSION).toBe('plan-v3');
+    expect(PLAN_PROMPT_VERSION).toBe('plan-v3b');
   });
 });
 
