@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { leadLabel } from '@/lib/domain/lead-label';
 import { Wordmark } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
@@ -83,7 +82,9 @@ function CardBadge({ sequence, colour }: { sequence: number; colour: string }) {
  * card this is. So this is a UI state, not an error page (§12.1).
  */
 function AlreadyRegistered({ session }: { session: NonNullable<RepResolved['session']> }) {
-  const who = leadLabel(session);
+  // The server already resolved the name (withLeadIdentity in lib/db/landing.ts); keep the
+  // contact-form parser out of the prospect bundle.
+  const who = session.prospect_name?.trim() || session.prospect_company?.trim() || 'New lead';
 
   return (
     <div>
