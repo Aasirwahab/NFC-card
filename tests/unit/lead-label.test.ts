@@ -17,6 +17,21 @@ describe('rep lead labels', () => {
     );
   });
 
+  it.each(['name', 'FULL NAME', 'Your Name'])(
+    'recognizes the %s answer case-insensitively',
+    (label) => {
+      const prospect_form_answers = [{ label, value: 'Submitted' }];
+      expect(leadLabel({ prospect_form_answers })).toBe('Submitted');
+      expect(leadLabel({ prospect_name: 'Corrected', prospect_form_answers })).toBe('Corrected');
+    },
+  );
+
+  it.each(['COMPANY', 'Company Name'])('recognizes the %s company answer', (label) => {
+    expect(leadIdentity({ prospect_form_answers: [{ label, value: 'Acme' }] }).company).toBe(
+      'Acme',
+    );
+  });
+
   it('uses a company only after every name, then New lead', () => {
     expect(
       leadLabel({ prospect_company: 'Company', card_leads: [{ name: 'Jane', company: null }] }),

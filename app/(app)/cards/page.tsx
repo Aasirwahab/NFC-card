@@ -24,6 +24,7 @@ async function listPhysicalCards(db: ReturnType<typeof serviceClient>, userId: s
         .eq('sessions.user_id', userId)
         .eq('sessions.status', 'active')
         .is('sessions.erasure_requested_at', null)
+        .order('registered_at', { referencedTable: 'sessions', ascending: false })
         .order('code')
         .range(offset, offset + pageSize - 1),
     );

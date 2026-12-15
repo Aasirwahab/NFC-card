@@ -172,7 +172,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   <Link
                     href={`/c/${card.code}`}
                     prefetch={false}
-                    className={`${styles.cardControl} font-mono font-semibold`}
+                    className={`${styles.cardControl} font-semibold`}
                   >
                     {assigned
                       ? card.session
@@ -182,7 +182,7 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                     <ChevronRight size={16} aria-hidden="true" />
                   </Link>
                   {!lost ? (
-                    <p className="text-ink-2 wrap-anywhere">
+                    <p className={`text-ink-2 wrap-anywhere ${assigned ? 'font-mono' : ''}`}>
                       {assigned
                         ? `Card ${code}`
                         : card.verified

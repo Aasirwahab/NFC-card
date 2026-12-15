@@ -13,19 +13,20 @@ export function leadIdentity(lead: LeadIdentity): { name: string | null; company
     (b.created_at ?? '').localeCompare(a.created_at ?? ''),
   );
   const answers = parseContactFormAnswers(lead.prospect_form_answers);
-  const answer = (label: string) =>
+  const answer = (...labels: string[]) =>
     answers
-      .find((item) => item.label.trim().toLowerCase() === label && item.value.trim())
+      .find((item) => labels.includes(item.label.trim().toLowerCase()) && item.value.trim())
       ?.value.trim();
   return {
+    // A rep's correction takes priority over the prospect's submitted answer.
     name:
       lead.prospect_name?.trim() ||
-      answer('name') ||
+      answer('name', 'full name', 'your name') ||
       submissions.find((s) => s.name?.trim())?.name?.trim() ||
       null,
     company:
       lead.prospect_company?.trim() ||
-      answer('company') ||
+      answer('company', 'company name') ||
       submissions.find((s) => s.company?.trim())?.company?.trim() ||
       null,
   };

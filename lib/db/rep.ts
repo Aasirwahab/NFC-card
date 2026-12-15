@@ -107,6 +107,13 @@ export type SessionListItem = Pick<
   cards: { code: string } | null;
 };
 
+function listLeadIdentity<T extends Parameters<typeof withLeadIdentity>[0]>(lead: T) {
+  const { prospect_form_answers, card_leads, ...clean } = withLeadIdentity(lead);
+  void prospect_form_answers;
+  void card_leads;
+  return clean;
+}
+
 const SESSION_LIST_COLUMNS =
   'id, event_id, event_sequence_number, colour_tag, prospect_name, prospect_company, ' +
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
@@ -206,7 +213,7 @@ export async function listSessions(
     return rows.map(({ rep_pitch, prospect_requests, ...row }) => {
       const openRequest = prospect_requests.find(({ status }) => status === 'open');
       return {
-        ...withLeadIdentity(row),
+        ...listLeadIdentity(row),
         has_rep_pitch: Boolean(rep_pitch?.trim()),
         openRequestIds: prospect_requests
           .filter(({ status }) => status === 'open')
@@ -224,7 +231,7 @@ export async function listSessions(
 
   const query = sessionsQuery(SESSION_LIST_COLUMNS).order('registered_at', { ascending: false });
   return readMany('rep sessions read', await query.returns<SessionListItem[]>()).map(
-    withLeadIdentity,
+    listLeadIdentity,
   );
 }
 
