@@ -26,6 +26,8 @@ export function BlickSheets({
   center?: boolean;
 }) {
   const total = calibrate ? 65 : labels.length;
+  // Two digits (01-99); three once a batch passes 99 cards.
+  const digits = Math.max(2, String(labels.length).length);
   const sheets = sheetCount(total);
   // With the number under it the QR gets 15.5 mm; QR only can use up to 19.2 mm.
   const qr = Math.min(qrMm, showNumber ? 15.5 : BLICK.labelHeight - 2);
@@ -95,13 +97,13 @@ export function BlickSheets({
                               padding: '0.5mm 0.6mm',
                               fontFamily: 'ui-monospace, Menlo, monospace',
                               fontWeight: 800,
-                              fontSize: '7.5pt',
+                              fontSize: digits > 2 ? '6.5pt' : '7.5pt',
                               lineHeight: 1,
                               printColorAdjust: 'exact',
                               WebkitPrintColorAdjust: 'exact',
                             }}
                           >
-                            {String(index + 1).padStart(2, '0')}
+                            {String(index + 1).padStart(digits, '0')}
                           </div>
                         ) : null}
                       </div>

@@ -77,8 +77,9 @@ export default async function PrintPage({
             &amp;dx=0.5&amp;dy=-0.5 (mm). Cut along the orange dashed line: the 21 mm square with
             the QR goes on the card&apos;s 23 mm QR tile and the rest is the offcut. Add
             &amp;numbers=1 for the card number under the QR, &amp;qr=16 to set the QR size in mm.
-            Add &amp;center=1 for a 2-digit number (01, 02, ...) in the middle of the QR, in the
-            order the cards were created (uses the stronger H error correction).
+            Add &amp;center=1 for a 2-digit number (01, 02, ...; 3 digits if the batch has over 99
+            cards) in the middle of the QR, in the order the cards were created (uses the stronger H
+            error correction).
           </p>
           <p className="mt-2 flex gap-4 text-[13px] underline underline-offset-2">
             <Link href={`${base}&calibrate=1`}>Calibration page</Link>
