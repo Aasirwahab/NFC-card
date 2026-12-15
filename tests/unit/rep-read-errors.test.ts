@@ -353,6 +353,7 @@ describe('rep reads', () => {
           id: 'another-lead',
           event_id: 'another-event',
           registered_at: '2026-12-08T12:00:00Z',
+          first_viewed_at: '2026-12-08T12:30:00Z',
           problems: [],
           bookings: [],
           prospect_requests: [],

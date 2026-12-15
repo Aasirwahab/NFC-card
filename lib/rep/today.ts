@@ -12,7 +12,19 @@ export type TodayLead = {
   asked?: boolean;
   askedAt: number;
   registeredAt: number;
+  /** The prospect has tapped the card (first_viewed_at is set). */
+  opened?: boolean;
 };
+
+/**
+ * Splits leads for the Today sub-tabs. Unopened means the prospect never tapped the card and has
+ * not asked for the rep, so a lead with an open ask always stays in Active.
+ */
+export function splitOpened<T extends TodayLead>(leads: T[]): { active: T[]; unopened: T[] } {
+  const unopened = leads.filter((lead) => !lead.opened && !lead.asked);
+  const hidden = new Set(unopened);
+  return { active: leads.filter((lead) => !hidden.has(lead)), unopened };
+}
 
 export const JUST_MET_LIMIT = 3;
 export const THIS_WEEK_LIMIT = 5;

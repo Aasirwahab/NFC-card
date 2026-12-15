@@ -6,7 +6,7 @@ import { RepNav, tabs } from '@/app/(app)/rep-nav';
 import { People } from '@/app/(app)/people/people-board';
 import type { BoardSession, EventSummary } from '@/lib/db/rep';
 import { leadSubtitle } from '@/lib/rep/board';
-import { todayMode, todaySections, type TodayLead } from '@/lib/rep/today';
+import { splitOpened, todayMode, todaySections, type TodayLead } from '@/lib/rep/today';
 
 const pathname = vi.hoisted(() => ({ value: '/dashboard' }));
 vi.mock('next/navigation', () => ({
@@ -28,7 +28,7 @@ function session(id: string, over: Partial<BoardSession> = {}): BoardSession {
     registered_at: now.toISOString(),
     details_completed_at: now.toISOString(),
     enrichment_status: 'completed',
-    first_viewed_at: null,
+    first_viewed_at: now.toISOString(),
     linkedin_url: null,
     prospect_email: null,
     prospect_submitted_email: null,
@@ -236,6 +236,49 @@ describe('Today sections', () => {
       />,
     );
     expect(html).toContain('<button>plus</button>');
+  });
+});
+
+describe('Not opened sub-tab', () => {
+  it('shows no tabs when every card has been opened', () => {
+    const html = today([session('a'), session('b')], [summit('2026-12-08')]);
+    expect(html).not.toContain('role="tablist"');
+  });
+
+  it('moves unopened cards out of the active list and counts both', () => {
+    const html = today(
+      [session('a'), session('b', { first_viewed_at: null, details_completed_at: null })],
+      [summit('2026-12-08')],
+    );
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('Active (1)');
+    expect(html).toContain('Not opened (1)');
+    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain('Person a');
+    expect(html).not.toContain('Person b');
+    expect(html).not.toContain('Needs you');
+  });
+});
+
+describe('splitOpened', () => {
+  const lead = (id: string, over: Partial<TodayLead>): TodayLead => ({
+    id,
+    eventId: 'e',
+    group: null,
+    askedAt: Infinity,
+    registeredAt: 0,
+    ...over,
+  });
+
+  it('splits on the first tap and keeps a lead that asked for you in Active', () => {
+    const { active, unopened } = splitOpened([
+      lead('tapped', { opened: true }),
+      lead('cold', { opened: false }),
+      lead('asked', { opened: false, asked: true }),
+      lead('unknown', {}),
+    ]);
+    expect(active.map((l) => l.id)).toEqual(['tapped', 'asked']);
+    expect(unopened.map((l) => l.id)).toEqual(['cold', 'unknown']);
   });
 });
 

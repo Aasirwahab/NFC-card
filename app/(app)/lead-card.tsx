@@ -92,6 +92,7 @@ export function buildLead(session: BoardSession, ctx: LeadContext) {
     eventId: session.event_id,
     group,
     asked: Boolean(ask),
+    opened: Boolean(session.first_viewed_at),
     name,
     state,
     company: leadSubtitle(session, ctx.now, event),
