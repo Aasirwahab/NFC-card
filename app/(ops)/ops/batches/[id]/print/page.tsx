@@ -26,6 +26,7 @@ export default async function PrintPage({
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const sheet = one(sp.sheet) === 'blick';
   const calibrate = sheet && one(sp.calibrate) === '1';
+  const center = sheet && one(sp.center) === '1';
   const num = (v: string | string[] | undefined) => {
     const n = Number(one(v));
     return Number.isFinite(n) ? Math.max(-5, Math.min(5, n)) : 0;
@@ -51,7 +52,7 @@ export default async function PrintPage({
       svg: await QRCode.toString(qrUrl(env.NEXT_PUBLIC_APP_URL, c.code), {
         type: 'svg',
         margin: 1,
-        errorCorrectionLevel: 'M',
+        errorCorrectionLevel: center ? 'H' : 'M',
       }),
     })),
   );
@@ -76,6 +77,8 @@ export default async function PrintPage({
             &amp;dx=0.5&amp;dy=-0.5 (mm). Cut along the orange dashed line: the 21 mm square with
             the QR goes on the card&apos;s 23 mm QR tile and the rest is the offcut. Add
             &amp;numbers=1 for the card number under the QR, &amp;qr=16 to set the QR size in mm.
+            Add &amp;center=1 for a 2-digit number (01, 02, ...) in the middle of the QR, in the
+            order the cards were created (uses the stronger H error correction).
           </p>
           <p className="mt-2 flex gap-4 text-[13px] underline underline-offset-2">
             <Link href={`${base}&calibrate=1`}>Calibration page</Link>
@@ -91,6 +94,7 @@ export default async function PrintPage({
           dx={num(sp.dx)}
           dy={num(sp.dy)}
           showNumber={one(sp.numbers) === '1'}
+          center={center}
           qrMm={Math.max(10, Math.min(19.2, Number(one(sp.qr)) || 19))}
         />
       </div>

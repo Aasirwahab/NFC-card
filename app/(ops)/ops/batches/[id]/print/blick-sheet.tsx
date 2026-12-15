@@ -15,6 +15,7 @@ export function BlickSheets({
   dy,
   showNumber,
   qrMm,
+  center = false,
 }: {
   labels: BlickLabel[];
   calibrate: boolean;
@@ -22,6 +23,7 @@ export function BlickSheets({
   dy: number;
   showNumber: boolean;
   qrMm: number;
+  center?: boolean;
 }) {
   const total = calibrate ? 65 : labels.length;
   const sheets = sheetCount(total);
@@ -71,15 +73,38 @@ export function BlickSheets({
                         gap: '0.6mm',
                       }}
                     >
-                      <div
-                        style={{
-                          width: `${qr}mm`,
-                          height: `${qr}mm`,
-                          color: '#000',
-                          shapeRendering: 'crispEdges',
-                        }}
-                        dangerouslySetInnerHTML={{ __html: label.svg }}
-                      />
+                      <div style={{ position: 'relative', width: `${qr}mm`, height: `${qr}mm` }}>
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            color: '#000',
+                            shapeRendering: 'crispEdges',
+                          }}
+                          dangerouslySetInnerHTML={{ __html: label.svg }}
+                        />
+                        {center ? (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              left: '50%',
+                              top: '50%',
+                              transform: 'translate(-50%, -50%)',
+                              background: '#fff',
+                              color: '#000',
+                              padding: '0.5mm 0.6mm',
+                              fontFamily: 'ui-monospace, Menlo, monospace',
+                              fontWeight: 800,
+                              fontSize: '7.5pt',
+                              lineHeight: 1,
+                              printColorAdjust: 'exact',
+                              WebkitPrintColorAdjust: 'exact',
+                            }}
+                          >
+                            {String(index + 1).padStart(2, '0')}
+                          </div>
+                        ) : null}
+                      </div>
                       {showNumber ? (
                         <div
                           style={{
