@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, leadLabel } from '@/lib/domain/lead-label';
 import { serviceClient } from '@/lib/db/service';
 import type { RequestChannel, RequestKind } from '@/lib/domain/prospect-requests-view';
 import { parseContactFormAnswers } from '@/lib/domain/contact-form';
@@ -18,7 +19,7 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
       const { data: session, error } = await db
         .from('sessions')
         .select(
-          'status, erasure_requested_at, user_id, prospect_name, prospect_submitted_email, prospect_submitted_phone, prospect_form_answers, prospect_consent_at',
+          `status, erasure_requested_at, user_id, prospect_name, prospect_company, prospect_submitted_email, prospect_submitted_phone, prospect_consent_at, ${LEAD_IDENTITY_COLUMNS}`,
         )
         .eq('id', sessionId)
         .maybeSingle();
@@ -58,8 +59,7 @@ export function productionNotifyContactDeps(): NotifyContactDeps {
         status: session.status,
         to: user?.user?.email ?? null,
         repFirstName: fullName.split(/\s+/)[0] ?? fullName,
-        prospectName:
-          answers.find((answer) => answer.label === 'Name')?.value || session.prospect_name,
+        prospectName: leadLabel(session),
         email: openRequest
           ? openRequest.channel === 'email'
             ? openRequest.contact_value

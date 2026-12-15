@@ -1,3 +1,4 @@
+import { leadLabel } from '@/lib/domain/lead-label';
 import { activeBoardEvent, type LeadGroup } from '@/lib/rep/board';
 import { eventPhase } from '@/lib/rep/events';
 
@@ -104,12 +105,10 @@ export type DueFollowup = {
  */
 export function dueFollowups(
   reminders: DueReminder[],
-  leads: { id: string; prospect_name: string | null }[],
+  leads: { id: string; prospect_name: string | null; prospect_company?: string | null }[],
   now: number,
 ): DueFollowup[] {
-  const names = new Map(
-    leads.map((lead) => [lead.id, lead.prospect_name?.trim() || 'Unnamed lead']),
-  );
+  const names = new Map(leads.map((lead) => [lead.id, leadLabel(lead)]));
   return reminders
     .map((r) => ({
       sessionId: r.session_id,

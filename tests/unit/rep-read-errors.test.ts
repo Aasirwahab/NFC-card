@@ -152,6 +152,31 @@ describe('rep reads', () => {
     expect(eventFunnel(sessions, true)).toMatchObject({ live: 1, held: 0 });
   });
 
+  it.each([false, true])(
+    'removes identity source data from session lists (board: %s)',
+    async (board) => {
+      const row = {
+        id: 's1',
+        prospect_name: 'Corrected',
+        prospect_company: null,
+        prospect_form_answers: [
+          { label: 'Name', value: 'Original' },
+          { label: 'Company', value: 'Acme' },
+        ],
+        card_leads: [{ name: 'Visitor', company: 'Visitor Co' }],
+        rep_pitch: null,
+        prospect_requests: [],
+      };
+      from.mockReturnValueOnce(builder({ data: [row], error: null }));
+      const [session] = board
+        ? await listSessions('rep', { board: true })
+        : await listSessions('rep');
+      expect(session).toMatchObject({ prospect_name: 'Corrected', prospect_company: 'Acme' });
+      expect(session).not.toHaveProperty('prospect_form_answers');
+      expect(session).not.toHaveProperty('card_leads');
+    },
+  );
+
   it('reads all board pages and flags only open replies within the rep’s active sessions', async () => {
     const rows = Array.from({ length: 500 }, (_, index) => ({
       id: String(index + 1),
@@ -492,6 +517,12 @@ describe('rep reads', () => {
       expect(page.eq).toHaveBeenCalledWith('user_id', 'rep');
       expect(page.is).toHaveBeenCalledWith('screen_issued_at', null);
       expect(page.is).toHaveBeenCalledWith('sessions.erasure_requested_at', null);
+      expect(page.eq).toHaveBeenCalledWith('sessions.user_id', 'rep');
+      expect(page.eq).toHaveBeenCalledWith('sessions.status', 'active');
+      expect(page.order).toHaveBeenCalledWith('registered_at', {
+        referencedTable: 'sessions',
+        ascending: false,
+      });
     }
   });
 });

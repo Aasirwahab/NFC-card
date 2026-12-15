@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, leadLabel } from '@/lib/domain/lead-label';
 import { DbReadError, readMany, readOne } from '@/lib/db/read';
 import { serviceClient } from '@/lib/db/service';
 import { sendEmail } from '@/lib/email/mailer';
@@ -28,7 +29,7 @@ export function productionEventDigestDeps(): EventDigestDeps {
         await db
           .from('sessions')
           .select(
-            'id, event_sequence_number, colour_tag, prospect_name, problems, custom_problems, first_viewed_at, linkedin_url, prospect_email',
+            `id, event_sequence_number, colour_tag, prospect_name, prospect_company, problems, custom_problems, first_viewed_at, linkedin_url, prospect_email, ${LEAD_IDENTITY_COLUMNS}`,
           )
           .eq('event_id', eventId)
           .eq('user_id', userId)
@@ -68,7 +69,7 @@ export function productionEventDigestDeps(): EventDigestDeps {
           .map((s) => ({
             sequence: s.event_sequence_number,
             colour: s.colour_tag,
-            firstName: s.prospect_name?.trim().split(/\s+/)[0] ?? null,
+            firstName: leadLabel(s),
           })),
         noChannel: rows.filter((s) => hasConversation(s) && !s.linkedin_url && !s.prospect_email)
           .length,

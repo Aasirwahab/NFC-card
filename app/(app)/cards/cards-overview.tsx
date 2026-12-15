@@ -9,6 +9,7 @@ import { ShowQr } from '@/components/show-qr';
 import { TapGuide } from '@/components/tap-guide';
 import { Button } from '@/components/ui/button';
 import { printedCode } from '@/lib/cards/issue-batch';
+import { leadLabel } from '@/lib/domain/lead-label';
 import { normaliseCode } from '@/lib/domain/codes';
 import { apiSend } from '@/lib/http/client';
 import styles from '../signal.module.css';
@@ -18,7 +19,7 @@ type Card = {
   code: string;
   status: string;
   verified: boolean;
-  session: { id: string; prospect_name: string | null } | null;
+  session: { id: string; prospect_name: string | null; prospect_company?: string | null } | null;
 };
 
 export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Card[] }) {
@@ -160,7 +161,6 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
             const code = printedCode(card.code);
             const lost = card.status === 'voided';
             const assigned = card.status === 'assigned';
-            const name = card.session?.prospect_name?.trim();
             const leadUnavailable = assigned && !card.session;
             const unavailableId = `${dialogId}-unavailable-${card.code}`;
             return (
@@ -172,16 +172,19 @@ export function CardsOverview({ batches, cards }: { batches: Batch[]; cards: Car
                   <Link
                     href={`/c/${card.code}`}
                     prefetch={false}
-                    className={`${styles.cardControl} font-mono font-semibold`}
+                    className={`${styles.cardControl} font-semibold`}
                   >
-                    {code} <ChevronRight size={16} aria-hidden="true" />
+                    {assigned
+                      ? card.session
+                        ? leadLabel(card.session)
+                        : 'Lead unavailable'
+                      : code}{' '}
+                    <ChevronRight size={16} aria-hidden="true" />
                   </Link>
                   {!lost ? (
-                    <p className="text-ink-2 wrap-anywhere">
+                    <p className={`text-ink-2 wrap-anywhere ${assigned ? 'font-mono' : ''}`}>
                       {assigned
-                        ? name
-                          ? `Given to ${name}`
-                          : 'Handed out'
+                        ? `Card ${code}`
                         : card.verified
                           ? 'In stock'
                           : 'Awaiting verification'}

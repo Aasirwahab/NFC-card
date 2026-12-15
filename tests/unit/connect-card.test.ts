@@ -79,3 +79,30 @@ it('names the lead on the NFC confirmation and still requires an explicit choice
   expect(markup).toContain('Connect to lead');
   expect(markup).toContain('Register as a new lead');
 });
+
+it('shows the prospect as the heading when a rep scans an already assigned card', () => {
+  const markup = renderToStaticMarkup(
+    createElement(RepView, {
+      resolved: {
+        audience: 'rep',
+        code: 'ABCDEFGH',
+        cardStatus: 'assigned',
+        session: {
+          id,
+          event_sequence_number: 3,
+          colour_tag: 'blue',
+          prospect_name: 'Alex Smith',
+          prospect_company: 'Acme',
+          registered_at: '2026-12-01T12:00:00Z',
+          details_completed_at: null,
+          enrichment_status: 'pending',
+          first_viewed_at: null,
+        },
+      },
+      registeredBy: 'rep',
+    }),
+  );
+  expect(markup).toMatch(/<h1[^>]*>Alex Smith<\/h1>/);
+  expect(markup).toContain('Card 3');
+  expect(markup).not.toMatch(/<h1[^>]*>Card/);
+});

@@ -40,7 +40,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 function cardLabel(card: DigestCard): string {
-  return `Card ${card.sequence} (${card.colour})${card.firstName ? ` — ${card.firstName}` : ''}`;
+  return `${card.firstName?.trim() || 'New lead'} · Card ${card.sequence} (${card.colour})`;
 }
 
 export function eventDigestEmail(input: EventDigestInput): Email {

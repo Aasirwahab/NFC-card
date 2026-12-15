@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, withLeadIdentity } from '@/lib/domain/lead-label';
 import { parseBookingUrl } from '@/lib/booking/link';
 import type { BestTime, RequestChannel } from '@/lib/domain/prospect-requests-view';
 import { readMany, readOne } from './read';
@@ -106,10 +107,17 @@ export type SessionListItem = Pick<
   cards: { code: string } | null;
 };
 
+function listLeadIdentity<T extends Parameters<typeof withLeadIdentity>[0]>(lead: T) {
+  const { prospect_form_answers, card_leads, ...clean } = withLeadIdentity(lead);
+  void prospect_form_answers;
+  void card_leads;
+  return clean;
+}
+
 const SESSION_LIST_COLUMNS =
   'id, event_id, event_sequence_number, colour_tag, prospect_name, prospect_company, ' +
   'registered_at, details_completed_at, enrichment_status, first_viewed_at, ' +
-  'linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code)';
+  `linkedin_url, prospect_email, prospect_submitted_email, prospect_submitted_phone, cards(code), ${LEAD_IDENTITY_COLUMNS}`;
 
 export type BoardSession = SessionListItem &
   Pick<
@@ -205,7 +213,7 @@ export async function listSessions(
     return rows.map(({ rep_pitch, prospect_requests, ...row }) => {
       const openRequest = prospect_requests.find(({ status }) => status === 'open');
       return {
-        ...row,
+        ...listLeadIdentity(row),
         has_rep_pitch: Boolean(rep_pitch?.trim()),
         openRequestIds: prospect_requests
           .filter(({ status }) => status === 'open')
@@ -222,7 +230,9 @@ export async function listSessions(
   }
 
   const query = sessionsQuery(SESSION_LIST_COLUMNS).order('registered_at', { ascending: false });
-  return readMany('rep sessions read', await query.returns<SessionListItem[]>());
+  return readMany('rep sessions read', await query.returns<SessionListItem[]>()).map(
+    listLeadIdentity,
+  );
 }
 
 const EVENT_COUNT_COLUMNS =
@@ -303,13 +313,14 @@ export async function getSessionForRep(
 ): Promise<Row<'sessions'> | null> {
   const result = await serviceClient()
     .from('sessions')
-    .select('*')
+    .select(`*, ${LEAD_IDENTITY_COLUMNS}`)
     .eq('user_id', userId)
     .eq('id', sessionId)
     .is('erasure_requested_at', null)
     .maybeSingle();
 
-  return readOne('rep session read', result);
+  const session = readOne('rep session read', result);
+  return session ? withLeadIdentity(session) : null;
 }
 
 /**
@@ -380,7 +391,7 @@ export async function listFollowups(
   const query = serviceClient()
     .from('followup_drafts')
     .select(
-      'session_id, channel, draft_text, sessions!inner(prospect_name, prospect_company, linkedin_url, prospect_email, event_sequence_number, colour_tag)',
+      `session_id, channel, draft_text, sessions!inner(prospect_name, prospect_company, linkedin_url, prospect_email, event_sequence_number, colour_tag, ${LEAD_IDENTITY_COLUMNS})`,
     )
     .eq('sessions.user_id', userId)
     .eq('sessions.status', 'active')
@@ -393,8 +404,8 @@ export async function listFollowups(
   if (eventId) query.eq('sessions.event_id', eventId);
   const seen = new Set<string>();
   return readMany('rep follow-ups read', await query).flatMap((d) => {
-    const s = d.sessions;
-    if (!s || seen.has(d.session_id)) return [];
+    if (!d.sessions || seen.has(d.session_id)) return [];
+    const s = withLeadIdentity(d.sessions);
     seen.add(d.session_id);
     return [
       {

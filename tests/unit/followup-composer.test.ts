@@ -243,7 +243,7 @@ describe('outcomes and reminders', () => {
     );
     expect(items.map((i) => [i.sessionId, i.name, i.versionId, i.channel])).toEqual([
       ['a', 'Sam Lee', 'va', 'sms'],
-      ['b', 'Unnamed lead', 'vb', 'email'],
+      ['b', 'New lead', 'vb', 'email'],
     ]);
   });
 });

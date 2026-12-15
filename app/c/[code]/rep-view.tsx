@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { leadLabel } from '@/lib/domain/lead-label';
 import { Wordmark } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { COLOUR_HEX, type ColourTag } from '@/lib/domain/colours';
@@ -70,7 +71,7 @@ function CardBadge({ sequence, colour }: { sequence: number; colour: string }) {
         className="h-3.5 w-3.5 rounded-full ring-2 ring-white"
         style={{ backgroundColor: hex }}
       />
-      <span className="font-display text-ink text-3xl font-bold tracking-tight">
+      <span className="text-ink-3 text-sm font-medium">
         Card {sequence} — {colour}
       </span>
     </div>
@@ -82,15 +83,19 @@ function CardBadge({ sequence, colour }: { sequence: number; colour: string }) {
  * card this is. So this is a UI state, not an error page (§12.1).
  */
 function AlreadyRegistered({ session }: { session: NonNullable<RepResolved['session']> }) {
-  const who = [session.prospect_name, session.prospect_company].filter(Boolean).join(' at ');
+  const who = leadLabel(session);
 
   return (
     <div>
-      <CardBadge sequence={session.event_sequence_number} colour={session.colour_tag} />
+      <h1 className="font-display text-ink text-3xl font-bold tracking-tight" dir="auto">
+        {who}
+      </h1>
+      <div className="mt-3">
+        <CardBadge sequence={session.event_sequence_number} colour={session.colour_tag} />
+      </div>
 
       <p className="text-ink-2 mt-3 text-[15px]">
-        {who ? <span className="text-ink font-medium">{who}</span> : 'No details added yet'}
-        <span className="text-ink-3"> · registered {relativeTime(session.registered_at)}</span>
+        Registered {relativeTime(session.registered_at)}
       </p>
 
       <div className="mt-7 flex flex-col gap-2.5">

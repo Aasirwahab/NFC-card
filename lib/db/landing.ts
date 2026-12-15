@@ -1,4 +1,5 @@
 import 'server-only';
+import { LEAD_IDENTITY_COLUMNS, withLeadIdentity } from '@/lib/domain/lead-label';
 import { boundedServices } from '@/lib/domain/services';
 import { parseContactForm, type ContactForm } from '@/lib/domain/contact-form';
 import { decideAudience } from '@/lib/domain/audience';
@@ -97,7 +98,7 @@ export type ProspectSession = Pick<
 /** What the rep view needs: enough to say "Card 3 — Blue, Tom at BuildRite". */
 const REP_SESSION_COLUMNS =
   'id, event_sequence_number, colour_tag, prospect_name, prospect_company, ' +
-  'registered_at, details_completed_at, enrichment_status, first_viewed_at';
+  `registered_at, details_completed_at, enrichment_status, first_viewed_at, ${LEAD_IDENTITY_COLUMNS}`;
 
 export type RepSession = Pick<
   Row<'sessions'>,
@@ -344,11 +345,21 @@ async function lookupCode(code: string, repId: string | null, lite = false): Pro
         .select(REP_SESSION_COLUMNS)
         .eq('card_id', card.id)
         .eq('status', 'active')
-        .maybeSingle<RepSession>(),
+        .maybeSingle<
+          RepSession & {
+            prospect_form_answers: unknown;
+            card_leads: { name: string | null; company: string | null; created_at: string }[];
+          }
+        >(),
     );
 
     if (card.screen_issued_at && !repSession) return { audience: 'missing' };
-    return { audience: 'rep', code, cardStatus: card.status, session: repSession ?? null };
+    return {
+      audience: 'rep',
+      code,
+      cardStatus: card.status,
+      session: repSession ? withLeadIdentity(repSession) : null,
+    };
   }
 
   // -------------------------------------------------------- the prospect

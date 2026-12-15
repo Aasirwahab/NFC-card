@@ -148,13 +148,15 @@ it('shows each card status and explains the disabled action for an unavailable l
   for (const label of [
     'In stock',
     'Awaiting verification',
-    'Given to Sam',
-    'Handed out',
+    'Card V7M3-PQ2X',
+    'Card W7M3-PQ2X',
     'Lost',
     'Lead unavailable',
   ]) {
     expect(view.html()).toContain(`>${label}<`);
   }
+  expect(view.html()).toContain('>Sam <svg');
+  expect(view.html()).toContain('>New lead <svg');
   const action = view.find('aria-label', 'Mark lost: card T7M3-PQ2X');
   expect(action.disabled).toBe(true);
   expect(view.find('id', action['aria-describedby'] as string).children).toBe('Lead unavailable');
