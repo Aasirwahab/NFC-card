@@ -2244,3 +2244,55 @@ details[open] > .portfolioSummary svg {
 .shell .selectField select:focus-visible {
   outline: none;
 }
+
+/* Today, calmer: three sizes (28 / 16 / 14), no uppercase captions, no hairlines between rows,
+   one accent outline on the first action. Scoped so People keeps its own look. */
+.todayBoard {
+  font-size: 1rem;
+}
+
+.todayBoard .label,
+.todayBoard .rowLink,
+.todayBoard .seeAll,
+.todayBoard .personMeta p,
+.todayBoard .attentionReasons {
+  font: 400 0.875rem/1.4 var(--font-sans, inherit);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.todayBoard .seeAll {
+  color: var(--signal-ink);
+  font-size: 1rem;
+}
+
+.todayBoard .sectionHead h2.label {
+  color: var(--signal-ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.todayBoard .leadGroup p,
+.todayBoard .leadGroup h3,
+.todayBoard .personRow p {
+  font-size: 1rem;
+}
+
+.todayBoard .leadGroup p.label,
+.todayBoard .personRow .personMeta p {
+  font-size: 0.875rem;
+}
+
+.todayBoard .eventStrip {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.todayBoard .personRow + .personRow::before {
+  display: none;
+}
+
+.todayFirst > article {
+  border: 1.5px solid var(--signal-accent);
+}

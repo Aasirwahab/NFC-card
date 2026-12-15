@@ -72,7 +72,7 @@ export function Today({
   const { replyNow, needsYou, justMet, thisWeek } = sections;
 
   return (
-    <section className={styles.board} aria-label="Today">
+    <section className={`${styles.board} ${styles.todayBoard}`} aria-label="Today">
       <RequestRefresh requestIds={sessions.flatMap((s) => s.openRequestIds ?? [])} />
       <div className={styles.boardHeader}>
         <h1 className={styles.pageTitle}>Today</h1>
@@ -111,8 +111,10 @@ export function Today({
             note="Asked for you"
             alert
           />
-          {replyNow.map(({ id, card }) => (
-            <div key={id}>{card}</div>
+          {replyNow.map(({ id, card }, index) => (
+            <div key={id} className={index === 0 ? styles.todayFirst : undefined}>
+              {card}
+            </div>
           ))}
         </section>
       ) : null}
@@ -120,8 +122,13 @@ export function Today({
       {needsYou.length ? (
         <section id="needs-you" className={styles.leadGroup} aria-labelledby="today-needs-you">
           <SectionHead id="today-needs-you" title={`Needs you · ${needsYou.length}`} />
-          {needsYou.map(({ id, card }) => (
-            <div key={id}>{card}</div>
+          {needsYou.map(({ id, card }, index) => (
+            <div
+              key={id}
+              className={!replyNow.length && index === 0 ? styles.todayFirst : undefined}
+            >
+              {card}
+            </div>
           ))}
         </section>
       ) : null}
