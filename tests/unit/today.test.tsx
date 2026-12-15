@@ -258,6 +258,23 @@ describe('Not opened sub-tab', () => {
     expect(html).not.toContain('Person b');
     expect(html).not.toContain('Needs you');
   });
+
+  it('renders the unopened extra only in the Not opened panel', () => {
+    const html = renderToStaticMarkup(
+      <Today
+        sessions={[
+          session('a'),
+          session('b', { first_viewed_at: null, details_completed_at: null }),
+        ]}
+        events={[summit('2026-12-08')]}
+        timezone="UTC"
+        reviewBeforeLive={false}
+        now={now}
+        unopenedExtra={<p>UNOPENED-EXTRA</p>}
+      />,
+    );
+    expect(html).not.toContain('UNOPENED-EXTRA');
+  });
 });
 
 describe('splitOpened', () => {

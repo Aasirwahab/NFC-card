@@ -22,6 +22,7 @@ export function Today({
   now,
   action,
   due = [],
+  unopenedExtra,
 }: {
   /** Composer reminders that are due (v0.4; empty when the composer is off). */
   due?: DueFollowup[];
@@ -33,6 +34,8 @@ export function Today({
   now: Date;
   /** The round + in the header (when no event is live). */
   action?: ReactNode;
+  /** Rendered at the bottom of the Not opened panel (or after the list when there are no tabs). */
+  unopenedExtra?: ReactNode;
 }) {
   const dateContext = boardDateContext(now, timezone);
   const zone = dateContext.timezone;
@@ -210,10 +213,18 @@ export function Today({
           activeCount={split.active.length}
           unopenedCount={split.unopened.length}
           active={lists(sections, true)}
-          unopened={lists(unopenedSections, false)}
+          unopened={
+            <>
+              {lists(unopenedSections, false)}
+              {unopenedExtra}
+            </>
+          }
         />
       ) : (
-        lists(sections, true)
+        <>
+          {lists(sections, true)}
+          {unopenedExtra}
+        </>
       )}
     </section>
   );

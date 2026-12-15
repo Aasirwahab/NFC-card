@@ -104,6 +104,23 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
         phoneOff={parseFollowupPrefs(profile?.followup_prefs).phone_off}
         action={live ? undefined : <DockActions mode="header" />}
         due={due}
+        unopenedExtra={
+          followups.length > 0 ? (
+            <section className="mt-5">
+              <h2 className="text-ink text-base font-semibold">
+                Unopened cards · {followups.length}
+              </h2>
+              <p className="text-ink-3 mt-1">
+                Follow-up drafts for cards that haven&rsquo;t been opened after a day.
+              </p>
+              <div className="mt-2.5 flex flex-col">
+                {followups.map((item) => (
+                  <FollowupCard key={item.sessionId} item={item} />
+                ))}
+              </div>
+            </section>
+          ) : null
+        }
       />
       {live ? <DockActions mode="dock" /> : null}
       {steps ? <FirstRunChecklist steps={steps} /> : null}
@@ -175,20 +192,6 @@ export default async function DashboardPage({ searchParams }: PageProps<'/dashbo
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-
-      {followups.length > 0 ? (
-        <section className="mt-5">
-          <h2 className="text-ink text-base font-semibold">Unopened cards · {followups.length}</h2>
-          <p className="text-ink-3 mt-1">
-            Follow-up drafts for cards that haven&rsquo;t been opened after a day.
-          </p>
-          <div className="mt-2.5 flex flex-col">
-            {followups.map((item) => (
-              <FollowupCard key={item.sessionId} item={item} />
-            ))}
-          </div>
         </section>
       ) : null}
     </div>
