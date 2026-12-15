@@ -42,7 +42,12 @@ export default async function PrintPage({
   if (!batch) notFound();
 
   const [{ data: cards }, { data: profile }] = await Promise.all([
-    db.from('cards').select('code').eq('batch_id', id).order('created_at', { ascending: true }),
+    db
+      .from('cards')
+      .select('code')
+      .eq('batch_id', id)
+      .order('created_at', { ascending: true })
+      .order('code', { ascending: true }),
     db.from('profiles').select('full_name').eq('id', batch.user_id).maybeSingle(),
   ]);
 
